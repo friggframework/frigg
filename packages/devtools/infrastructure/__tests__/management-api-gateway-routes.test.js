@@ -44,6 +44,7 @@ jest.mock('../domains/database/migration-engines', () => ({
 // createIntegrationRouter loads the app definition from the consuming
 // backend; give it an empty one so the router can be built in isolation.
 jest.mock('@friggframework/core/handlers/app-definition-loader', () => ({
+    getPresetAppDefinition: () => undefined,
     loadAppDefinition: () => ({ integrations: [], userConfig: {} }),
 }));
 

@@ -5,21 +5,9 @@ const { rateLimitedResponse } = require('../core/rate-limited-response');
 const express = require('express');
 const bodyParser = require('body-parser');
 const cors = require('cors');
-const Boom = require('@hapi/boom');
 const serverlessHttp = require('serverless-http');
 
 const log = getLogger('frigg.http');
-
-const isHttpErrorStatus = (statusCode) =>
-    Number.isInteger(statusCode) && statusCode >= 400 && statusCode <= 599;
-
-const toBoom = (err) => {
-    if (err.isBoom) return err;
-    if (err.isClientSafe === true && isHttpErrorStatus(err.statusCode)) {
-        return Boom.boomify(err, { statusCode: err.statusCode });
-    }
-    return Boom.boomify(err);
-};
 
 const createApp = (applyMiddleware) => {
     const app = express();
