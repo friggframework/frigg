@@ -38,7 +38,7 @@ function registerCredentialLogKeys(appDefinition, integrations) {
  * and extracts the application definition containing integrations and user configuration.
  * The defaults declared in the app-definition schema are applied first (ADR-051), so
  * `userConfig` always holds a complete user config, also when the app omits `user`.
- * @returns {{integrations: Array<object>, userConfig: object, adminScripts: Array<object>, reports: Array<object>, admin: object, telemetry: object, logging: object | null}} An object containing the application definition.
+ * @returns {{integrations: Array<object>, userConfig: object, adminScripts: Array<object>, reports: Array<object>, admin: object, telemetry: object, logging: object | null, managementApi: object}} An object containing the application definition.
  * @throws {Error} Throws error if backend package.json cannot be found.
  * @throws {Error} Throws error if index.js file cannot be found in the backend directory.
  * @example
@@ -69,6 +69,7 @@ function loadAppDefinition() {
         reports = [],
         admin = {},
         logging = null,
+        managementApi = {},
     } = appDefinition;
 
     registerCredentialLogKeys(appDefinition, integrations);
@@ -102,6 +103,7 @@ function loadAppDefinition() {
         admin,
         telemetry,
         logging,
+        managementApi,
     };
 }
 

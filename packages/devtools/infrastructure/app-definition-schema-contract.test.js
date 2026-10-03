@@ -64,6 +64,9 @@ const schema = getSchema('app-definition');
  * this list short: a key here is checked only by its own tests.
  */
 const READ_OUTSIDE_THE_BUILDERS = {
+    'managementApi.v1': 'core: management-api/management-api-config.js',
+    'managementApi.proxy': 'core: modules/proxy/proxy-policy.js',
+    'managementApi.proxy.*': 'core: modules/proxy/proxy-policy.js and proxy-bases.js',
     user: 'core: handlers/app-definition-loader.js (userConfig), user/use-cases/*',
     'user.*': 'core: user/use-cases/* (login, authenticate, x-frigg headers)',
     'telemetry.*':
