@@ -6,6 +6,12 @@ const express = require('express');
 const bodyParser = require('body-parser');
 const cors = require('cors');
 const serverlessHttp = require('serverless-http');
+const {
+    API_VERSION_HEADER,
+    isVersionedManagementApiPath,
+    toBoom,
+    toV2ErrorBody,
+} = require('../management-api/error-response');
 
 const log = getLogger('frigg.http');
 
@@ -26,6 +32,9 @@ const createApp = (applyMiddleware) => {
     if (applyMiddleware) applyMiddleware(app);
 
     // The express boundary: send the error response and log it one time.
+    // A Boom error keeps its status; other errors keep theirs only when they
+    // mark a 4xx safe to expose (body-parser's 400/413 via http-errors), so a
+    // malformed body is a 400, not a 500.
     app.use((err, req, res, next) => {
         const rateLimited = rateLimitedResponse(err);
         if (rateLimited) {
@@ -45,6 +54,7 @@ const createApp = (applyMiddleware) => {
         const {
             output: { statusCode = 500 },
         } = boomError;
+        const versioned = isVersionedManagementApiPath(req.path);
 
         if (statusCode >= 500) {
             log.error('Request failed', {
@@ -53,7 +63,6 @@ const createApp = (applyMiddleware) => {
                 invocation: summarizeExpressRequest(req),
                 error: boomError,
             });
-            res.status(statusCode).json({ error: 'Internal Server Error' });
         } else {
             // A client error needs no stack; the logger scrubs the reason.
             log.warn('Request rejected', {
@@ -61,8 +70,21 @@ const createApp = (applyMiddleware) => {
                 statusCode,
                 reason: boomError.message,
             });
-            res.status(statusCode).json({ error: err.message });
         }
+
+        if (versioned) {
+            // Management API v2 / meta: { error: { code, message, details? } }.
+            if (req.path.startsWith('/api/v2')) {
+                res.set(API_VERSION_HEADER, '2');
+            }
+            return res.status(statusCode).json(toV2ErrorBody(boomError));
+        }
+
+        // v1 and other routes keep their historical body.
+        if (statusCode >= 500) {
+            return res.status(statusCode).json({ error: 'Internal Server Error' });
+        }
+        return res.status(statusCode).json({ error: err.message });
     });
 
     return app;
