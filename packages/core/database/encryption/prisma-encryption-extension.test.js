@@ -1,12 +1,7 @@
 const { createEncryptionExtension } = require('./prisma-encryption-extension');
+const { fakeCiphertext, fakePlaintext } = require('./test-support/fake-ciphertext');
 
-const MOCK_KEY_ID = Buffer.from('mock-key-id').toString('base64');
-const MOCK_IV = 'aabbccddeeff00112233445566778899';
-const MOCK_ENC_KEY = Buffer.from('mock-encrypted-data-key').toString('base64');
-const enc = (plaintext) =>
-    `${MOCK_KEY_ID}:${MOCK_IV}:${Buffer.from(plaintext).toString(
-        'base64'
-    )}:${MOCK_ENC_KEY}`;
+const enc = fakeCiphertext;
 // Values are JSON-encoded before encryption, strings included.
 const encValue = (value) => enc(JSON.stringify(value));
 
@@ -16,12 +11,11 @@ describe('Prisma Encryption Extension', () => {
 
     beforeEach(() => {
         // Mock Cryptor emitting the real envelope shape
-        // (keyId:iv:ciphertext:encryptedKey), plaintext as base64 ciphertext.
+        // (keyId:iv:ciphertext:encryptedKey), plaintext as hex ciphertext.
         mockCryptor = {
             encrypt: jest.fn().mockImplementation((value) => enc(value)),
             decrypt: jest.fn().mockImplementation((value) => {
-                const parts = value.split(':');
-                return Buffer.from(parts[2], 'base64').toString();
+                return fakePlaintext(value);
             }),
         };
 
