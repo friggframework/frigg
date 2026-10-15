@@ -13,10 +13,18 @@ jest.mock('../../database/config', () => ({
     PRISMA_LOG_LEVEL: 'error,warn',
 }));
 jest.mock('../../handlers/app-definition-loader', () => ({
-    loadAppDefinition: () => ({
-        integrations: [mockIntegrationClass()],
-        userConfig: {},
-    }),
+    getPresetAppDefinition: () => null,
+    loadAppDefinition: () => {
+        const { getEntityTypeRegistry, getEntityTypeDefinitions } = require('../../modules/entity-type-registry');
+        const integrations = [mockIntegrationClass()];
+        const entityTypeRegistry = getEntityTypeRegistry({ integrations });
+        return {
+            integrations,
+            entityTypeRegistry,
+            moduleDefinitions: getEntityTypeDefinitions(entityTypeRegistry),
+            userConfig: {},
+        };
+    },
 }));
 jest.mock('../repositories/integration-repository-factory', () => ({
     createIntegrationRepository: () => ({
