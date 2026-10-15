@@ -346,13 +346,15 @@ function checkEncryption({ raw, stage, env }) {
 }
 
 /**
- * authModes.adopterJwt verifies tokens with user.jwtConfig.secret. The
+ * authModes.adopterJwt accepts a JWKS URL with an audience or a secret. The
  * documented pattern is `secret: process.env.JWT_SECRET`, and build and
  * deploy validate before `.env` is loaded, so an empty value only means the
  * variable is unset in this shell; the Lambda may still receive it. A key
  * missing from the definition is an error: nothing can supply it at runtime.
  */
 function checkJwtSecret(jwtConfig) {
+    // The schema checks JWKS format, audience and key exclusivity.
+    if (jwtConfig?.jwksUri !== undefined) return [];
     const declared =
         jwtConfig !== null &&
         typeof jwtConfig === 'object' &&
@@ -363,8 +365,8 @@ function checkJwtSecret(jwtConfig) {
                 'error',
                 'missing-key',
                 '/user/jwtConfig/secret',
-                'authModes.adopterJwt needs user.jwtConfig.secret to verify tokens.',
-                'Set user.jwtConfig: { secret: process.env.JWT_SECRET }.'
+                'authModes.adopterJwt needs user.jwtConfig.secret or a JWKS URL and audience.',
+                'Set user.jwtConfig.secret or provide jwksUri and audience.'
             ),
         ];
     }

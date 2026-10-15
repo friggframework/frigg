@@ -20,7 +20,26 @@ const { checkConfig } = require('./checks/config');
  * @returns {{ errors: object[], warnings: object[] }}
  */
 function validateDefinition({ definition, stage, env = process.env }) {
-    const schemaResult = validateAppDefinition(definition);
+    // A declared secret can be undefined before the deployment environment
+    // loads. Preserve key presence for the schema's exclusive choice, and
+    // check the original value in checkConfig. Never change runtime inputs.
+    const jwt = definition?.user?.jwtConfig;
+    const pendingSecret =
+        definition?.user?.authModes?.adopterJwt === true &&
+        jwt && typeof jwt === 'object' && !Array.isArray(jwt) &&
+        Object.prototype.hasOwnProperty.call(jwt, 'secret') &&
+        jwt.secret === undefined;
+    const schemaResult = validateAppDefinition(
+        pendingSecret
+            ? {
+                  ...definition,
+                  user: {
+                      ...definition.user,
+                      jwtConfig: { ...jwt, secret: '' },
+                  },
+              }
+            : definition
+    );
     // Integration entries are classes: checkIntegrations reports them more
     // precisely than the schema's view of them can.
     const issues = schemaErrorsToIssues(
