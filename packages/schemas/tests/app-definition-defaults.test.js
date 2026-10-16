@@ -97,6 +97,7 @@ describe('applyAppDefinitionDefaults', () => {
             individualUserRequired: true,
             organizationUserRequired: false,
             strictUserValidation: false,
+            strictMembership: false,
         });
     });
 
@@ -109,6 +110,7 @@ describe('applyAppDefinitionDefaults', () => {
             individualUserRequired: true,
             organizationUserRequired: false,
             strictUserValidation: false,
+            strictMembership: false,
         });
     });
 

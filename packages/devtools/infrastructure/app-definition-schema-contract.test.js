@@ -66,6 +66,9 @@ const schema = getSchema('app-definition');
 const READ_OUTSIDE_THE_BUILDERS = {
     entities: 'core: modules/entity-type-registry.js',
     'entities.$infer': 'core: modules/entity-type-registry.js',
+    ownership: 'core: modules/scope-config.js',
+    'ownership.scope': 'core: modules/scope-config.js',
+    'ownership.individualAcross': 'core: modules/scope-policy.js',
     'managementApi.v1': 'core: management-api/management-api-config.js',
     'managementApi.proxy': 'core: modules/proxy/proxy-policy.js',
     'managementApi.proxy.*': 'core: modules/proxy/proxy-policy.js and proxy-bases.js',
