@@ -98,6 +98,8 @@ describe('applyAppDefinitionDefaults', () => {
             organizationUserRequired: false,
             strictUserValidation: false,
             strictMembership: false,
+            orgAdminRoles: ['ADMIN'],
+            orgAdminGateBearerTokens: false,
         });
     });
 
@@ -111,6 +113,8 @@ describe('applyAppDefinitionDefaults', () => {
             organizationUserRequired: false,
             strictUserValidation: false,
             strictMembership: false,
+            orgAdminRoles: ['ADMIN'],
+            orgAdminGateBearerTokens: false,
         });
     });
 
