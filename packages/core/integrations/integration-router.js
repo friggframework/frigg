@@ -40,9 +40,6 @@ const {
 const { TestModuleAuth } = require('../modules/use-cases/test-module-auth');
 const { GetModule } = require('../modules/use-cases/get-module');
 const {
-    CreateEntityFromCredential,
-} = require('../modules/use-cases/create-entity-from-credential');
-const {
     GetEntityOptionsById,
 } = require('../modules/use-cases/get-entity-options-by-id');
 const {
@@ -68,6 +65,9 @@ const { createScopePolicy } = require('../modules/scope-policy');
 const {
     AuthorizeEntityForUser,
 } = require('../modules/use-cases/authorize-entity-for-user');
+const {
+    CreateEntityFromCredential,
+} = require('../modules/use-cases/create-entity-from-credential');
 const {
     ResolveIntegrationOwnership,
 } = require('./use-cases/resolve-integration-ownership');
@@ -202,18 +202,20 @@ function createIntegrationRouter() {
     });
 
     // The owner of what an authorization creates follows its scope (ADR-056 §3.2).
+    const processAuthorizationCallback = new ProcessAuthorizationCallback({
+        moduleRepository,
+        credentialRepository,
+        integrationRepository,
+        moduleDefinitions,
+    });
     const authorizeEntityForUser = new AuthorizeEntityForUser({
         scopePolicy,
-        processAuthorizationCallback: new ProcessAuthorizationCallback({
-            moduleRepository,
-            credentialRepository,
-            integrationRepository,
-            moduleDefinitions,
-        }),
+        processAuthorizationCallback,
     });
-
+    // v1 POST /api/entity: same owner resolution as /api/authorize.
     const createEntityFromCredential = new CreateEntityFromCredential({
-        processAuthorizationCallback: authorizeEntityForUser.processAuthorizationCallback,
+        authorizeEntityForUser,
+        processAuthorizationCallback,
         credentialRepository,
         moduleDefinitions,
     });
@@ -630,6 +632,7 @@ function setEntityRoutes(router, authenticateUser, useCases) {
             ]);
             checkRequiredParams(req.body.data, ['credential_id']);
 
+            // The owner follows the entity type's scope, as /api/authorize.
             res.json(
                 await createEntityFromCredential.execute({
                     user,
