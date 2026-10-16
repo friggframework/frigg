@@ -64,6 +64,8 @@ const schema = getSchema('app-definition');
  * this list short: a key here is checked only by its own tests.
  */
 const READ_OUTSIDE_THE_BUILDERS = {
+    entities: 'core: modules/entity-type-registry.js',
+    'entities.$infer': 'core: modules/entity-type-registry.js',
     'managementApi.v1': 'core: management-api/management-api-config.js',
     'managementApi.proxy': 'core: modules/proxy/proxy-policy.js',
     'managementApi.proxy.*': 'core: modules/proxy/proxy-policy.js and proxy-bases.js',
