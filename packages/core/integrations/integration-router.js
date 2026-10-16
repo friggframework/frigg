@@ -40,8 +40,9 @@ const {
 const { TestModuleAuth } = require('../modules/use-cases/test-module-auth');
 const { GetModule } = require('../modules/use-cases/get-module');
 const {
-    CreateEntityFromCredential,
-} = require('../modules/use-cases/create-entity-from-credential');
+    toPublicEntity,
+    toPublicEntities,
+} = require('../modules/utils/public-entity');
 const {
     GetEntityOptionsById,
 } = require('../modules/use-cases/get-entity-options-by-id');
@@ -68,6 +69,9 @@ const { createScopePolicy } = require('../modules/scope-policy');
 const {
     AuthorizeEntityForUser,
 } = require('../modules/use-cases/authorize-entity-for-user');
+const {
+    CreateEntityFromCredential,
+} = require('../modules/use-cases/create-entity-from-credential');
 const {
     ResolveIntegrationOwnership,
 } = require('./use-cases/resolve-integration-ownership');
@@ -202,18 +206,20 @@ function createIntegrationRouter() {
     });
 
     // The owner of what an authorization creates follows its scope (ADR-056 §3.2).
+    const processAuthorizationCallback = new ProcessAuthorizationCallback({
+        moduleRepository,
+        credentialRepository,
+        integrationRepository,
+        moduleDefinitions,
+    });
     const authorizeEntityForUser = new AuthorizeEntityForUser({
         scopePolicy,
-        processAuthorizationCallback: new ProcessAuthorizationCallback({
-            moduleRepository,
-            credentialRepository,
-            integrationRepository,
-            moduleDefinitions,
-        }),
+        processAuthorizationCallback,
     });
-
+    // v1 POST /api/entity: same owner resolution as /api/authorize.
     const createEntityFromCredential = new CreateEntityFromCredential({
-        processAuthorizationCallback: authorizeEntityForUser.processAuthorizationCallback,
+        authorizeEntityForUser,
+        processAuthorizationCallback,
         credentialRepository,
         moduleDefinitions,
     });
@@ -499,7 +505,8 @@ function setIntegrationRoutes(router, authenticateUser, useCases) {
 
             res.json({
                 id: integration.id,
-                entities: integration.entities,
+                // Entity records carry the decrypted credential.
+                entities: toPublicEntities(integration.entities),
                 status: integration.status,
                 config: integration.config,
             });
@@ -632,13 +639,14 @@ function setEntityRoutes(router, authenticateUser, useCases) {
             ]);
             checkRequiredParams(req.body.data, ['credential_id']);
 
-            res.json(
-                await createEntityFromCredential.execute({
-                    user,
-                    entityType: params.entityType,
-                    credentialId: params.data.credential_id,
-                })
-            );
+            // The owner follows the entity type's scope, as /api/authorize.
+            const entity = await createEntityFromCredential.execute({
+                user,
+                entityType: params.entityType,
+                credentialId: params.data.credential_id,
+            });
+            // The persisted entity carries the decrypted credential.
+            res.json(toPublicEntity(entity));
         })
     );
 
