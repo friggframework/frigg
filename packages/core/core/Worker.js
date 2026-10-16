@@ -1,14 +1,7 @@
-const {
-    SQSClient,
-    GetQueueUrlCommand,
-    SendMessageCommand,
-    ChangeMessageVisibilityCommand,
-} = require('@aws-sdk/client-sqs');
 const _ = require('lodash');
 const { RequiredPropertyError } = require('../errors');
 const { get } = require('../assertions');
 const { readQueueDelivery } = require('../queues/queue-delivery');
-const { awsConfigOptions } = require('../queues/queuer-util');
 const {
     MAX_DEFERRED_VISIBILITY_SECONDS,
     MAX_DELAY_SECONDS,
@@ -23,10 +16,6 @@ const {
 const { runMessageScope } = require('./invocation-scope');
 const { getLogger } = require('../logs');
 
-const sqs = new SQSClient({
-    region: process.env.AWS_REGION,
-    ...awsConfigOptions(),
-});
 const log = getLogger('frigg.worker');
 
 const validDate = (value) =>
@@ -42,15 +31,40 @@ const RATE_LIMITED_DECISIONS = new Map([
     ['retry', { action: 'retry', skip: { skipped: 'handler_retry' } }],
 ]);
 
+/**
+ * Worker - queue message producer/consumer base class.
+ *
+ * Subclass and override _run(). The queue transport is behind
+ * QueueClientInterface and can be injected (friggframework/frigg#545):
+ * `new MyWorker({ queueClient })`. Unlike #545 it is not required: without
+ * one the worker uses an SqsQueueClient configured exactly as before
+ * (AWS_REGION), created on first use rather than at module load, so
+ * requiring core constructs no AWS client and a Netlify/QStash worker that
+ * only calls _run() never touches SQS.
+ */
 class Worker {
+    /**
+     * @param {Object} [options]
+     * @param {import('../queues/queue-client-interface').QueueClientInterface} [options.queueClient]
+     */
+    constructor(options = {}) {
+        this._queueClient = options.queueClient || null;
+    }
+
+    _getQueueClient() {
+        if (!this._queueClient) {
+            const { SqsQueueClient } = require('../queues/sqs-queue-client');
+            this._queueClient = new SqsQueueClient();
+        }
+        return this._queueClient;
+    }
+
     async getQueueURL(params) {
         // Passing params in because there will be multiple QueueNames
         // let params = {
         //     QueueName:  process.env.QueueName
         // };
-        const command = new GetQueueUrlCommand(params);
-        const data = await sqs.send(command);
-        return data.QueueUrl;
+        return this._getQueueClient().getQueueUrl(params);
     }
 
     async run(params, context = {}) {
@@ -338,13 +352,11 @@ class Worker {
         );
         try {
             const queueUrl = await this._queueUrl(queueName);
-            await sqs.send(
-                new ChangeMessageVisibilityCommand({
-                    QueueUrl: queueUrl,
-                    ReceiptHandle: record.receiptHandle,
-                    VisibilityTimeout: visibilityTimeout,
-                })
-            );
+            await this._getQueueClient().changeMessageVisibility({
+                QueueUrl: queueUrl,
+                ReceiptHandle: record.receiptHandle,
+                VisibilityTimeout: visibilityTimeout,
+            });
         } catch (cause) {
             return { outcome: 'skipped', skipped: 'visibility_failed', cause };
         }
@@ -526,8 +538,7 @@ class Worker {
     }
 
     async sendAsyncSQSMessage(params) {
-        const command = new SendMessageCommand(params);
-        const data = await sqs.send(command);
+        const data = await this._getQueueClient().sendMessage(params);
         return data.MessageId;
     }
 
