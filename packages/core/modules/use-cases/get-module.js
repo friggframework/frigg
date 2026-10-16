@@ -1,8 +1,9 @@
 const { Module } = require('../module');
+const { DEFAULT_SCOPE_POLICY } = require('../scope-policy');
 const {
     findModuleDefinitionForEntity,
 } = require('../utils/find-module-definition');
-const { DEFAULT_SCOPE_POLICY } = require('../scope-policy');
+const { toPublicEntity } = require('../utils/public-entity');
 
 class GetModule {
     constructor({ moduleRepository, moduleDefinitions, scopePolicy }) {
@@ -59,38 +60,29 @@ class GetModule {
             );
         }
 
+        // Built for the entity's OWNER, not the caller: a caller may use an
+        // organization's entity, and a token refresh during this call must
+        // update the owner's credential, not create one under the caller.
         const module = new Module({
-            userId,
+            userId: entity.userId ?? userId,
             entity,
             definition: moduleDefinition,
         });
 
-        // The credential itself (tokens, API keys) never leaves the server:
-        // the response names it and says whether it still works, as the v2
-        // entity DTO does.
-        const credential = module.credential;
-        const credentialId =
-            credential && typeof credential === 'object'
-                ? credential.id
-                : credential;
-        const ownerId = module.entity.userId ?? module.entity.user;
+        // The credential (tokens, API keys) never leaves the server: the
+        // response names it and says whether it still works.
+        const { credentialId, authIsValid } = toPublicEntity({
+            ...module.entity,
+            credential: module.credential,
+        });
         return {
             id: module.entity.id,
             name: module.entity.name,
             moduleName: module.entity.moduleName,
-            credentialId:
-                credentialId === undefined || credentialId === null
-                    ? null
-                    : String(credentialId),
-            authIsValid:
-                typeof credential?.authIsValid === 'boolean'
-                    ? credential.authIsValid
-                    : null,
+            credentialId,
+            authIsValid,
             externalId: module.entity.externalId,
-            userId:
-                ownerId === undefined || ownerId === null
-                    ? null
-                    : String(ownerId),
+            userId: toPublicEntity(module.entity).userId,
         };
     }
 }
