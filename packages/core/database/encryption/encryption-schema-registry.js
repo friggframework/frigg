@@ -233,14 +233,76 @@ function loadModuleEncryptionSchemas(integrations) {
 }
 
 /**
- * Loads and registers custom encryption schema from appDefinition.
- * Gracefully handles cases where appDefinition is not available.
+ * Registers encryption schemas declared by app-level extensions
+ * (`appDefinition.extensions[].encryption`), e.g. the db-credentials
+ * extension's `OAuthAppCredential.clientSecret`.
  *
- * This ensures that custom encryption schemas defined in the backend's index.js
- * are registered before any repositories attempt to encrypt data.
- *
- * Used by both Prisma (MongoDB/PostgreSQL) and DocumentDB encryption services.
+ * @param {Array<Object>} extensions - Normalized extensions (extension-loader)
  */
+function loadExtensionEncryptionSchemas(extensions) {
+    if (!extensions || !Array.isArray(extensions) || extensions.length === 0) {
+        return;
+    }
+
+    for (const ext of extensions) {
+        if (!ext.encryption || typeof ext.encryption !== 'object') {
+            continue;
+        }
+
+        const schema = {};
+        for (const [modelName, config] of Object.entries(ext.encryption)) {
+            if (config && Array.isArray(config.fields) && config.fields.length > 0) {
+                schema[modelName] = { fields: config.fields };
+            }
+        }
+
+        if (Object.keys(schema).length > 0) {
+            logger.info(
+                `Registering encryption schema from extension "${ext.name}" for models: ${Object.keys(schema).join(', ')}`
+            );
+            // registerCustomSchema replaces the registered schema, so merge:
+            // an extension adds its models to the app's encryption.schema
+            // rather than dropping it.
+            const merged = { ...customSchema };
+            for (const [modelName, config] of Object.entries(schema)) {
+                const existing = merged[modelName]?.fields || [];
+                merged[modelName] = {
+                    ...merged[modelName],
+                    fields: [...new Set([...existing, ...config.fields])],
+                };
+            }
+            registerCustomSchema(merged);
+        }
+    }
+}
+
+function readAppDefinitionForEncryption() {
+    // Lazy require to avoid circular dependency issues
+    const {
+        getPresetAppDefinition,
+    } = require('../../handlers/app-definition-loader');
+    // A definition preset with setAppDefinition() (provider-netlify's
+    // preamble) wins: on Netlify process.cwd() cannot find the backend.
+    const preset = getPresetAppDefinition();
+    if (preset) {
+        return preset;
+    }
+
+    const path = require('node:path');
+    const { findNearestBackendPackageJson } = require('../../utils');
+
+    const backendPackagePath = findNearestBackendPackageJson();
+    if (!backendPackagePath) {
+        return null; // No backend found, skip custom schema
+    }
+
+    const backendDir = path.dirname(backendPackagePath);
+    const backendIndexPath = path.join(backendDir, 'index.js');
+
+    const backendModule = require(backendIndexPath);
+    return backendModule?.Definition || null;
+}
+
 /**
  * Raised when an app's encryption configuration is invalid. In deployed
  * stages this fails startup instead of silently writing plaintext.
@@ -276,20 +338,7 @@ function reportInvalidEncryptionConfig(what, error) {
 function loadCustomEncryptionSchema() {
     let appDefinition;
     try {
-        // Lazy require to avoid circular dependency issues
-        const path = require('node:path');
-        const { findNearestBackendPackageJson } = require('../../utils');
-
-        const backendPackagePath = findNearestBackendPackageJson();
-        if (!backendPackagePath) {
-            return; // No backend found, skip custom schema
-        }
-
-        const backendDir = path.dirname(backendPackagePath);
-        const backendIndexPath = path.join(backendDir, 'index.js');
-
-        const backendModule = require(backendIndexPath);
-        appDefinition = backendModule?.Definition;
+        appDefinition = readAppDefinitionForEncryption();
     } catch (error) {
         // No loadable backend (tests, standalone usage): custom schema is
         // optional, so this stays at debug level.
@@ -325,6 +374,9 @@ function loadCustomEncryptionSchema() {
             reportInvalidEncryptionConfig('app encryption.disable', error);
         }
     }
+
+    const { loadExtensions } = require('../../extensions/extension-loader');
+    loadExtensionEncryptionSchemas(loadExtensions(appDefinition));
 
     // Load module-level encryption schemas from integrations
     const integrations = appDefinition.integrations;
@@ -482,6 +534,7 @@ module.exports = {
     registerEncryptionOptOut,
     loadCustomEncryptionSchema,
     loadModuleEncryptionSchemas,
+    loadExtensionEncryptionSchemas,
     extractCredentialFieldsFromModules,
     validateCustomSchema,
     validateOptOut,
