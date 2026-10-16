@@ -129,6 +129,9 @@ const {
     hashRateLimitScope,
     setRateLimitPacer,
 } = require('./modules/requester/rate-limit');
+const {
+    ManagementApiConfigError,
+} = require('./management-api/management-api-config');
 const application = require('./application');
 const utils = require('./utils');
 
@@ -260,6 +263,7 @@ module.exports = {
     resolveScope,
     listBindingScopes,
     OwnershipConfigError,
+    ManagementApiConfigError,
     // queues
     QueuerUtil,
 
