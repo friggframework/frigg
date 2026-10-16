@@ -994,6 +994,10 @@ Use test doubles from `@friggframework/test` package for consistent mocking.
 - `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` - Longest wait in ms for the shared rate-limit store before pacing goes on in process at a reduced rate (default 1 s). A failure pauses the store for that scope key for 5 s
 - `FRIGG_RATE_LIMIT_SCOPE_SECRET` - App secret for the HMAC in `hashRateLimitScope` (falls back to `AES_KEY`, then to a plain SHA-256). The shared pacing state (`rateLimit.shared: true`) lives in the `RateLimitState` table, one row per scope key
 
+- `FRIGG_QUEUE_SIGNING_SECRET` - Required for HTTP-delivered queues (Netlify Background Functions). `NetlifyBackgroundProvider` signs each message (HMAC-SHA256 over `timestamp.rawBody`, `x-frigg-queue-signature` / `x-frigg-queue-timestamp`) and `verifyEvent()` refuses anything unsigned, tampered, signed with another secret or older than 5 minutes. Unset → `send()` throws and every event is refused (`queues/queue-message-auth.js`)
+- `FRIGG_QUEUE_ALLOW_UNSIGNED` - `true` accepts unsigned queue messages when no secret is set, outside production only (`STAGE` dev/test/local, `NODE_ENV` development/test, or `NETLIFY_DEV`); ignored in production
+- `QSTASH_CURRENT_SIGNING_KEY` / `QSTASH_NEXT_SIGNING_KEY` - Required with the QStash queue: `QStashQueueProvider.verifyEvent()` checks the `Upstash-Signature` JWT with them
+
 ## Version Information
 
 - **Current Version**: 2.0.0-next.0 (pre-release)
