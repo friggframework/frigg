@@ -148,9 +148,10 @@ const {
     determineProviderName,
     providerPackageName,
     KNOWN_PROVIDERS,
+    isDeployedRuntime,
 } = require('./providers');
 
-// App-level extensions (appDefinition.extensions): Prisma models, encrypted
+// App-level core extensions (appDefinition.coreExtensions): Prisma models, encrypted
 // fields, admin routes and bootstrap hooks (friggframework/frigg#545).
 const extensions = require('./extensions');
 
@@ -295,6 +296,7 @@ module.exports = {
     determineProviderName,
     providerPackageName,
     KNOWN_PROVIDERS,
+    isDeployedRuntime,
 
     // app-level extensions
     extensions,
