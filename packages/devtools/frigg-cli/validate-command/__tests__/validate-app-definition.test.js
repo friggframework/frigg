@@ -213,7 +213,7 @@ describe('semantic checks', () => {
             );
         });
 
-        it('warns that a deployed stage without a method stores plaintext', () => {
+        it('warns that a deployed stage without a method needs a key or opt-out', () => {
             expect(
                 run({ encryption: undefined }, { stage: 'prod' }).warnings
             ).toContain(
@@ -240,7 +240,7 @@ describe('semantic checks', () => {
             );
         });
 
-        it('warns that stage dev never encrypts', () => {
+        it('warns about local encryption bypass for stage dev', () => {
             expect(run({}, { stage: 'dev' }).warnings).toContain(
                 'encryption-bypassed /encryption/fieldLevelEncryptionMethod'
             );
