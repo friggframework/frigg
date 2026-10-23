@@ -1,12 +1,10 @@
-const { FieldEncryptionService } = require('./field-encryption-service');
+const {
+    FieldEncryptionService,
+    FieldDecryptionError,
+} = require('./field-encryption-service');
+const { fakeCiphertext, fakePlaintext } = require('./test-support/fake-ciphertext');
 
-const MOCK_KEY_ID = Buffer.from('mock-key-id').toString('base64');
-const MOCK_IV = 'aabbccddeeff00112233445566778899';
-const MOCK_ENC_KEY = Buffer.from('mock-encrypted-data-key').toString('base64');
-const enc = (plaintext) =>
-    `${MOCK_KEY_ID}:${MOCK_IV}:${Buffer.from(plaintext).toString(
-        'base64'
-    )}:${MOCK_ENC_KEY}`;
+const enc = fakeCiphertext;
 // Values are JSON-encoded before encryption, strings included.
 const encValue = (value) => enc(JSON.stringify(value));
 
@@ -17,16 +15,12 @@ describe('FieldEncryptionService', () => {
 
     beforeEach(() => {
         // Mock Cryptor emitting the real envelope shape
-        // (keyId:iv:ciphertext:encryptedKey) with the plaintext as base64
+        // (keyId:iv:ciphertext:encryptedKey) with the plaintext as hex
         // ciphertext; only such envelopes are treated as encrypted.
         mockCryptor = {
             encrypt: jest.fn().mockImplementation((value) => enc(value)),
             decrypt: jest.fn().mockImplementation((value) => {
-                const parts = value.split(':');
-                if (parts.length !== 4 || parts[0] !== MOCK_KEY_ID) {
-                    throw new Error('Invalid encrypted format');
-                }
-                return Buffer.from(parts[2], 'base64').toString();
+                return fakePlaintext(value);
             }),
         };
 
@@ -424,7 +418,8 @@ describe('FieldEncryptionService', () => {
             expect(document).toEqual(original);
         });
 
-        it('should throw on decryption errors', async () => {
+        it('returns the stored value, and warns, when a field fails to decrypt', async () => {
+            jest.spyOn(console, 'warn').mockImplementation(() => {});
             mockCryptor.decrypt.mockRejectedValueOnce(
                 new Error('Decryption failed')
             );
@@ -436,9 +431,14 @@ describe('FieldEncryptionService', () => {
                 },
             };
 
-            await expect(
-                service.decryptFields('Credential', document)
-            ).rejects.toThrow('Decryption failed');
+            const result = await service.decryptFields('Credential', document);
+
+            const failed = [result.data.access_token, result.data.refresh_token].filter(
+                (value) => value.startsWith('a2V5SWQ=')
+            );
+            expect(failed).toHaveLength(1);
+            expect(console.warn).toHaveBeenCalled();
+            console.warn.mockRestore();
         });
     });
 
@@ -497,11 +497,16 @@ describe('FieldEncryptionService', () => {
     });
 
     describe('_isEncrypted', () => {
-        it('should detect the Cryptor envelope format', () => {
-            expect(service._isEncrypted(enc('data'))).toBe(true);
+        it('detects the Cryptor output shape (keyId:iv:ciphertext:encryptedKey)', () => {
+            expect(service._isEncrypted(fakeCiphertext('data'))).toBe(true);
+            expect(
+                service._isEncrypted(
+                    'a2V5SWQ=:00112233445566778899aabbccddeeff:0a1b2c:ZW5jS2V5'
+                )
+            ).toBe(true);
         });
 
-        it('should reject non-encrypted formats', () => {
+        it('rejects non-encrypted formats', () => {
             expect(service._isEncrypted('plaintext')).toBe(false);
             expect(service._isEncrypted('one:two:three')).toBe(false);
             expect(service._isEncrypted('one:two')).toBe(false);
@@ -516,6 +521,210 @@ describe('FieldEncryptionService', () => {
             expect(service._isEncrypted(null)).toBe(false);
             expect(service._isEncrypted(undefined)).toBe(false);
             expect(service._isEncrypted(123)).toBe(false);
+        });
+
+        it.each([
+            'https://user:pw@host:443',
+            'a:b:c:d',
+            'host:8080:path:x',
+            'keyId:longer:data:with:colons:enckey',
+            // right shape, wrong parts
+            'a2V5SWQ=:tooshort:0a1b2c:ZW5jS2V5',
+            'a2V5SWQ=:00112233:0a1b2c:ZW5jS2V5', // iv too short (hex, but not 16 bytes)
+            'a2V5SWQ=:00112233445566778899aabbccddeeff00:0a1b2c:ZW5jS2V5', // iv too long
+            'not base64!:00112233445566778899aabbccddeeff:0a1b2c:ZW5jS2V5', // keyId
+            'a2V5SWQ=:00112233445566778899aabbccddeeff:0a1:ZW5jS2V5',
+            'a2V5SWQ=:00112233445566778899aabbccddeeff:0a1b2c:not base64!',
+            // five parts: one colon too many
+            'a2V5SWQ=:00112233445566778899aabbccddeeff:0a1b2c:ZW5jS2V5:extra',
+            '',
+        ])('rejects plaintext that merely has colons: %p', (value) => {
+            expect(service._isEncrypted(value)).toBe(false);
+        });
+    });
+
+    describe('plaintext that looks a little like ciphertext (3+ colons)', () => {
+        const colonPlaintext = {
+            url: 'https://user:pw@host:443',
+            letters: 'a:b:c:d',
+            // matches the ciphertext SHAPE; only decrypt can tell it is not
+            shaped: 'a2V5SWQ=:00112233445566778899aabbccddeeff:0a1b2c:ZW5jS2V5',
+        };
+
+        beforeEach(() => {
+            jest.spyOn(console, 'warn').mockImplementation(() => {});
+        });
+        afterEach(() => console.warn.mockRestore());
+
+        it('decryptFields returns plain values with colons untouched, without calling the cryptor', async () => {
+            const document = {
+                data: {
+                    access_token: colonPlaintext.url,
+                    refresh_token: colonPlaintext.letters,
+                },
+            };
+
+            const result = await service.decryptFields('Credential', document);
+
+            expect(result.data).toEqual(document.data);
+            expect(mockCryptor.decrypt).not.toHaveBeenCalled();
+        });
+
+        it('decryptFieldsInBulk reads every row, plaintext ones included', async () => {
+            const documents = [
+                { data: { access_token: colonPlaintext.url } },
+                { data: { access_token: fakeCiphertext('real-secret') } },
+                { data: { refresh_token: colonPlaintext.letters } },
+            ];
+
+            const result = await service.decryptFieldsInBulk('Credential', documents);
+
+            expect(result[0].data.access_token).toBe(colonPlaintext.url);
+            expect(result[1].data.access_token).toBe('real-secret');
+            expect(result[2].data.refresh_token).toBe(colonPlaintext.letters);
+        });
+
+        it('a value shaped like ciphertext that fails to decrypt is returned as stored, with a warning', async () => {
+            mockCryptor.decrypt.mockRejectedValueOnce(new Error('bad key'));
+            const document = {
+                data: {
+                    access_token: colonPlaintext.shaped,
+                    refresh_token: fakeCiphertext('still-decrypted'),
+                },
+            };
+
+            const result = await service.decryptFields('Credential', document);
+
+            expect(result.data.access_token).toBe(colonPlaintext.shaped);
+            expect(result.data.refresh_token).toBe('still-decrypted');
+            expect(console.warn).toHaveBeenCalledWith(
+                '[Frigg]',
+                expect.stringContaining('Could not decrypt Credential.data.access_token'),
+                expect.anything()
+            );
+        });
+
+        it('one undecryptable row does not fail decryptFieldsInBulk', async () => {
+            mockCryptor.decrypt
+                .mockRejectedValueOnce(new Error('bad key'))
+                .mockImplementation((value) => fakePlaintext(value));
+            const documents = [
+                { data: { access_token: colonPlaintext.shaped } },
+                { data: { access_token: fakeCiphertext('ok') } },
+            ];
+
+            const result = await service.decryptFieldsInBulk('Credential', documents);
+
+            expect(result[0].data.access_token).toBe(colonPlaintext.shaped);
+            expect(result[1].data.access_token).toBe('ok');
+        });
+
+        it('encrypts colon plaintext on write instead of skipping it as "already encrypted"', async () => {
+            const result = await service.encryptFields('Credential', {
+                data: { access_token: colonPlaintext.url },
+            });
+
+            expect(mockCryptor.encrypt).toHaveBeenCalledWith(JSON.stringify(colonPlaintext.url));
+            expect(result.data.access_token).toBe(encValue(colonPlaintext.url));
+        });
+    });
+
+    describe('deployed: a ciphertext-shaped value that fails to decrypt fails the read', () => {
+        const ciphertext = fakeCiphertext('secret');
+        let deployed;
+
+        beforeEach(() => {
+            deployed = new FieldEncryptionService({
+                cryptor: mockCryptor,
+                schema: mockSchema,
+                failClosedOnDecryptError: () => true,
+            });
+        });
+
+        it('decryptFields throws FieldDecryptionError, with the cause, instead of returning ciphertext', async () => {
+            const cause = new Error('bad key');
+            mockCryptor.decrypt.mockRejectedValueOnce(cause);
+
+            const read = deployed.decryptFields('Credential', {
+                data: { access_token: ciphertext },
+            });
+
+            await expect(read).rejects.toBeInstanceOf(FieldDecryptionError);
+            await expect(read).rejects.toMatchObject({
+                message: 'Could not decrypt Credential.data.access_token',
+                cause,
+            });
+        });
+
+        it('decryptFieldsInBulk fails too', async () => {
+            mockCryptor.decrypt.mockRejectedValueOnce(new Error('bad key'));
+
+            await expect(
+                deployed.decryptFieldsInBulk('Credential', [
+                    { data: { access_token: ciphertext } },
+                ])
+            ).rejects.toBeInstanceOf(FieldDecryptionError);
+        });
+
+        it('legacy plaintext is still read as stored: it never reaches the cryptor', async () => {
+            const result = await deployed.decryptFields('Credential', {
+                data: { access_token: 'plain-legacy-token' },
+            });
+
+            expect(result.data.access_token).toBe('plain-legacy-token');
+            expect(mockCryptor.decrypt).not.toHaveBeenCalled();
+        });
+
+        it('a value that decrypts is returned decrypted', async () => {
+            const result = await deployed.decryptFields('Credential', {
+                data: { access_token: ciphertext },
+            });
+
+            expect(result.data.access_token).toBe('secret');
+        });
+    });
+
+    describe('fail-closed default follows the runtime', () => {
+        const saved = {};
+        const keys = ['JEST_WORKER_ID', 'FRIGG_PROVIDER', 'NETLIFY_DEV'];
+
+        beforeEach(() => {
+            for (const key of keys) saved[key] = process.env[key];
+            jest.spyOn(console, 'warn').mockImplementation(() => {});
+        });
+        afterEach(() => {
+            for (const key of keys) {
+                if (saved[key] === undefined) delete process.env[key];
+                else process.env[key] = saved[key];
+            }
+            console.warn.mockRestore();
+        });
+
+        const readFailing = () => {
+            mockCryptor.decrypt.mockRejectedValueOnce(new Error('bad key'));
+            return new FieldEncryptionService({
+                cryptor: mockCryptor,
+                schema: mockSchema,
+            }).decryptFields('Credential', {
+                data: { access_token: fakeCiphertext('secret') },
+            });
+        };
+
+        it('throws in a deployed Netlify function', async () => {
+            delete process.env.JEST_WORKER_ID;
+            delete process.env.NETLIFY_DEV;
+            process.env.FRIGG_PROVIDER = 'netlify';
+
+            await expect(readFailing()).rejects.toBeInstanceOf(FieldDecryptionError);
+        });
+
+        it('returns the stored value under `netlify dev`', async () => {
+            delete process.env.JEST_WORKER_ID;
+            process.env.FRIGG_PROVIDER = 'netlify';
+            process.env.NETLIFY_DEV = 'true';
+
+            const result = await readFailing();
+            expect(result.data.access_token).toBe(fakeCiphertext('secret'));
         });
     });
 
