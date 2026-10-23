@@ -14,6 +14,8 @@ class TestMongo {
     async start() {
         this.#mongoServer = await MongoMemoryServer.create({
             binary: { version: MONGODB_BINARY_VERSION },
+            // The library's default, ephemeralForTest, was removed in MongoDB 7.
+            instance: { storageEngine: 'wiredTiger' },
         });
         process.env.MONGO_URI = this.#mongoServer.getUri();
         console.log('Started in memory mongo server', process.env.MONGO_URI);
