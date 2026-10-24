@@ -1,8 +1,8 @@
 const { Module } = require('../module');
+const { DEFAULT_SCOPE_POLICY } = require('../scope-policy');
 const {
     findModuleDefinitionForEntity,
 } = require('../utils/find-module-definition');
-const { DEFAULT_SCOPE_POLICY } = require('../scope-policy');
 
 class GetEntityOptionsById {
     /**
