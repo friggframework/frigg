@@ -35,7 +35,6 @@ const constantsToBeMigrated = {
         REFRESH_USER_ACTION_OPTIONS: 'REFRESH_USER_ACTION_OPTIONS',
         WEBHOOK_RECEIVED: 'WEBHOOK_RECEIVED', // HTTP handler, no DB
         ON_WEBHOOK: 'ON_WEBHOOK', // Queue worker, DB-connected
-        // etc...
     },
     types: {
         LIFE_CYCLE_EVENT: 'LIFE_CYCLE_EVENT',
@@ -44,7 +43,6 @@ const constantsToBeMigrated = {
 };
 
 class IntegrationBase {
-    // todo: maybe we can pass this as Dependency Injection in the sub-class constructor
     integrationRepository = createIntegrationRepository();
     integrationMappingRepository = createIntegrationMappingRepository();
     updateIntegrationStatus = new UpdateIntegrationStatus({
@@ -71,7 +69,7 @@ class IntegrationBase {
 
     static getOptionDetails() {
         const options = new Options({
-            module: Object.values(this.Definition.modules)[0], // This is a placeholder until we revamp the frontend
+            module: Object.values(this.Definition.modules)[0],
             ...this.Definition,
         });
         return options.get();
@@ -95,7 +93,6 @@ class IntegrationBase {
             name: 'Integration Name',
             logo: '',
             description: '',
-            // etc...
         },
     };
 
@@ -106,8 +103,6 @@ class IntegrationBase {
     static getCurrentVersion() {
         return this.Definition.version;
     }
-
-    // REMOVED: registerEventHandlers() - Event handling is now done by IntegrationEventDispatcher
 
     constructor(params = {}) {
         this.modules = {};
@@ -174,7 +169,6 @@ class IntegrationBase {
         };
     }
 
-    // todo: debate wether we want to keep this pattern to set the record or not.
     /**
      * Persist the database record and module instances onto this integration instance.
      * Accepts either a plain object containing the persisted fields or an object with
@@ -220,10 +214,6 @@ class IntegrationBase {
 
         this._isHydrated = Boolean(this.id);
 
-        // Log the instance-open exactly once per hydrated instance, so an
-        // integration is visible in telemetry even on a path that never
-        // dispatches a handler. integration_type + the full id context are
-        // attached automatically by the bound telemetry service.
         if (this._isHydrated && !this._instantiationLogged) {
             this._instantiationLogged = true;
             try {
@@ -259,8 +249,6 @@ class IntegrationBase {
         };
     }
 
-    // Stage and appName are record resource fields; binding them would
-    // only land in droppedKeys.
     getLoggerBindings() {
         const { integrationId, integrationType, userId, version } =
             this.getTelemetryContext();
@@ -288,8 +276,6 @@ class IntegrationBase {
     _appendModules(integrationModules) {
         const modules = {};
 
-        // Build reverse mapping: definition.getName() → referenceKey
-        // e.g., 'quo-attio' → 'quo', 'attio' → 'attio'
         const moduleNameToKey = {};
         if (this.constructor.Definition?.modules) {
             for (const [key, moduleConfig] of Object.entries(
@@ -297,7 +283,6 @@ class IntegrationBase {
             )) {
                 const definition = moduleConfig.definition;
                 if (definition) {
-                    // Use getName() if available, fallback to moduleName
                     const definitionName =
                         typeof definition.getName === 'function'
                             ? definition.getName()
@@ -315,8 +300,6 @@ class IntegrationBase {
                     ? module.getName()
                     : module.name;
 
-            // Use the reference key from Definition.modules if available,
-            // otherwise fall back to moduleName
             const key = moduleNameToKey[moduleName] || moduleName;
 
             if (key) {
@@ -324,11 +307,6 @@ class IntegrationBase {
                 this[key] = module;
             }
 
-            // Wire the Delegate pattern so Module can notify this integration
-            // of events it cannot handle itself (e.g. credential invalidation
-            // needing an Integration.status flip). Without this, Module.notify
-            // silently no-ops and Integration.status never updates on auth
-            // failure.
             if (module && typeof module === 'object') {
                 module.delegate = this;
             }
@@ -438,7 +416,6 @@ class IntegrationBase {
     }
 
     async getMapping(sourceId) {
-        // todo: not sure we should call the repository directly from here
         return this.integrationMappingRepository.findMappingBy(
             this.id,
             sourceId
@@ -449,7 +426,6 @@ class IntegrationBase {
         if (!sourceId) {
             throw new Error(`sourceId must be set`);
         }
-        // todo: not sure we should call the repository directly from here
         return await this.integrationMappingRepository.upsertMapping(
             this.id,
             sourceId,
@@ -601,7 +577,6 @@ class IntegrationBase {
      * WEBHOOK EVENT HANDLERS
      */
     async onWebhookReceived({ req, res }) {
-        // Default: queue webhook for processing
         const body = req.body;
         const integrationId = req.params.integrationId || null;
 
@@ -655,8 +630,6 @@ class IntegrationBase {
         );
     }
 
-    // === Domain Methods (moved from Integration.js) ===
-
     getConfig() {
         return this.config;
     }
@@ -670,8 +643,6 @@ class IntegrationBase {
         this[key] = module;
     }
 
-    // The raw error can echo a request with its credentials, and messages
-    // reach end users, so only a fixed text is stored.
     addError(error) {
         if (!this.messages.errors) {
             this.messages.errors = [];
@@ -805,7 +776,6 @@ class IntegrationBase {
 
             const extEvents = extension.events || {};
             for (const [eventName, eventDef] of Object.entries(extEvents)) {
-                // Conflict detection: another extension binding already claimed this event name.
                 if (mergedByExtension.has(eventName)) {
                     const prev = mergedByExtension.get(eventName);
                     throw new Error(
@@ -815,8 +785,6 @@ class IntegrationBase {
                     );
                 }
 
-                // Subclass shadowing: if the subclass set this.events[eventName] before initialize(),
-                // it wins. Warn if the binding tried to wire an override that's now ignored.
                 if (this.events[eventName]) {
                     if (typeof handlers[eventName] === 'string') {
                         this.logger.warn(
@@ -895,7 +863,6 @@ class IntegrationBase {
         return options.get();
     }
 
-    // Legacy method for backward compatibility
     async loadModules() {
         // This method was used in the old architecture for loading modules
         // In the new architecture, modules are injected via constructor

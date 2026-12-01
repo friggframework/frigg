@@ -8,7 +8,6 @@ const path = require('path');
 const fs = require('fs');
 const { ensurePrismaLayerExists } = require('./prisma-layer-manager');
 
-// Mock fs and buildPrismaLayer
 jest.mock('fs');
 jest.mock('../../../scripts/build-prisma-layer', () => ({
     buildPrismaLayer: jest.fn(),
@@ -26,7 +25,6 @@ const inputsFor = ({ prismaBinaryTarget = 'rhel-openssl-3.0.x' } = {}) => ({
 const markerFor = (overrides = {}) =>
     JSON.stringify({ ...inputsFor(), ...overrides });
 
-// Helper to mock fs methods for different scenarios
 const mockFs = {
     completedBuild: () => {
         fs.existsSync = jest.fn((path) => {
@@ -71,7 +69,6 @@ describe('Prisma Layer Manager', () => {
     describe('ensurePrismaLayerExists()', () => {
         it('should skip build if layer already exists', async () => {
             fs.existsSync = jest.fn((path) => {
-                // Completion marker exists
                 if (path.endsWith('.build-complete')) return true;
                 return false;
             });
@@ -144,7 +141,6 @@ describe('Prisma Layer Manager', () => {
         it('should use correct layer path relative to project root', async () => {
             process.cwd = jest.fn().mockReturnValue('/custom/project/path');
             fs.existsSync = jest.fn((path) => {
-                // Completion marker exists
                 if (path.endsWith('.build-complete')) return true;
                 return false;
             });
@@ -330,7 +326,6 @@ describe('Prisma Layer Manager', () => {
             it('should wait for active build process to complete (TDD)', async () => {
                 jest.useFakeTimers();
 
-                // Mock active lock file with running process
                 const activePid = 12345;
                 let completionMarkerExists = false;
                 fs.existsSync = jest.fn((path) => {
@@ -345,21 +340,18 @@ describe('Prisma Layer Manager', () => {
                 fs.writeFileSync = jest.fn();
                 fs.rmSync = jest.fn();
 
-                // Mock process.kill to simulate running process, then completion
                 let killCallCount = 0;
                 const originalKill = process.kill;
                 process.kill = jest.fn((pid, signal) => {
                     killCallCount++;
                     if (killCallCount >= 3) {
-                        // After 3 seconds, build completes
                         completionMarkerExists = true;
                     }
-                    return true; // Process is running
+                    return true;
                 });
 
                 const promise = ensurePrismaLayerExists();
 
-                // Fast-forward through the wait loop
                 for (let i = 0; i < 5; i++) {
                     jest.advanceTimersByTime(1000);
                     await Promise.resolve();
@@ -367,7 +359,6 @@ describe('Prisma Layer Manager', () => {
 
                 await promise;
 
-                // Should not rebuild (waited for concurrent build)
                 expect(buildPrismaLayer).not.toHaveBeenCalled();
 
                 process.kill = originalKill;
@@ -375,7 +366,6 @@ describe('Prisma Layer Manager', () => {
             });
 
             it('should clean stale lock file if process not running (TDD)', async () => {
-                // Mock stale lock file (process not running)
                 fs.existsSync = jest.fn((path) => {
                     if (path.endsWith('.build-complete')) return false;
                     if (path.endsWith('.build-lock')) return true;
@@ -387,7 +377,6 @@ describe('Prisma Layer Manager', () => {
                 fs.mkdirSync = jest.fn();
                 fs.rmSync = jest.fn();
 
-                // Mock process.kill to throw (process not running)
                 const originalKill = process.kill;
                 process.kill = jest.fn(() => {
                     throw new Error('ESRCH');
@@ -397,22 +386,16 @@ describe('Prisma Layer Manager', () => {
 
                 await ensurePrismaLayerExists();
 
-                // Should remove stale lock
                 expect(fs.rmSync).toHaveBeenCalledWith('/project/layers/prisma/.build-lock', { force: true });
-                // Should proceed with build
                 expect(buildPrismaLayer).toHaveBeenCalled();
 
                 process.kill = originalKill;
             });
 
             it('should create and remove lock file during build (TDD)', async () => {
-                // Mock to simulate successful build flow
                 fs.existsSync = jest.fn((path) => {
-                    // Completion marker doesn't exist initially
                     if (path.endsWith('.build-complete')) return false;
-                    // Lock file exists in finally block (after writeFileSync)
                     if (path.endsWith('.build-lock')) return true;
-                    // Directory doesn't exist initially
                     if (path.endsWith('layers/prisma')) return false;
                     return false;
                 });
@@ -423,22 +406,18 @@ describe('Prisma Layer Manager', () => {
 
                 await ensurePrismaLayerExists();
 
-                // Should create directory for lock file
                 expect(fs.mkdirSync).toHaveBeenCalledWith('/project/layers/prisma', { recursive: true });
 
-                // Should create lock file with PID
                 expect(fs.writeFileSync).toHaveBeenCalledWith(
                     '/project/layers/prisma/.build-lock',
                     expect.any(String)
                 );
 
-                // Should create completion marker
                 expect(fs.writeFileSync).toHaveBeenCalledWith(
                     '/project/layers/prisma/.build-complete',
                     expect.any(String)
                 );
 
-                // Should remove lock file in finally block
                 expect(fs.rmSync).toHaveBeenCalledWith(
                     '/project/layers/prisma/.build-lock',
                     { force: true }
@@ -450,7 +429,6 @@ describe('Prisma Layer Manager', () => {
                 fs.mkdirSync = jest.fn();
                 buildPrismaLayer.mockRejectedValue(new Error('Build failed'));
 
-                // After failure, directory exists
                 fs.existsSync = jest.fn((path) => {
                     if (path.endsWith('.build-complete')) return false;
                     if (path.endsWith('.build-lock')) return true;
@@ -460,7 +438,6 @@ describe('Prisma Layer Manager', () => {
 
                 await expect(ensurePrismaLayerExists()).rejects.toThrow('Build failed');
 
-                // Should remove lock file in finally block
                 expect(fs.rmSync).toHaveBeenCalledWith(
                     '/project/layers/prisma/.build-lock',
                     { force: true }
@@ -474,16 +451,13 @@ describe('Prisma Layer Manager', () => {
 
                 const promise = ensurePrismaLayerExists();
 
-                // Fast-forward through the wait
                 jest.advanceTimersByTime(1000);
 
                 await promise;
 
                 // Should NOT manually clean (buildPrismaLayer handles this)
                 expect(fs.rmSync).not.toHaveBeenCalled();
-                // Should rebuild
                 expect(buildPrismaLayer).toHaveBeenCalled();
-                // Should create completion marker
                 expect(fs.writeFileSync).toHaveBeenCalledWith(
                     '/project/layers/prisma/.build-complete',
                     expect.any(String)
@@ -508,7 +482,6 @@ describe('Prisma Layer Manager', () => {
                 mockFs.noBuild();
                 buildPrismaLayer.mockRejectedValue(new Error('Build failed'));
 
-                // After build attempt fails, directory exists
                 fs.existsSync = jest.fn((path) => {
                     if (path.endsWith('.build-complete')) return false;
                     if (path.endsWith('layers/prisma')) return true;
@@ -517,7 +490,6 @@ describe('Prisma Layer Manager', () => {
 
                 await expect(ensurePrismaLayerExists()).rejects.toThrow('Build failed');
 
-                // Should clean up after failure
                 expect(fs.rmSync).toHaveBeenCalledWith(
                     '/project/layers/prisma',
                     { recursive: true, force: true }
@@ -531,13 +503,10 @@ describe('Prisma Layer Manager', () => {
 
                 const promise = ensurePrismaLayerExists();
 
-                // Fast-forward through the wait
                 jest.advanceTimersByTime(1000);
 
                 await promise;
 
-                // Should wait before rebuilding
-                // Should still attempt to build
                 expect(buildPrismaLayer).toHaveBeenCalled();
 
                 jest.useRealTimers();
@@ -546,7 +515,6 @@ describe('Prisma Layer Manager', () => {
             it('should detect when concurrent process completes during wait (TDD)', async () => {
                 jest.useFakeTimers();
 
-                // Simulate lock file existing with completion happening during wait
                 let completionMarkerExists = false;
                 let lockFileExists = true;
                 fs.existsSync = jest.fn((path) => {
@@ -561,22 +529,19 @@ describe('Prisma Layer Manager', () => {
                 fs.writeFileSync = jest.fn();
                 fs.rmSync = jest.fn();
 
-                // Mock process.kill to simulate active process
                 let killCallCount = 0;
                 const originalKill = process.kill;
                 process.kill = jest.fn((pid, signal) => {
                     killCallCount++;
                     if (killCallCount >= 3) {
-                        // After 3 checks, build completes
                         completionMarkerExists = true;
                         lockFileExists = false;
                     }
-                    return true; // Process is running
+                    return true;
                 });
 
                 const promise = ensurePrismaLayerExists();
 
-                // Fast-forward through the wait loop
                 for (let i = 0; i < 5; i++) {
                     jest.advanceTimersByTime(1000);
                     await Promise.resolve();
@@ -584,7 +549,6 @@ describe('Prisma Layer Manager', () => {
 
                 await promise;
 
-                // Should not rebuild (concurrent process completed)
                 expect(buildPrismaLayer).not.toHaveBeenCalled();
 
                 process.kill = originalKill;

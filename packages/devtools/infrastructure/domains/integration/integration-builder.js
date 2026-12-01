@@ -53,14 +53,14 @@ class IntegrationBuilder extends InfrastructureBuilder {
     }
 
     getDependencies() {
-        return []; // No dependencies - integrations can run independently
+        return [];
     }
 
     validate(appDefinition) {
         const result = new ValidationResult();
 
         if (!appDefinition.integrations) {
-            return result; // Not an error, just no integrations
+            return result;
         }
 
         if (!Array.isArray(appDefinition.integrations)) {
@@ -68,7 +68,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             return result;
         }
 
-        // Validate each integration
         appDefinition.integrations.forEach((integration, index) => {
             if (!integration?.Definition?.name) {
                 result.addError(
@@ -99,12 +98,10 @@ class IntegrationBuilder extends InfrastructureBuilder {
             iamStatements: [],
         };
 
-        // Get structured discovery result
         const discovery =
             discoveredResources._structured ||
             this.convertFlatDiscoveryToStructured(discoveredResources);
 
-        // Use IntegrationResourceResolver to make ownership decisions
         const resolver = new IntegrationResourceResolver();
         const decisions = resolver.resolveAll(appDefinition, discovery);
 
@@ -113,7 +110,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             `     InternalErrorQueue: ${decisions.internalErrorQueue.ownership} - ${decisions.internalErrorQueue.reason}`
         );
 
-        // Log per-integration decisions
         Object.keys(decisions.integrations).forEach((integrationName) => {
             const queueDecision = decisions.integrations[integrationName].queue;
             console.log(
@@ -121,7 +117,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             );
         });
 
-        // Build resources based on ownership decisions
         await this.buildFromDecisions(
             decisions,
             appDefinition,
@@ -144,23 +139,19 @@ class IntegrationBuilder extends InfrastructureBuilder {
             return discovery;
         }
 
-        // Check if resources are from CloudFormation stack
         if (flatDiscovery.fromCloudFormationStack) {
             discovery.fromCloudFormation = true;
             discovery.stackName = flatDiscovery.stackName || 'assumed-stack';
 
-            // Add stack-managed resources from existingLogicalIds
             const existingLogicalIds = flatDiscovery.existingLogicalIds || [];
             existingLogicalIds.forEach((logicalId) => {
                 let resourceType = '';
                 let physicalId = '';
 
-                // Determine resource type and physical ID
                 if (logicalId === 'InternalErrorQueue') {
                     resourceType = 'AWS::SQS::Queue';
                     physicalId = flatDiscovery.internalErrorQueueUrl;
                 } else if (logicalId.endsWith('Queue')) {
-                    // Integration-specific queue (e.g., SlackQueue, HubspotQueue)
                     resourceType = 'AWS::SQS::Queue';
                     const integrationName = logicalId
                         .replace('Queue', '')
@@ -196,7 +187,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             appDefinition
         );
 
-        // Create InternalErrorQueue if ownership = STACK
         const shouldCreateInternalErrorQueue =
             decisions.internalErrorQueue.ownership === ResourceOwnership.STACK;
 
@@ -218,7 +208,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
 
             console.log(`\n    Adding integration: ${integrationName}`);
 
-            // Create Lambda function definitions (serverless template code)
             await this.createFunctionDefinitions(
                 integration,
                 functionPackageConfig,
@@ -226,7 +215,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 usePrismaLayer
             );
 
-            // Create or reference SQS queue based on ownership decision
             const shouldCreateQueue =
                 queueDecision.ownership === ResourceOwnership.STACK;
 
@@ -257,11 +245,9 @@ class IntegrationBuilder extends InfrastructureBuilder {
     createFunctionPackageConfig(usePrismaLayer = true, appDefinition = {}) {
         return {
             exclude: [
-                // Exclude AWS SDK (provided by Lambda runtime)
                 'node_modules/aws-sdk/**',
                 'node_modules/@aws-sdk/**',
 
-                // Exclude Prisma (provided via Lambda Layer)
                 ...(usePrismaLayer
                     ? [
                           'node_modules/@prisma/**',
@@ -274,7 +260,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
 
                 ...nestedNodeModulesExcludes(appDefinition, usePrismaLayer),
 
-                // Exclude build tools (not needed at runtime)
                 'node_modules/esbuild/**',
                 'node_modules/@esbuild/**',
                 'node_modules/typescript/**',
@@ -286,9 +271,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 'node_modules/serverless-offline-sqs/**',
                 'node_modules/serverless-dotenv-plugin/**',
                 'node_modules/serverless-kms-grants/**',
-                // Note: DO NOT exclude serverless-http - it's a runtime dependency!
 
-                // Exclude dev/test dependencies
                 'node_modules/@friggframework/test/**',
                 'node_modules/@friggframework/eslint-config/**',
                 'node_modules/@friggframework/prettier-config/**',
@@ -296,7 +279,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 'node_modules/prettier/**',
                 'node_modules/eslint/**',
 
-                // Exclude local dev files
                 'deploy.log',
                 '.env.backup',
                 'docker-compose.yml',
@@ -308,11 +290,9 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 '.markdownlintignore',
                 'package-lock.json',
 
-                // Exclude development/test files (keep src/ - needed for integrations and api-modules)
                 'coverage/**',
                 'test/**',
                 'layers/**',
-                // Note: DO NOT exclude src/** - handlers need src/integrations and src/api-modules at runtime
                 '**/*.test.js',
                 '**/*.spec.js',
                 '**/.claude-flow/**',
@@ -333,9 +313,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
     ) {
         const integrationName = integration.Definition.name;
 
-        // Add webhook handler if enabled (BEFORE catch-all proxy route)
-        // CRITICAL: Webhook routes must be defined before the catch-all {proxy+} route
-        // to ensure proper route matching in AWS API Gateway/HTTP API
         const webhookConfig = integration.Definition.webhooks;
         if (
             webhookConfig &&
@@ -345,11 +322,11 @@ class IntegrationBuilder extends InfrastructureBuilder {
 
             result.functions[webhookFunctionName] = {
                 handler: `node_modules/@friggframework/core/handlers/routers/integration-webhook-routers.handlers.${integrationName}Webhook.handler`,
-                skipEsbuild: true, // Nested exports in node_modules - skip esbuild bundling
+                skipEsbuild: true,
                 package: functionPackageConfig,
                 ...(usePrismaLayer && {
                     layers: [{ Ref: 'PrismaLambdaLayer' }],
-                }), // Webhook handlers need Prisma for credential lookups
+                }),
                 events: [
                     {
                         httpApi: {
@@ -368,13 +345,11 @@ class IntegrationBuilder extends InfrastructureBuilder {
             console.log(`      ✓ Webhook handler function defined`);
         }
 
-        // Create HTTP API handler for integration (catch-all route AFTER
-        // webhooks). Extension routes get their own functions below.
         result.functions[integrationName] = {
             handler: `node_modules/@friggframework/core/handlers/routers/integration-defined-routers.handlers.${integrationName}.handler`,
-            skipEsbuild: true, // Nested exports in node_modules - skip esbuild bundling
+            skipEsbuild: true,
             package: functionPackageConfig,
-            ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }), // HTTP handlers need Prisma for integration queries
+            ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }),
             events: [
                 {
                     httpApi: {
@@ -386,8 +361,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
         };
         console.log(`      ✓ HTTP handler function defined`);
 
-        // One serverless function per extension binding, namespaced under
-        // /{bindingKey}. Prisma layer attached only when useDatabase is true.
         const sanitizeBindingKey = (name) =>
             String(name).replace(/[^A-Za-z0-9]/g, '');
         const extensionEntries = Object.entries(
@@ -401,12 +374,9 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 binding.useDatabase ??
                 (extension && extension.useDatabase) ??
                 false;
-            // Wire contract: core's integration-defined-routers derives the
-            // identical handler key. Keep both in sync.
             const fnName = `${integrationName}__${sanitizeBindingKey(
                 bindingKey
             )}`;
-            // Distinct binding keys can sanitize to the same fnName — fail loud rather than overwrite.
             if (
                 Object.prototype.hasOwnProperty.call(result.functions, fnName)
             ) {
@@ -434,13 +404,12 @@ class IntegrationBuilder extends InfrastructureBuilder {
             );
         }
 
-        // Create Queue Worker function
         const queueWorkerName = `${integrationName}QueueWorker`;
         result.functions[queueWorkerName] = {
             handler: `node_modules/@friggframework/core/handlers/workers/integration-defined-workers.handlers.${integrationName}.queueWorker`,
-            skipEsbuild: true, // Nested exports in node_modules - skip esbuild bundling
+            skipEsbuild: true,
             package: functionPackageConfig,
-            ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }), // Queue workers need Prisma for database operations
+            ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }),
             reservedConcurrency: 20,
             events: [
                 {
@@ -475,7 +444,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
             Properties: {
                 QueueName: '${self:custom.InternalErrorQueue}',
                 MessageRetentionPeriod: 1209600, // 14 days
-                VisibilityTimeout: 300, // 5 minutes — must be >= 6x DLQ processor Lambda timeout (30s × 6 = 180s)
+                VisibilityTimeout: 300,
             },
         };
 
@@ -497,10 +466,8 @@ class IntegrationBuilder extends InfrastructureBuilder {
      * Use external InternalErrorQueue
      */
     useExternalInternalErrorQueue(decision, result, functionPackageConfig) {
-        // Add ARN to environment for Lambda functions
         result.environment.INTERNAL_ERROR_QUEUE_ARN = decision.physicalId;
 
-        // Extract queue name from ARN for CloudWatch dimensions
         const arnParts = decision.physicalId.split(':');
         const queueName = arnParts[arnParts.length - 1];
 
@@ -521,7 +488,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
      * Called for both stack-owned and external InternalErrorQueues.
      */
     createDLQObservability(result, functionPackageConfig, queueArn, queueName) {
-        // CloudWatch Alarm: fires when any message lands in the DLQ
         result.resources.DLQMessageAlarm = {
             Type: 'AWS::CloudWatch::Alarm',
             Properties: {
@@ -539,7 +505,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             },
         };
 
-        // DLQ processor Lambda: logs failed messages with structured context
         result.functions.dlqProcessor = {
             handler:
                 'node_modules/@friggframework/core/handlers/workers/dlq-processor.dlqProcessor',
@@ -592,7 +557,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             ),
         };
 
-        // Add queue URL to environment
         this.setQueueUrlEnvironment(
             integrationName,
             { Ref: queueReference },
@@ -600,7 +564,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             appDefinition
         );
 
-        // Add queue name to custom section
         result.custom[queueReference] = queueName;
 
         console.log(`  ✓ Created ${queueReference} resource`);
@@ -615,7 +578,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
         result,
         appDefinition
     ) {
-        // Add queue URL to environment for Lambda functions
         this.setQueueUrlEnvironment(
             integrationName,
             decision.physicalId,
@@ -623,9 +585,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             appDefinition
         );
 
-        // The base role grants these only on the queues the stack names, and
-        // the queue worker sends, looks up and defers rate-limited messages
-        // on this queue too (ADR-049).
         result.iamStatements.push({
             Effect: 'Allow',
             Action: [

@@ -28,7 +28,6 @@ const { SsmDiscovery } = require('../parameters/ssm-discovery');
  * @returns {boolean} True if discovery is needed
  */
 function shouldRunDiscovery(appDefinition) {
-    // Priority 1: Check AppDefinition-level configuration
     if (appDefinition.aws?.discovery?.enabled !== undefined) {
         const enabled = appDefinition.aws.discovery.enabled;
         console.log(
@@ -37,7 +36,6 @@ function shouldRunDiscovery(appDefinition) {
         return enabled;
     }
 
-    // Priority 2: Check environment variable
     console.log(
         '⚙️  Checking FRIGG_SKIP_AWS_DISCOVERY:',
         process.env.FRIGG_SKIP_AWS_DISCOVERY
@@ -50,7 +48,6 @@ function shouldRunDiscovery(appDefinition) {
         return false;
     }
 
-    // Priority 3: Auto-detect based on enabled features
     return (
         appDefinition.vpc?.enable === true ||
         appDefinition.encryption?.fieldLevelEncryptionMethod === 'kms' ||
@@ -76,44 +73,37 @@ async function gatherDiscoveredResources(appDefinition) {
     console.log('🔍 Running cloud resource discovery...');
 
     try {
-        // Get cloud provider (defaults to AWS, can be overridden via env var)
         const providerName = process.env.CLOUD_PROVIDER || appDefinition.provider || 'aws';
         const region = process.env.AWS_REGION || 'us-east-1';
 
         console.log(`   Provider: ${providerName}`);
         console.log(`   Region: ${region}`);
 
-        // Create provider adapter
         const provider = CloudProviderFactory.create(providerName, region);
 
-        // Build discovery configuration
         const stage = process.env.SLS_STAGE || 'dev';
         const stackName = `${appDefinition.name || 'create-frigg-app'}-${stage}`;
         const serviceName = appDefinition.name || 'create-frigg-app';
 
-        // Try CloudFormation-first discovery
         const cfDiscovery = new CloudFormationDiscovery(provider, { serviceName, stage });
         const stackResources = await cfDiscovery.discoverFromStack(stackName);
 
-        // Validate CF discovery results - check for ANY useful infrastructure
-        const hasVpcData = stackResources?.defaultVpcId;  // VPC resource in stack
-        const hasKmsData = stackResources?.defaultKmsKeyId;  // KMS resource in stack
-        const hasAuroraData = stackResources?.auroraClusterId;  // Aurora in stack
+        const hasVpcData = stackResources?.defaultVpcId;
+        const hasKmsData = stackResources?.defaultKmsKeyId;
+        const hasAuroraData = stackResources?.auroraClusterId;
         
         // Check for routing infrastructure (proves VPC config exists even with external VPC)
-        const hasRoutingInfra = stackResources?.routeTableId ||  // FriggLambdaRouteTable
-                               stackResources?.natRoute ||        // FriggNATRoute
-                               stackResources?.vpcEndpoints?.s3 || // VPC endpoints
+        const hasRoutingInfra = stackResources?.routeTableId ||
+                               stackResources?.natRoute ||
+                               stackResources?.vpcEndpoints?.s3 ||
                                stackResources?.vpcEndpoints?.dynamodb;
         
-        // Stack is useful if it has EITHER actual resources OR routing infrastructure
         const hasSomeUsefulData = hasVpcData || hasKmsData || hasAuroraData || hasRoutingInfra;
         
         if (hasRoutingInfra && !hasVpcData) {
             console.log('  ✓ Found VPC routing infrastructure in stack (external VPC pattern)');
         }
 
-        // Check if we're in isolated mode (each stage gets its own VPC/Aurora)
         const isIsolatedMode = appDefinition.managementMode === 'managed' &&
                                appDefinition.vpcIsolation === 'isolated';
 
@@ -146,16 +136,11 @@ async function gatherDiscoveredResources(appDefinition) {
             return stackResources;
         }
 
-        // In isolated mode, NEVER fall back to AWS discovery for VPC/Aurora
-        // These resources must be isolated per stage, so we either:
-        // 1. Use resources from THIS stage's CloudFormation stack (handled above)
-        // 2. Return empty to CREATE fresh isolated resources for this stage
         if (isIsolatedMode) {
             console.log('  ℹ Isolated mode: No CloudFormation stack or no VPC/Aurora in stack');
             console.log('  ℹ Will create fresh isolated VPC/Aurora for this stage');
             console.log('  ℹ Checking for shared KMS key...');
 
-            // KMS keys CAN be shared across stages (encryption keys are safe to reuse)
             const kmsDiscovery = new KmsDiscovery(provider);
             const kmsConfig = {
                 serviceName: appDefinition.name || 'create-frigg-app',
@@ -175,14 +160,12 @@ async function gatherDiscoveredResources(appDefinition) {
             return {};
         }
 
-        // Fallback to AWS API discovery (fresh deployment, stack not found, or stack has no useful data)
         if (stackResources && !hasSomeUsefulData) {
             console.log('  ℹ Stack found but contains no usable resources - running AWS API discovery...');
         } else {
             console.log('  ℹ No stack found - running AWS API discovery...');
         }
 
-        // Create domain discovery services with provider
         const vpcDiscovery = new VpcDiscovery(provider);
         const kmsDiscovery = new KmsDiscovery(provider);
         const auroraDiscovery = new AuroraDiscovery(provider);
@@ -198,7 +181,6 @@ async function gatherDiscoveredResources(appDefinition) {
             includeSecrets: true,
         };
 
-        // Run discoveries in parallel for better performance
         const [vpcResources, kmsResources, dbResources, ssmResources] =
             await Promise.all([
                 appDefinition.vpc?.enable ? vpcDiscovery.discover(config) : Promise.resolve({}),
@@ -213,7 +195,6 @@ async function gatherDiscoveredResources(appDefinition) {
                     : Promise.resolve({}),
             ]);
 
-        // Aggregate results
         const discoveredResources = {
             ...vpcResources,
             ...kmsResources,
@@ -228,7 +209,6 @@ async function gatherDiscoveredResources(appDefinition) {
         console.error('❌ Cloud resource discovery failed:', error.message);
         console.error('Stack:', error.stack);
 
-        // Check if discovery failures should fail the deployment
         const failOnError = appDefinition.aws?.discovery?.failOnError ?? false;
 
         if (failOnError) {
@@ -238,7 +218,6 @@ async function gatherDiscoveredResources(appDefinition) {
             throw error;
         }
 
-        // Graceful degradation - return empty resources and let validation handle it
         console.warn(
             '⚠️  Continuing with empty discovered resources. This may cause deployment issues if resources are required.'
         );

@@ -6,7 +6,6 @@ const {
     SSM_PRELOAD_NODE_OPTIONS,
 } = require('./domains/parameters/offload-utils');
 
-// Helper to build discovery responses with overridable fields
 const createDiscoveryResponse = (overrides = {}) => ({
     defaultVpcId: 'vpc-123456',
     vpcCidr: '172.31.0.0/16', // Provide VPC CIDR so security group fallbacks can be tested
@@ -26,7 +25,6 @@ const createDiscoveryResponse = (overrides = {}) => ({
     ...overrides,
 });
 
-// Mock resource discovery to prevent actual AWS calls
 jest.mock('./domains/shared/resource-discovery', () => {
     const originalModule = jest.requireActual('./domains/shared/resource-discovery');
     return {
@@ -35,8 +33,6 @@ jest.mock('./domains/shared/resource-discovery', () => {
     };
 });
 
-// The Prisma layer build runs `npm install` into packages/devtools/layers/prisma;
-// a unit test must never do that (it took ~40 s and rewrote tracked files).
 jest.mock('./domains/shared/utilities/prisma-layer-manager', () => ({
     ensurePrismaLayerExists: jest.fn().mockResolvedValue(undefined),
 }));
@@ -65,7 +61,6 @@ describe('composeServerlessDefinition', () => {
     let mockIntegration;
 
     beforeEach(() => {
-        // Reset the mock to default behavior
         gatherDiscoveredResources.mockResolvedValue(createDiscoveryResponse());
 
         mockIntegration = {
@@ -74,16 +69,13 @@ describe('composeServerlessDefinition', () => {
             }
         };
 
-        // Mock process.argv to avoid offline mode during tests
         process.argv = ['node', 'test'];
 
-        // Clear AWS_REGION for tests
         delete process.env.AWS_REGION;
     });
 
     afterEach(() => {
         jest.clearAllMocks();
-        // Restore env
         delete process.env.AWS_REGION;
         delete process.env.FRIGG_SKIP_AWS_DISCOVERY;
         process.argv = ['node', 'test'];
@@ -132,7 +124,6 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // VPC configuration should not be present when skipped
             expect(result.provider.vpc).toBeUndefined();
         });
     });
@@ -337,7 +328,6 @@ describe('composeServerlessDefinition', () => {
             expect(result.provider.vpc.subnetIds).toEqual(['subnet-custom1', 'subnet-custom2']);
         });
 
-        // Test all 9 combinations of VPC and Subnet management modes
         it('should handle create-new VPC with create subnets', async () => {
             const appDefinition = {
                 vpc: {
@@ -474,15 +464,12 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Verify new VPC uses 10.0.0.0/16
             expect(result.resources.Resources.FriggVPC.Properties.CidrBlock).toBe('10.0.0.0/16');
 
-            // Verify subnets use Fn::Cidr to generate non-conflicting CIDRs
             const subnet1Cidr = result.resources.Resources.FriggPrivateSubnet1.Properties.CidrBlock;
             const subnet2Cidr = result.resources.Resources.FriggPrivateSubnet2.Properties.CidrBlock;
             const publicSubnetCidr = result.resources.Resources.FriggPublicSubnet.Properties.CidrBlock;
 
-            // Check that CIDRs are generated using Fn::Cidr and Fn::Select
             expect(subnet1Cidr).toHaveProperty('Fn::Select');
             expect(subnet1Cidr['Fn::Select'][0]).toBe(0);
             expect(subnet2Cidr).toHaveProperty('Fn::Select');
@@ -509,12 +496,10 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Verify route tables are created
             expect(result.resources.Resources.FriggPublicRouteTable).toBeDefined();
             expect(result.resources.Resources.FriggPublicRoute).toBeDefined();
             expect(result.resources.Resources.FriggLambdaRouteTable).toBeDefined();
 
-            // Verify subnet associations
             expect(result.resources.Resources.FriggPublicSubnet1RouteTableAssociation).toBeDefined();
             expect(result.resources.Resources.FriggPrivateSubnet1RouteTableAssociation).toBeDefined();
             expect(result.resources.Resources.FriggPrivateSubnet2RouteTableAssociation).toBeDefined();
@@ -946,10 +931,8 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // We deliberately do NOT use the AWS Parameters-and-Secrets extension layer
             expect(result.provider.layers).toBeUndefined();
 
-            // Broad read grant present
             const ssmPermission = result.provider.iamRoleStatements.find(
                 statement => statement.Action.includes('ssm:GetParameter')
             );
@@ -965,7 +948,6 @@ describe('composeServerlessDefinition', () => {
                 }
             });
 
-            // No offload markers -> no offload env vars
             expect(result.provider.environment.SSM_PARAMETER_PREFIX).toBeUndefined();
             expect(result.provider.environment.FRIGG_SSM_OFFLOADED_KEYS).toBeUndefined();
         });
@@ -980,17 +962,14 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // BAR stays in the Lambda env, FOO is offloaded out of it
             expect(result.provider.environment.BAR).toBe("${env:BAR, ''}");
             expect(result.provider.environment.FOO).toBeUndefined();
 
-            // Offload env contract
             expect(result.provider.environment.SSM_PARAMETER_PREFIX).toBe(
                 '/frigg/${self:service}/${self:provider.stage}'
             );
             expect(result.provider.environment.FRIGG_SSM_OFFLOADED_KEYS).toBe('FOO');
 
-            // Prefix-scoped read grant present alongside the broad grant
             const scoped = result.provider.iamRoleStatements.find(
                 statement => statement.Resource === 'arn:aws:ssm:${self:provider.region}:${aws:accountId}:parameter/frigg/${self:service}/${self:provider.stage}/*'
             );
@@ -1061,7 +1040,6 @@ describe('composeServerlessDefinition', () => {
                 }]
             }));
 
-            // Check SQS Queue
             expect(result.resources.Resources.TestIntegrationQueue).toEqual({
                 Type: 'AWS::SQS::Queue',
                 Properties: {
@@ -1077,7 +1055,6 @@ describe('composeServerlessDefinition', () => {
                 }
             });
 
-            // Check Queue Worker
             expect(result.functions.testIntegrationQueueWorker).toEqual(expect.objectContaining({
                 handler: 'node_modules/@friggframework/core/handlers/workers/integration-defined-workers.handlers.testIntegration.queueWorker',
                 reservedConcurrency: 20,
@@ -1094,12 +1071,10 @@ describe('composeServerlessDefinition', () => {
                 timeout: 900
             }));
 
-            // Check environment variable
             expect(result.provider.environment.TESTINTEGRATION_QUEUE_URL).toEqual({
                 Ref: 'TestIntegrationQueue'
             });
 
-            // Check custom queue name
             expect(result.custom.TestIntegrationQueue).toBe('${self:service}--${self:provider.stage}-TestIntegrationQueue');
         });
 
@@ -1158,7 +1133,6 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // With self-healing enabled, it should handle misconfigured NAT Gateways
             expect(result.resources.Resources.FriggLambdaRouteTable).toBeDefined();
         });
     });
@@ -1168,11 +1142,11 @@ describe('composeServerlessDefinition', () => {
             const appDefinition = {
                 vpc: {
                     enable: true,
-                    natGateway: { management: 'createAndManage' }  // Explicitly set NAT management mode
+                    natGateway: { management: 'createAndManage' }
                 },
                 encryption: {
                     fieldLevelEncryptionMethod: 'kms',
-                    createResourceIfNoneFound: true  // Allow creating KMS key if not found
+                    createResourceIfNoneFound: true
                 },
                 ssm: { enable: true },
                 integrations: [mockIntegration]
@@ -1185,7 +1159,6 @@ describe('composeServerlessDefinition', () => {
             expect(result.resources.Resources.FriggS3VPCEndpoint).toBeDefined();
             expect(result.resources.Resources.FriggKMSVPCEndpoint).toBeDefined();
 
-            // KMS
             expect(result.provider.environment.KMS_KEY_ARN).toBeDefined();
 
             // SSM (enabled without offload markers -> broad grant only, no offload env vars)
@@ -1195,7 +1168,6 @@ describe('composeServerlessDefinition', () => {
             expect(ssmPermission).toBeDefined();
             expect(result.provider.environment.SSM_PARAMETER_PREFIX).toBeUndefined();
 
-            // Integration
             expect(result.functions.testIntegration).toBeDefined();
             expect(result.resources.Resources.TestIntegrationQueue).toBeDefined();
 
@@ -1212,22 +1184,20 @@ describe('composeServerlessDefinition', () => {
             const appDefinition = {
                 vpc: {
                     enable: true,
-                    natGateway: { management: 'createAndManage' }  // Explicitly set NAT management mode
+                    natGateway: { management: 'createAndManage' }
                 },
                 encryption: {
                     fieldLevelEncryptionMethod: 'kms',
-                    createResourceIfNoneFound: true  // Allow creating KMS key if not found
+                    createResourceIfNoneFound: true
                 },
                 integrations: []
             };
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // VPC and KMS should be present
             expect(result.provider.vpc).toBeDefined();
             expect(result.provider.environment.KMS_KEY_ARN).toBeDefined();
 
-            // SSM should not be present
             const ssmPermission = result.provider.iamRoleStatements.find(
                 statement => statement.Action && statement.Action.includes('ssm:GetParameter')
             );
@@ -1244,13 +1214,11 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Check default resources are always present
             expect(result.resources.Resources.InternalErrorQueue).toBeDefined();
             expect(result.resources.Resources.InternalErrorBridgeTopic).toBeDefined();
             expect(result.resources.Resources.InternalErrorBridgePolicy).toBeDefined();
             expect(result.resources.Resources.ApiGatewayAlarm5xx).toBeDefined();
 
-            // Check default functions
             expect(result.functions.auth).toBeDefined();
             expect(result.functions.user).toBeDefined();
             expect(result.functions.health).toBeDefined();
@@ -1272,13 +1240,11 @@ describe('composeServerlessDefinition', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Check SNS publish permission
             const snsPermission = result.provider.iamRoleStatements.find(
                 statement => statement.Action.includes('sns:Publish')
             );
             expect(snsPermission).toBeDefined();
 
-            // Check SQS permissions
             const sqsPermission = result.provider.iamRoleStatements.find(
                 statement => statement.Action.includes('sqs:SendMessage')
             );
@@ -1356,14 +1322,6 @@ describe('composeServerlessDefinition', () => {
         });
     });
 
-    // 'CRITICAL: NAT Gateway MUST be in PUBLIC Subnet' scenarios moved with the
-    // NAT logic into VpcBuilder: see domains/networking/vpc-builder.test.js
-    // ('NAT Gateway handling': 'should create new NAT when existing is in
-    // private subnet', 'should reuse existing elastic IP allocation', ...).
-
-    // The single manually-invoked dbMigrate function was replaced by an async
-    // migration pipeline (3bae110e): dbMigrationRouter (HTTP) queues jobs on
-    // DbMigrationQueue for dbMigrationWorker. Details: migration-builder.test.js.
     describe('Database Migration Lambda', () => {
         it('should include the migration router and worker in all deployments', async () => {
             const result = await composeServerlessDefinition({ integrations: [] });
@@ -1444,7 +1402,6 @@ describe('composeServerlessDefinition', () => {
                 integrations: null
             };
 
-            // Should not throw, just ignore invalid integrations
             const result = await composeServerlessDefinition(appDefinition);
             expect(result).toBeDefined();
         });

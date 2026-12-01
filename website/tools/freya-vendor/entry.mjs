@@ -3,14 +3,6 @@
 // esbuild bundles this module (and everything it imports from @freyaframework/*)
 // into  website/friggframework-api/lib/freya-runtime.mjs , a single self-contained
 // ESM file the Netlify function loads. See ./build.mjs and ./README.md.
-//
-// Why deep imports instead of the package barrels: the @freyaframework/llm barrel
-// re-exports the transformers-js embedding adapter, and the memory barrel carries
-// the Postgres adapters. We need none of that here. Importing the specific adapter
-// files keeps those (and their heavy optional deps) out of the bundle graph. The
-// only optional dep that remains referenced is @huggingface/transformers, and only
-// via a lazy `await import()` inside an embedding path we never call — it is marked
-// external in build.mjs and never loads at runtime.
 import { createAgentRuntime } from '@freyaframework/runtime/dist/create-agent-runtime.js';
 import { AnthropicLLM } from '@freyaframework/llm/dist/adapters/anthropic.js';
 import { FakeEmbedding } from '@freyaframework/llm/dist/adapters/fake-embedding.js';
@@ -85,9 +77,6 @@ const FRIGG_ONTOLOGY = {
     },
 };
 
-// Retrieval data for the current request, set at the top of each runTurn call.
-// A warm Netlify instance handles one request at a time, so a module-level holder
-// is safe; the tool executor reads whatever the latest turn supplied.
 let activeData = { adrs: [], apis: [], categories: [], builtCount: 0 };
 
 const s = (v) => (typeof v === 'string' ? v.toLowerCase() : '');

@@ -61,7 +61,6 @@ const Issue = require('../../../domain/entities/issue');
 const PropertyMismatch = require('../../../domain/entities/property-mismatch');
 const PropertyMutability = require('../../../domain/value-objects/property-mutability');
 
-// Mock AWS SDK
 jest.mock('@aws-sdk/client-ec2', () => ({
     EC2Client: jest.fn(),
     DescribeVpcsCommand: jest.fn(),
@@ -82,13 +81,6 @@ jest.mock('@aws-sdk/client-kms', () => ({
     ListAliasesCommand: jest.fn(),
 }));
 
-// SKIPPED: red-phase TDD spec for a feature that was never implemented.
-// AWSResourceDetector has no findOrphanedResourcesWithRelationships() or
-// _extractReferencedResourceIds(); the design is in
-// domains/health/docs/ORPHAN-DETECTION-ANALYSIS.md. (A template-based variant of
-// the reference analysis lives in RepairViaImportUseCase._extractReferencedIdsFromTemplate.)
-// Un-skip when the relationship analysis is implemented.
-// Tracked in https://github.com/friggframework/frigg/issues/709
 describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
     let detector;
     let mockEC2Send;
@@ -98,17 +90,14 @@ describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
-        // Mock EC2 client
         mockEC2Send = jest.fn();
         const { EC2Client } = require('@aws-sdk/client-ec2');
         EC2Client.mockImplementation(() => ({ send: mockEC2Send }));
 
-        // Mock RDS client
         mockRDSSend = jest.fn().mockResolvedValue({ DBClusters: [] });
         const { RDSClient } = require('@aws-sdk/client-rds');
         RDSClient.mockImplementation(() => ({ send: mockRDSSend }));
 
-        // Mock KMS client
         mockKMSSend = jest.fn().mockResolvedValue({ Keys: [] });
         const { KMSClient } = require('@aws-sdk/client-kms');
         KMSClient.mockImplementation(() => ({ send: mockKMSSend }));
@@ -138,7 +127,6 @@ describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
                 // ... 14 more Lambda functions
             ];
 
-            // Mock EC2 responses - 3 VPCs, 10 subnets, 3 security groups
             mockEC2Send.mockImplementation((command) => {
                 if (command.constructor.name === 'DescribeVpcsCommand') {
                     return Promise.resolve({
@@ -304,17 +292,14 @@ describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
                 // ... 14 more Lambda functions with same subnet drift
             ];
 
-            // Act
             const orphans = await detector.findOrphanedResourcesWithRelationships({
                 stackIdentifier,
                 stackResources,
                 driftIssues,
             });
 
-            // Assert: Should identify relationship metadata
             expect(orphans.length).toBeGreaterThan(0);
 
-            // Find the orphaned subnets that are actually referenced
             const referencedSubnets = orphans.filter(
                 (o) =>
                     o.resourceType === 'AWS::EC2::Subnet' &&
@@ -322,14 +307,12 @@ describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
                         o.physicalId === 'subnet-0c186318804aba790')
             );
 
-            // These subnets should be marked as "actively used"
             for (const subnet of referencedSubnets) {
                 expect(subnet.metadata).toHaveProperty('referencedBy');
                 expect(subnet.metadata.referencedBy.length).toBeGreaterThan(0);
                 expect(subnet.metadata.isActivelyUsed).toBe(true);
             }
 
-            // Find the VPC that contains these subnets
             const currentVpc = orphans.find((o) => o.physicalId === 'vpc-020a0365610c05f0b');
 
             if (currentVpc) {
@@ -337,7 +320,6 @@ describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
                 expect(currentVpc.metadata.containsReferencedResources).toBe(true);
             }
 
-            // Old VPCs should NOT be marked as actively used
             const oldVpc1 = orphans.find((o) => o.physicalId === 'vpc-0eadd96976d29ede7');
             if (oldVpc1) {
                 expect(oldVpc1.metadata?.isActivelyUsed).toBeFalsy();
@@ -358,7 +340,6 @@ describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
                 },
             ];
 
-            // Mock 3 orphaned VPCs
             mockEC2Send.mockResolvedValue({
                 Vpcs: [
                     {
@@ -388,7 +369,6 @@ describe.skip('Orphan Detection with Relationship Analysis (TDD)', () => {
                 driftIssues: [],
             });
 
-            // Should include warning metadata
             const summary = detector.analyzeOrphanSummary(result);
 
             expect(summary.warnings).toContain(

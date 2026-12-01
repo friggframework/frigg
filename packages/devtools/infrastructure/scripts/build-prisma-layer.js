@@ -71,7 +71,6 @@ function findCorePackage(startDir) {
 function getGeneratedClientPackages(databaseConfig = {}) {
     const packages = [];
 
-    // Check if MongoDB is enabled (via mongoDB or documentDB config)
     const mongoEnabled =
         databaseConfig?.mongoDB?.enable === true ||
         databaseConfig?.documentDB?.enable === true;
@@ -80,14 +79,12 @@ function getGeneratedClientPackages(databaseConfig = {}) {
         log('Including MongoDB client (based on AppDefinition)', 'blue');
     }
 
-    // Check if PostgreSQL is enabled (default to true if not specified)
     const postgresEnabled = databaseConfig?.postgres?.enable !== false;
     if (postgresEnabled) {
         packages.push('generated/prisma-postgresql');
         log('Including PostgreSQL client (based on AppDefinition)', 'blue');
     }
 
-    // If neither specified, default to PostgreSQL only
     if (packages.length === 0) {
         packages.push('generated/prisma-postgresql');
         log('No database specified - defaulting to PostgreSQL', 'yellow');
@@ -157,17 +154,14 @@ function getMigrationDestinationPath(layerNodeModules, clientPackage) {
  */
 function getRequiredLayerPaths(clientPackages) {
     const requiredPaths = [
-        // Base Prisma client runtime files (always required)
         '@prisma/client/runtime',
         '@prisma/client/index.d.ts',
     ];
 
-    // Add schema.prisma for each database client
     for (const pkg of clientPackages) {
         requiredPaths.push(`${pkg}/schema.prisma`);
     }
 
-    // Add migrations ONLY for PostgreSQL (MongoDB uses schema push, no migrations)
     for (const pkg of clientPackages) {
         const dbType = pkg.replace('generated/prisma-', '');
         if (dbType === 'postgresql') {
@@ -178,7 +172,6 @@ function getRequiredLayerPaths(clientPackages) {
     return requiredPaths;
 }
 
-// Configuration
 // Script runs from integration project root (e.g., backend/)
 // and reads Prisma packages from @friggframework/core
 const PROJECT_ROOT = process.cwd();
@@ -214,21 +207,19 @@ function engineFilesToRemove(fileNames, prismaBinaryTarget) {
     );
 }
 
-// Files to remove for size optimization
 const FILES_TO_REMOVE = [
-    '*.map', // Source maps (37MB savings)
-    '*.md', // Markdown files
-    'LICENSE*', // License files
-    'CHANGELOG*', // Changelog files
-    '*.test.js', // Test files
-    '*.spec.js', // Spec files
-    '*mysql.wasm*', // MySQL WASM files (not needed for PostgreSQL)
-    '*cockroachdb.wasm*', // CockroachDB WASM files
-    '*sqlite.wasm*', // SQLite WASM files
-    '*sqlserver.wasm*', // SQL Server WASM files
+    '*.map',
+    '*.md',
+    'LICENSE*',
+    'CHANGELOG*',
+    '*.test.js',
+    '*.spec.js',
+    '*mysql.wasm*',
+    '*cockroachdb.wasm*',
+    '*sqlite.wasm*',
+    '*sqlserver.wasm*',
 ];
 
-// ANSI color codes for output
 const colors = {
     reset: '\x1b[0m',
     bright: '\x1b[1m',
@@ -305,7 +296,6 @@ async function createLayerStructure() {
 async function installPrismaPackages() {
     logStep(3, 'Installing Prisma runtime client (CLI excluded)');
 
-    // Create a minimal package.json with ONLY the runtime client
     const dependencies = {
         '@prisma/client': '^6.16.3',
     };
@@ -323,8 +313,6 @@ async function installPrismaPackages() {
     await fs.writeJson(packageJsonPath, layerPackageJson, { spaces: 2 });
     logSuccess('Created layer package.json');
 
-    // The runtime client has no engine postinstall; the query engines come
-    // from the generated clients copied out of @friggframework/core.
     log('Installing @prisma/client...');
     try {
         execSync('npm install --omit=dev --no-package-lock', {
@@ -344,12 +332,6 @@ async function installPrismaPackages() {
 async function copyPrismaPackages(clientPackages) {
     logStep(4, 'Copying generated Prisma clients from @friggframework/core');
 
-    // Copy the generated clients from core based on database config
-    // Packages can be in:
-    // 1. Core's own node_modules (if not hoisted)
-    // 2. Project root node_modules (if hoisted from project)
-    // 3. Workspace root node_modules (where core is located - handles hoisting)
-    // 4. Core package itself (for generated/ directories)
     const workspaceNodeModules = path.join(
         path.dirname(CORE_PACKAGE_PATH),
         '..'
@@ -367,7 +349,6 @@ async function copyPrismaPackages(clientPackages) {
     for (const pkg of clientPackages) {
         let sourcePath = null;
 
-        // Try to find package in search paths
         for (const searchPath of searchPaths) {
             const candidatePath = path.join(searchPath, pkg);
             if (await fs.pathExists(candidatePath)) {
@@ -379,9 +360,8 @@ async function copyPrismaPackages(clientPackages) {
         if (sourcePath) {
             const destPath = path.join(LAYER_NODE_MODULES, pkg);
             await fs.copy(sourcePath, destPath, {
-                dereference: true, // Follow symlinks
+                dereference: true,
                 filter: (src) => {
-                    // Skip node_modules within Prisma packages
                     return !src.includes('/node_modules/node_modules/');
                 },
             });
@@ -477,7 +457,6 @@ async function removeUnnecessaryFiles() {
 
     for (const pattern of FILES_TO_REMOVE) {
         try {
-            // Find files matching the pattern
             const findCmd = `find "${LAYER_NODE_MODULES}" -name "${pattern}" -type f 2>/dev/null || true`;
             const files = execSync(findCmd, { encoding: 'utf8' })
                 .split('\n')
@@ -522,7 +501,6 @@ async function removeForeignBinaries(prismaBinaryTarget) {
     ];
     for (const pattern of findPatterns) {
         try {
-            // Find files matching the pattern
             const findCmd = `find "${LAYER_NODE_MODULES}" -name "${pattern}" 2>/dev/null || true`;
             const files = execSync(findCmd, { encoding: 'utf8' })
                 .split('\n')
@@ -619,10 +597,8 @@ async function verifyTargetBinaries(
 async function verifyLayerStructure(clientPackages) {
     logStep(9, 'Verifying layer structure (runtime only)');
 
-    // Get required paths based on database types
     const requiredPaths = getRequiredLayerPaths(clientPackages);
 
-    // Verify CLI is NOT present (keeps layer small)
     const forbiddenPaths = ['prisma/build', '.bin/prisma'];
 
     let allPresent = true;
@@ -645,7 +621,6 @@ async function verifyLayerStructure(clientPackages) {
 
     logSuccess('All required runtime files present');
 
-    // Verify CLI is NOT present
     for (const forbiddenPath of forbiddenPaths) {
         const fullPath = path.join(LAYER_NODE_MODULES, forbiddenPath);
         if (await fs.pathExists(fullPath)) {
@@ -709,7 +684,6 @@ async function buildPrismaLayer({
     log('  Building Minimal Prisma Lambda Layer (Runtime Only)', 'bright');
     log('='.repeat(60) + '\n', 'bright');
 
-    // Log paths
     log(`Project root: ${PROJECT_ROOT}`, 'reset');
     log(`Core package: ${CORE_PACKAGE_PATH}`, 'reset');
     log(`Layer output: ${LAYER_OUTPUT_PATH}`, 'reset');
@@ -718,24 +692,23 @@ async function buildPrismaLayer({
         path.join(CORE_PACKAGE_PATH, 'package.json')
     ).version;
 
-    // Determine which database clients to include
     const clientPackages = getGeneratedClientPackages(databaseConfig);
 
     try {
         await cleanLayerDirectory();
         await createLayerStructure();
-        await installPrismaPackages(); // Install runtime client only (NO CLI)
-        await copyPrismaPackages(clientPackages); // Copy generated clients from core
-        await copyMigrations(clientPackages); // Copy migrations from core
-        await removeUnnecessaryFiles(); // Remove source maps, docs, tests (37MB+)
-        await removeForeignBinaries(prismaBinaryTarget); // Keep only the target's engines
+        await installPrismaPackages();
+        await copyPrismaPackages(clientPackages);
+        await copyMigrations(clientPackages);
+        await removeUnnecessaryFiles();
+        await removeForeignBinaries(prismaBinaryTarget);
         await verifyTargetBinaries(
             LAYER_NODE_MODULES,
             prismaBinaryTarget,
             clientPackages,
             coreVersion
         );
-        await verifyLayerStructure(clientPackages); // Verify minimal runtime structure
+        await verifyLayerStructure(clientPackages);
         await displayLayerSummary();
 
         const duration = ((Date.now() - startTime) / 1000).toFixed(2);
@@ -762,12 +735,10 @@ async function buildPrismaLayer({
         );
         log('  4. See LAMBDA-LAYER-PRISMA.md for details\n', 'reset');
 
-        // Throw error instead of exit when used as module
         throw error;
     }
 }
 
-// Run the build when executed directly
 if (require.main === module) {
     buildPrismaLayer()
         .then(() => process.exit(0))

@@ -11,10 +11,8 @@ import { wsHandler } from '../websocket/handler.js'
 const router = express.Router();
 const execAsync = promisify(exec);
 
-// Helper to get available integrations from NPM
 async function getAvailableIntegrations() {
     try {
-        // Search NPM registry for @friggframework/api-module-* packages
         const searchUrl = 'https://registry.npmjs.org/-/v1/search?text=@friggframework%20api-module&size=100';
 
         const response = await fetch(searchUrl);
@@ -24,7 +22,6 @@ async function getAvailableIntegrations() {
 
         const data = await response.json();
 
-        // Filter and format integration packages
         const integrations = data.objects
             .filter(pkg => pkg.package.name.includes('@friggframework/api-module-'))
             .map(pkg => ({
@@ -41,7 +38,6 @@ async function getAvailableIntegrations() {
         return integrations;
     } catch (error) {
         console.error('Error fetching integrations from NPM:', error);
-        // Fallback to basic list if NPM search fails
         return [
             {
                 name: '@friggframework/api-module-hubspot',
@@ -54,7 +50,6 @@ async function getAvailableIntegrations() {
     }
 }
 
-// Helper to detect integration category
 function detectCategory(name, description, keywords) {
     const text = `${name} ${description} ${keywords.join(' ')}`.toLowerCase();
 
@@ -82,16 +77,13 @@ function detectCategory(name, description, keywords) {
     return 'Other';
 }
 
-// Helper to get actual integrations from backend.js appDefinition
 async function getInstalledIntegrations() {
     try {
-        // Try multiple possible backend locations
         const possiblePaths = [
             path.join(process.cwd(), '../../../backend'),
             path.join(process.cwd(), '../../backend'),
             path.join(process.cwd(), '../backend'),
             path.join(process.cwd(), 'backend'),
-            // Also check template backend
             path.join(process.cwd(), '../frigg-cli/templates/backend')
         ];
 
@@ -99,7 +91,6 @@ async function getInstalledIntegrations() {
             const backendJsPath = path.join(backendPath, 'backend.js');
             const indexJsPath = path.join(backendPath, 'index.js');
 
-            // Try both backend.js and index.js
             const targetFile = await fs.pathExists(backendJsPath) ? backendJsPath :
                               await fs.pathExists(indexJsPath) ? indexJsPath : null;
 
@@ -107,11 +98,8 @@ async function getInstalledIntegrations() {
                 console.log(`Found backend file at: ${targetFile}`);
 
                 try {
-                    // Dynamically import the backend file to get the actual appDefinition
-                    // Use importCommonJS helper to handle both ESM and CommonJS modules
                     const backendModule = await importCommonJS(targetFile);
 
-                    // Extract appDefinition - could be default export, named export, or variable
                     const appDefinition = backendModule.default?.appDefinition ||
                                         backendModule.appDefinition ||
                                         backendModule.default ||
@@ -122,13 +110,11 @@ async function getInstalledIntegrations() {
 
                         const integrations = appDefinition.integrations.map((IntegrationClass, index) => {
                             try {
-                                // Get integration metadata from static properties
                                 const config = IntegrationClass.Config || {};
                                 const options = IntegrationClass.Options || {};
                                 const modules = IntegrationClass.modules || {};
                                 const display = options.display || {};
 
-                                // Extract service name from class name
                                 const className = IntegrationClass.name || `Integration${index}`;
                                 const serviceName = className.replace(/Integration$/, '');
 
@@ -143,23 +129,19 @@ async function getInstalledIntegrations() {
                                     type: 'integration',
                                     className: className,
 
-                                    // Integration configuration details
                                     events: config.events || [],
                                     supportedVersions: config.supportedVersions || [],
                                     hasUserConfig: options.hasUserConfig || false,
 
-                                    // Display properties
                                     icon: display.icon,
                                     detailsUrl: display.detailsUrl,
 
-                                    // API Modules information
                                     apiModules: Object.keys(modules).map(key => ({
                                         name: key,
                                         module: modules[key]?.name || key,
                                         description: `API module for ${key}`
                                     })),
 
-                                    // Constructor details
                                     constructor: {
                                         name: className,
                                         hasConfig: !!config,
@@ -190,7 +172,6 @@ async function getInstalledIntegrations() {
                     }
                 } catch (importError) {
                     console.error(`Error importing ${targetFile}:`, importError);
-                    // Fall back to file parsing if dynamic import fails
                     return await parseBackendFile(targetFile);
                 }
             }
@@ -204,13 +185,11 @@ async function getInstalledIntegrations() {
     }
 }
 
-// Fallback function to parse backend file if dynamic import fails
 async function parseBackendFile(filePath) {
     try {
         const backendContent = await fs.readFile(filePath, 'utf8');
         const integrations = [];
 
-        // Extract integration imports - handle both require and import statements
         const requireMatches = backendContent.match(/(?:const|let|var)\s+(\w+Integration)\s*=\s*require\(['"]([^'"]+)['"]\)/g) || [];
         const importMatches = backendContent.match(/import\s+(?:\*\s+as\s+)?(\w+Integration)\s+from\s+['"]([^'"]+)['"]/g) || [];
         const allMatches = [...requireMatches, ...importMatches];
@@ -221,7 +200,6 @@ async function parseBackendFile(filePath) {
                 const integrationName = nameMatch[1];
                 const serviceName = integrationName.replace('Integration', '');
 
-                // Check if this integration is in the integrations array
                 if (backendContent.includes(integrationName)) {
                     integrations.push({
                         name: serviceName.toLowerCase(),
@@ -251,7 +229,6 @@ async function parseBackendFile(filePath) {
     }
 }
 
-// List all integrations
 router.get('/', async (req, res) => {
     try {
         const [availableApiModules, installedIntegrations] = await Promise.all([
@@ -259,16 +236,14 @@ router.get('/', async (req, res) => {
             getInstalledIntegrations()
         ]);
 
-        // Format available API modules (not yet integrations)
         const formattedAvailable = availableApiModules.map(apiModule => ({
             ...apiModule,
             displayName: apiModule.name.replace('@friggframework/api-module-', '').replace(/-/g, ' '),
             installed: false,
             status: 'available',
-            type: 'api-module' // These are just API modules, not full integrations
+            type: 'api-module'
         }));
 
-        // Actual integrations already properly formatted from appDefinition
         const formattedIntegrations = installedIntegrations.map(integration => ({
             ...integration,
             installed: true,
@@ -276,18 +251,14 @@ router.get('/', async (req, res) => {
         }));
 
         res.json({
-            // Main integrations array contains actual integrations from appDefinition
             integrations: formattedIntegrations,
 
-            // Available API modules that could become integrations
             availableApiModules: formattedAvailable,
 
-            // Summary counts
             total: formattedIntegrations.length + formattedAvailable.length,
             activeIntegrations: formattedIntegrations.length,
             availableModules: formattedAvailable.length,
 
-            // Metadata about the response
             source: 'appDefinition',
             message: formattedIntegrations.length > 0
                 ? `Found ${formattedIntegrations.length} active integrations from backend appDefinition`
@@ -301,7 +272,6 @@ router.get('/', async (req, res) => {
     }
 });
 
-// Install an integration
 router.post('/install', async (req, res) => {
     const { packageName } = req.body;
 
@@ -312,20 +282,17 @@ router.post('/install', async (req, res) => {
     }
 
     try {
-        // Broadcast installation start
         wsHandler.broadcast('integration-install', {
             status: 'installing',
             packageName,
             message: `Installing ${packageName}...`
         });
 
-        // Run frigg install command
         const { stdout, stderr } = await execAsync(
             `npx frigg install ${packageName}`,
             { cwd: path.join(process.cwd(), '../../../backend') }
         );
 
-        // Broadcast success
         wsHandler.broadcast('integration-install', {
             status: 'installed',
             packageName,
@@ -340,7 +307,6 @@ router.post('/install', async (req, res) => {
         });
 
     } catch (error) {
-        // Broadcast error
         wsHandler.broadcast('integration-install', {
             status: 'error',
             packageName,
@@ -356,14 +322,11 @@ router.post('/install', async (req, res) => {
     }
 });
 
-// Configure an integration
 router.post('/:integrationName/configure', async (req, res) => {
     const { integrationName } = req.params;
     const { config } = req.body;
 
     try {
-        // This would typically update the integration configuration
-        // For now, we'll store it in a config file
         const configPath = path.join(
             process.cwd(),
             '../../../backend',
@@ -389,7 +352,6 @@ router.post('/:integrationName/configure', async (req, res) => {
     }
 });
 
-// Get integration configuration
 router.get('/:integrationName/config', async (req, res) => {
     const { integrationName } = req.params;
 
@@ -417,25 +379,21 @@ router.get('/:integrationName/config', async (req, res) => {
     }
 });
 
-// Remove an integration
 router.delete('/:integrationName', async (req, res) => {
     const { integrationName } = req.params;
 
     try {
-        // Broadcast removal start
         wsHandler.broadcast('integration-remove', {
             status: 'removing',
             packageName: integrationName,
             message: `Removing ${integrationName}...`
         });
 
-        // Remove the package
         const { stdout, stderr } = await execAsync(
             `npm uninstall ${integrationName}`,
             { cwd: path.join(process.cwd(), '../../../backend') }
         );
 
-        // Remove config if exists
         const configPath = path.join(
             process.cwd(),
             '../../../backend',
@@ -448,7 +406,6 @@ router.delete('/:integrationName', async (req, res) => {
             await fs.remove(configPath);
         }
 
-        // Broadcast success
         wsHandler.broadcast('integration-remove', {
             status: 'removed',
             packageName: integrationName,
@@ -461,7 +418,6 @@ router.delete('/:integrationName', async (req, res) => {
         });
 
     } catch (error) {
-        // Broadcast error
         wsHandler.broadcast('integration-remove', {
             status: 'error',
             packageName: integrationName,

@@ -1,4 +1,3 @@
-// Mock dependencies BEFORE importing
 jest.mock('../../../database/prisma', () => ({
     prisma: {
         $runCommandRaw: jest.fn(),
@@ -26,21 +25,17 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
     let testExternalId;
 
     beforeEach(() => {
-        // Create mock encryption service
         mockEncryptionService = {
             encryptFields: jest.fn(),
             decryptFields: jest.fn(),
         };
 
-        // Mock the constructor to return our mock
         DocumentDBEncryptionService.mockImplementation(
             () => mockEncryptionService
         );
 
-        // Create repository instance
         repository = new CredentialRepositoryDocumentDB();
 
-        // Test data
         testUserId = new ObjectId();
         testExternalId = 'test-external-id-123';
     });
@@ -54,14 +49,12 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             const plainToken = 'ya29.actual_google_token_here';
             const encryptedToken = 'keyId:iv:cipher:encKey';
 
-            // Mock encryption
             mockEncryptionService.encryptFields.mockResolvedValue({
                 data: {
                     access_token: encryptedToken,
                 },
             });
 
-            // Mock insert and read-back
             const insertedId = new ObjectId();
             prisma.$runCommandRaw.mockImplementation((command) => {
                 if (command.insert) {
@@ -89,7 +82,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
             });
 
-            // Mock decryption for read-back
             mockEncryptionService.decryptFields.mockResolvedValue({
                 _id: insertedId,
                 userId: testUserId,
@@ -102,7 +94,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 updatedAt: new Date(),
             });
 
-            // Execute upsert
             const result = await repository.upsertCredential({
                 identifiers: {
                     userId: fromObjectId(testUserId),
@@ -113,7 +104,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 },
             });
 
-            // Verify encryption was called
             expect(mockEncryptionService.encryptFields).toHaveBeenCalledWith(
                 'Credential',
                 expect.objectContaining({
@@ -121,7 +111,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 })
             );
 
-            // Verify decryption was called on read-back
             expect(mockEncryptionService.decryptFields).toHaveBeenCalledWith(
                 'Credential',
                 expect.objectContaining({
@@ -129,7 +118,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 })
             );
 
-            // Verify result has decrypted token
             expect(result.access_token).toBe(plainToken);
         });
 
@@ -340,17 +328,14 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 id_token: 'keyId4:iv4:cipher4:encKey4',
             };
 
-            // Mock find (existing credential)
             prisma.$runCommandRaw.mockImplementation((command) => {
                 if (command.find && !command.filter._id) {
-                    // Initial find by userId/externalId
                     return Promise.resolve({
                         cursor: { firstBatch: [existingEncrypted] },
                         ok: 1,
                     });
                 }
                 if (command.find && command.filter._id) {
-                    // Read-back after update
                     return Promise.resolve({
                         cursor: {
                             firstBatch: [
@@ -368,13 +353,11 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
             });
 
-            // First decrypt: existing credential
             mockEncryptionService.decryptFields
                 .mockResolvedValueOnce({
                     ...existingEncrypted,
                     data: existingDecrypted,
                 })
-                // Second decrypt: after update
                 .mockResolvedValueOnce({
                     _id: existingCredentialId,
                     userId: testUserId,
@@ -382,7 +365,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                     data: mergedPlainData,
                 });
 
-            // Encrypt merged data
             mockEncryptionService.encryptFields.mockResolvedValue({
                 data: mergedEncryptedData,
             });
@@ -395,13 +377,11 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 details: newPlainData,
             });
 
-            // Verify decryption of existing
             expect(mockEncryptionService.decryptFields).toHaveBeenCalledWith(
                 'Credential',
                 existingEncrypted
             );
 
-            // Verify encryption of merged data
             expect(mockEncryptionService.encryptFields).toHaveBeenCalledWith(
                 'Credential',
                 expect.objectContaining({
@@ -409,7 +389,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 })
             );
 
-            // Verify result has all tokens
             expect(result.access_token).toBe('new_access_token');
             expect(result.refresh_token).toBe('old_refresh_token');
             expect(result.id_token).toBe('new_id_token');
@@ -460,7 +439,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 details: { access_token: 'new_token' },
             });
 
-            // Verify update was called
             const updateCall = prisma.$runCommandRaw.mock.calls.find(
                 (call) => call[0].update
             );
@@ -587,7 +565,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             const encryptedToken = 'keyId:iv:cipher:encKey';
             const insertedId = new ObjectId();
 
-            // Mock insert
             prisma.$runCommandRaw.mockImplementation((command) => {
                 if (command.insert) {
                     return Promise.resolve({ insertedId, n: 1, ok: 1 });
@@ -622,7 +599,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 data: { access_token: plainToken },
             });
 
-            // Insert
             const inserted = await repository.upsertCredential({
                 identifiers: {
                     userId: fromObjectId(testUserId),
@@ -633,7 +609,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
 
             expect(inserted.access_token).toBe(plainToken);
 
-            // Read
             const found = await repository.findCredential({
                 userId: fromObjectId(testUserId),
                 externalId: testExternalId,
@@ -660,7 +635,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
                 if (command.find && callCount === 0) {
                     callCount++;
-                    // INSERT: First findOne by userId/externalId - no existing
                     return Promise.resolve({
                         cursor: { firstBatch: [] },
                         ok: 1,
@@ -668,7 +642,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
                 if (command.find && callCount === 1) {
                     callCount++;
-                    // INSERT: Read-back after insert
                     return Promise.resolve({
                         cursor: {
                             firstBatch: [
@@ -685,7 +658,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
                 if (command.find && callCount === 2) {
                     callCount++;
-                    // UPDATE: Find existing by userId/externalId
                     return Promise.resolve({
                         cursor: {
                             firstBatch: [
@@ -703,7 +675,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 if (command.update) {
                     return Promise.resolve({ nModified: 1, n: 1, ok: 1 });
                 }
-                // UPDATE: Final read-back after update (callCount >= 3)
                 return Promise.resolve({
                     cursor: {
                         firstBatch: [
@@ -719,7 +690,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 });
             });
 
-            // Insert flow mocks
             mockEncryptionService.encryptFields
                 .mockResolvedValueOnce({
                     data: { access_token: encryptedOriginal },
@@ -748,7 +718,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                     data: { access_token: updatedToken },
                 });
 
-            // Insert
             const inserted = await repository.upsertCredential({
                 identifiers: {
                     userId: fromObjectId(testUserId),
@@ -758,7 +727,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             });
             expect(inserted.access_token).toBe(originalToken);
 
-            // Update
             const updated = await repository.upsertCredential({
                 identifiers: {
                     userId: fromObjectId(testUserId),
@@ -772,7 +740,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
 
     describe('Error Handling', () => {
         it('propagates encryption service error on insert', async () => {
-            // Mock findOne to return null (no existing credential - INSERT path)
             prisma.$runCommandRaw.mockResolvedValue({
                 cursor: { firstBatch: [] },
                 ok: 1,
@@ -1082,7 +1049,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 details: sensitiveData,
             });
 
-            // Verify encryption was called with all sensitive fields
             expect(mockEncryptionService.encryptFields).toHaveBeenCalledWith(
                 'Credential',
                 expect.objectContaining({
@@ -1124,27 +1090,22 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 userId: fromObjectId(testUserId),
             });
 
-            // Verify result contains plain text, not encrypted
             expect(result.access_token).toBe(plainToken);
             expect(result.access_token).not.toBe(encryptedToken);
             expect(result.access_token).not.toMatch(/:/); // Not encrypted format
         });
 
         it('stores access_token in encrypted format in database (CRITICAL SECURITY TEST)', async () => {
-            // This is the most critical security test - verifies OAuth tokens are encrypted at rest
             const plainToken = 'ya29.actual_google_token_here';
             const encryptedToken =
                 'aes-key-1:1234567890abcdef:a1b2c3d4e5f6:9876543210fedcba';
             const insertedId = new ObjectId();
 
-            // Track what gets stored in database
             let storedDocument = null;
 
-            // Mock insert - capture what's being stored
             let findCallCount = 0;
             prisma.$runCommandRaw.mockImplementation((command) => {
                 if (command.find && !command.filter._id) {
-                    // First find: check for existing credential (returns empty for INSERT case)
                     if (findCallCount === 0) {
                         findCallCount++;
                         return Promise.resolve({
@@ -1152,8 +1113,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                             ok: 1,
                         });
                     }
-                    // Direct database query (simulating bypass of repository)
-                    // This is what would be stored in the actual database
                     return Promise.resolve({
                         cursor: {
                             firstBatch: [
@@ -1171,12 +1130,10 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                     });
                 }
                 if (command.insert && command.documents) {
-                    // Capture the document being inserted
                     storedDocument = command.documents[0];
                     return Promise.resolve({ insertedId, n: 1, ok: 1 });
                 }
                 if (command.find && command.filter._id) {
-                    // Read-back after insert (repository's normal flow)
                     return Promise.resolve({
                         cursor: {
                             firstBatch: [
@@ -1198,7 +1155,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
             });
 
-            // Mock encryption to return encrypted format
             mockEncryptionService.encryptFields.mockResolvedValue({
                 userId: testUserId,
                 externalId: testExternalId,
@@ -1210,7 +1166,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 updatedAt: expect.any(Date),
             });
 
-            // Mock decryption for read-back
             mockEncryptionService.decryptFields.mockResolvedValue({
                 _id: insertedId,
                 userId: testUserId,
@@ -1223,7 +1178,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 updatedAt: expect.any(Date),
             });
 
-            // Create credential via repository (using plain text)
             const result = await repository.upsertCredential({
                 identifiers: {
                     userId: fromObjectId(testUserId),
@@ -1234,23 +1188,18 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 },
             });
 
-            // CRITICAL VERIFICATION #1: Verify what was stored in database is encrypted
             expect(storedDocument).toBeDefined();
             expect(storedDocument.data.access_token).toBeDefined();
 
-            // Must be in encrypted format (4+ colon-separated parts)
             const parts = storedDocument.data.access_token.split(':');
             expect(parts.length).toBeGreaterThanOrEqual(4);
 
-            // Must NOT be plain text
             expect(storedDocument.data.access_token).not.toBe(plainToken);
 
-            // Should match encrypted format pattern
             expect(storedDocument.data.access_token).toMatch(
                 /^[^:]+:[^:]+:[^:]+:[^:]+/
             );
 
-            // CRITICAL VERIFICATION #2: Simulate direct database query (bypass repository)
             const directDbQuery = await prisma.$runCommandRaw({
                 find: 'Credential',
                 filter: { userId: testUserId, externalId: testExternalId },
@@ -1259,11 +1208,9 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             const storedCredential = directDbQuery.cursor.firstBatch[0];
             const storedToken = storedCredential.data.access_token;
 
-            // Verify stored value is encrypted
             expect(storedToken).not.toBe(plainToken);
             expect(storedToken).toMatch(/^[^:]+:[^:]+:[^:]+:[^:]+/);
 
-            // CRITICAL VERIFICATION #3: Repository returns decrypted value
             expect(result.access_token).toBe(plainToken);
             expect(result.access_token).not.toBe(encryptedToken);
         });
@@ -1663,7 +1610,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                     return Promise.resolve({ insertedId, n: 1, ok: 1 });
                 }
                 if (command.find) {
-                    // Return null to simulate credential not found
                     return Promise.resolve({
                         cursor: { firstBatch: [] },
                         ok: 1,
@@ -1714,7 +1660,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 if (command.find) {
                     findCallCount++;
                     if (findCallCount === 1) {
-                        // First find: existing credential found
                         return Promise.resolve({
                             cursor: {
                                 firstBatch: [
@@ -1731,7 +1676,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                             ok: 1,
                         });
                     } else {
-                        // Second find: credential not found after update
                         return Promise.resolve({
                             cursor: { firstBatch: [] },
                             ok: 1,
@@ -1743,7 +1687,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
             });
 
-            // Mock decryptFields for the "not found" case
             mockEncryptionService.decryptFields
                 .mockResolvedValueOnce({
                     _id: existingId,
@@ -1790,7 +1733,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 if (command.find) {
                     findCallCount++;
                     if (findCallCount === 1) {
-                        // First find: existing credential found
                         return Promise.resolve({
                             cursor: {
                                 firstBatch: [
@@ -1807,7 +1749,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                             ok: 1,
                         });
                     } else {
-                        // Second find: credential not found after update
                         return Promise.resolve({
                             cursor: { firstBatch: [] },
                             ok: 1,
@@ -1819,7 +1760,6 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 }
             });
 
-            // Mock decryptFields for both calls
             mockEncryptionService.decryptFields
                 .mockResolvedValueOnce({
                     _id: existingId,

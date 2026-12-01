@@ -9,7 +9,6 @@ const StackIdentifier = require('../../domain/value-objects/stack-identifier');
 const PropertyMismatch = require('../../domain/entities/property-mismatch');
 const PropertyMutability = require('../../domain/value-objects/property-mutability');
 
-// Mock AWS SDK
 jest.mock('@aws-sdk/client-cloudformation', () => ({
     CloudFormationClient: jest.fn(),
     UpdateStackCommand: jest.fn(),
@@ -34,12 +33,10 @@ describe('AWSPropertyReconciler', () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
-        // Mock CloudFormation client
         mockCFSend = jest.fn();
         const { CloudFormationClient } = require('@aws-sdk/client-cloudformation');
         CloudFormationClient.mockImplementation(() => ({ send: mockCFSend }));
 
-        // Mock EC2 client
         mockEC2Send = jest.fn();
         const { EC2Client } = require('@aws-sdk/client-ec2');
         EC2Client.mockImplementation(() => ({ send: mockEC2Send }));
@@ -99,7 +96,6 @@ describe('AWSPropertyReconciler', () => {
                 mutability: PropertyMutability.MUTABLE,
             });
 
-            // Mock GetTemplate
             mockCFSend.mockResolvedValueOnce({
                 TemplateBody: JSON.stringify({
                     Resources: {
@@ -114,7 +110,6 @@ describe('AWSPropertyReconciler', () => {
                 }),
             });
 
-            // Mock UpdateStack
             mockCFSend.mockResolvedValueOnce({
                 StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/my-app-prod/guid',
             });
@@ -153,7 +148,6 @@ describe('AWSPropertyReconciler', () => {
                 mutability: PropertyMutability.MUTABLE,
             });
 
-            // Mock EC2 ModifyVpcAttribute
             mockEC2Send.mockResolvedValue({});
 
             const result = await reconciler.reconcileProperty({
@@ -214,7 +208,6 @@ describe('AWSPropertyReconciler', () => {
                 }),
             ];
 
-            // Mock GetTemplate - should be called ONCE
             mockCFSend.mockResolvedValueOnce({
                 TemplateBody: JSON.stringify({
                     Resources: {
@@ -230,7 +223,6 @@ describe('AWSPropertyReconciler', () => {
                 }),
             });
 
-            // Mock UpdateStack - should be called ONCE with both property updates
             mockCFSend.mockResolvedValueOnce({
                 StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/my-app-prod/guid',
             });
@@ -245,13 +237,11 @@ describe('AWSPropertyReconciler', () => {
             // Verify only 2 AWS SDK calls: 1 GetTemplate + 1 UpdateStack (not 3+ like before)
             expect(mockCFSend).toHaveBeenCalledTimes(2);
 
-            // Verify result
             expect(result.reconciledCount).toBe(2);
             expect(result.failedCount).toBe(0);
             expect(result.results).toHaveLength(2);
             expect(result.message).toContain('single UpdateStack call');
 
-            // Verify both properties were marked as successfully reconciled
             expect(result.results[0].success).toBe(true);
             expect(result.results[0].propertyPath).toBe('Properties.EnableDnsSupport');
             expect(result.results[1].success).toBe(true);
@@ -350,7 +340,6 @@ describe('AWSPropertyReconciler', () => {
                 region: 'us-east-1',
             });
 
-            // Mock GetTemplate
             mockCFSend.mockResolvedValueOnce({
                 TemplateBody: JSON.stringify({
                     Resources: {
@@ -365,7 +354,6 @@ describe('AWSPropertyReconciler', () => {
                 }),
             });
 
-            // Mock UpdateStack
             mockCFSend.mockResolvedValueOnce({
                 StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/my-app-prod/guid',
             });
@@ -476,7 +464,6 @@ describe('AWSPropertyReconciler', () => {
                     mutability: PropertyMutability.MUTABLE,
                 });
 
-                // Mock GetTemplate
                 mockCFSend.mockResolvedValueOnce({
                     TemplateBody: JSON.stringify({
                         Resources: {
@@ -495,7 +482,6 @@ describe('AWSPropertyReconciler', () => {
                     }),
                 });
 
-                // Mock UpdateStack
                 mockCFSend.mockResolvedValueOnce({
                     StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/guid',
                 });
@@ -537,7 +523,6 @@ describe('AWSPropertyReconciler', () => {
                     mutability: PropertyMutability.MUTABLE,
                 });
 
-                // Mock GetTemplate
                 mockCFSend.mockResolvedValueOnce({
                     TemplateBody: JSON.stringify({
                         Resources: {
@@ -556,7 +541,6 @@ describe('AWSPropertyReconciler', () => {
                     }),
                 });
 
-                // Mock UpdateStack
                 mockCFSend.mockResolvedValueOnce({
                     StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/guid',
                 });
@@ -592,7 +576,6 @@ describe('AWSPropertyReconciler', () => {
                     }),
                 ];
 
-                // Mock GetTemplate for first property (SubnetIds)
                 mockCFSend.mockResolvedValueOnce({
                     TemplateBody: JSON.stringify({
                         Resources: {
@@ -611,12 +594,10 @@ describe('AWSPropertyReconciler', () => {
                     }),
                 });
 
-                // Mock UpdateStack for first property
                 mockCFSend.mockResolvedValueOnce({
                     StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/guid',
                 });
 
-                // Mock GetTemplate for second property (SecurityGroupIds)
                 mockCFSend.mockResolvedValueOnce({
                     TemplateBody: JSON.stringify({
                         Resources: {
@@ -635,7 +616,6 @@ describe('AWSPropertyReconciler', () => {
                     }),
                 });
 
-                // Mock UpdateStack for second property
                 mockCFSend.mockResolvedValueOnce({
                     StackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/guid',
                 });
@@ -698,7 +678,6 @@ describe('AWSPropertyReconciler', () => {
                         }),
                     ];
 
-                    // Mock GetTemplate + UpdateStack ONCE (batches both properties)
                     mockCFSend
                         .mockResolvedValueOnce({
                             TemplateBody: JSON.stringify({
@@ -740,7 +719,6 @@ describe('AWSPropertyReconciler', () => {
                 region: 'us-east-1',
             });
 
-            // Create large template that exceeds 51,200 bytes
             const largeTemplate = {
                 Resources: {},
                 Outputs: {},
@@ -782,7 +760,6 @@ describe('AWSPropertyReconciler', () => {
             const templateBody = JSON.stringify(largeTemplate);
             expect(templateBody.length).toBeGreaterThan(51200);
 
-            // Mock CloudFormation repository with uploadTemplate and monitoring methods
             const mockCFRepo = {
                 uploadTemplate: jest.fn().mockResolvedValue('https://bucket.s3.amazonaws.com/template.json'),
                 getStackEvents: jest.fn().mockResolvedValue([
@@ -807,12 +784,10 @@ describe('AWSPropertyReconciler', () => {
                 mutability: PropertyMutability.MUTABLE,
             });
 
-            // Mock GetTemplate
             mockCFSend.mockResolvedValueOnce({
                 TemplateBody: templateBody,
             });
 
-            // Mock UpdateStack (should use TemplateURL, not TemplateBody)
             mockCFSend.mockResolvedValueOnce({ StackId: 'arn:...' });
 
             const result = await reconciler.reconcileMultipleProperties({
@@ -822,20 +797,16 @@ describe('AWSPropertyReconciler', () => {
                 mode: 'template',
             });
 
-            // Verify S3 upload was called with large template
             expect(mockCFRepo.uploadTemplate).toHaveBeenCalledWith({
                 stackName: 'test-stack',
                 templateBody: expect.any(String),
             });
 
-            // Verify template body passed to S3 is the large template
             const uploadedTemplate = mockCFRepo.uploadTemplate.mock.calls[0][0].templateBody;
             expect(uploadedTemplate.length).toBeGreaterThan(51200);
 
-            // Verify GetTemplate and UpdateStack were called
             expect(mockCFSend).toHaveBeenCalledTimes(2);
 
-            // Success - reconciled the property
             expect(result.reconciledCount).toBe(1);
             expect(result.failedCount).toBe(0);
         });
@@ -869,12 +840,10 @@ describe('AWSPropertyReconciler', () => {
                 mutability: PropertyMutability.MUTABLE,
             });
 
-            // Mock GetTemplate
             mockCFSend.mockResolvedValueOnce({
                 TemplateBody: templateBody,
             });
 
-            // Mock UpdateStack
             mockCFSend.mockResolvedValueOnce({ StackId: 'arn:...' });
 
             const result = await reconciler.reconcileMultipleProperties({
@@ -884,10 +853,8 @@ describe('AWSPropertyReconciler', () => {
                 mode: 'template',
             });
 
-            // Verify 2 SDK calls: GetTemplate + UpdateStack
             expect(mockCFSend).toHaveBeenCalledTimes(2);
 
-            // Success - small template doesn't require S3 upload
             expect(result.reconciledCount).toBe(1);
             expect(result.failedCount).toBe(0);
         });
@@ -903,12 +870,10 @@ describe('AWSPropertyReconciler', () => {
                 region: 'us-east-1',
             });
 
-            // Mock Lambda client
             mockLambdaSend = jest.fn();
             const { LambdaClient } = require('@aws-sdk/client-lambda');
             LambdaClient.mockImplementation(() => ({ send: mockLambdaSend }));
 
-            // Re-create reconciler to get new Lambda client
             reconciler = new AWSPropertyReconciler({ region: 'us-east-1' });
         });
 
@@ -929,7 +894,6 @@ describe('AWSPropertyReconciler', () => {
                     }),
                 ];
 
-                // Mock Lambda UpdateFunctionConfiguration
                 mockLambdaSend.mockResolvedValueOnce({
                     FunctionName: 'test-stack-health',
                     VpcConfig: {
@@ -954,7 +918,6 @@ describe('AWSPropertyReconciler', () => {
                 expect(result.results[0].mode).toBe('resource');
                 expect(result.message).toContain('Lambda VpcConfig updated');
 
-                // Verify UpdateFunctionConfiguration was called once with all changes
                 expect(mockLambdaSend).toHaveBeenCalledTimes(1);
 
                 // Verify the command was constructed correctly
@@ -999,12 +962,10 @@ describe('AWSPropertyReconciler', () => {
                     },
                 ];
 
-                // Mock successful responses for each Lambda
                 mockLambdaSend.mockResolvedValue({
                     VpcConfig: { SubnetIds: [], SecurityGroupIds: [] },
                 });
 
-                // Reconcile first Lambda
                 const result1 = await reconciler.reconcileMultipleProperties({
                     stackIdentifier,
                     logicalId: lambdas[0].logicalId,
@@ -1014,7 +975,6 @@ describe('AWSPropertyReconciler', () => {
                     mode: 'resource',
                 });
 
-                // Reconcile second Lambda
                 const result2 = await reconciler.reconcileMultipleProperties({
                     stackIdentifier,
                     logicalId: lambdas[1].logicalId,
@@ -1039,7 +999,6 @@ describe('AWSPropertyReconciler', () => {
                     }),
                 ];
 
-                // Mock Lambda API error
                 mockLambdaSend.mockRejectedValueOnce(
                     new Error('InvalidParameterValueException: Subnets not in same VPC')
                 );
@@ -1088,7 +1047,6 @@ describe('AWSPropertyReconciler', () => {
                     mode: 'resource',
                 });
 
-                // Only mutable property should be reconciled
                 expect(result.reconciledCount).toBe(1);
                 expect(result.skippedCount).toBe(1);
                 expect(result.results).toHaveLength(2);

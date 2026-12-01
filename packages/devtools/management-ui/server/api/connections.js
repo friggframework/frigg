@@ -8,14 +8,12 @@ import { wsHandler } from '../websocket/handler.js'
 
 const router = express.Router();
 
-// Helper to get connections data file path
 async function getConnectionsFilePath() {
     const dataDir = path.join(process.cwd(), '../../../backend/data');
     await fs.ensureDir(dataDir);
     return path.join(dataDir, 'connections.json');
 }
 
-// Helper to load connections
 async function loadConnections() {
     try {
         const filePath = await getConnectionsFilePath();
@@ -29,20 +27,17 @@ async function loadConnections() {
     }
 }
 
-// Helper to save connections
 async function saveConnections(data) {
     const filePath = await getConnectionsFilePath();
     await fs.writeJson(filePath, data, { spaces: 2 });
 }
 
-// Get all connections
 router.get('/', async (req, res) => {
     try {
         const { userId, integration, status } = req.query;
         const data = await loadConnections();
         let connections = data.connections || [];
         
-        // Apply filters
         if (userId) {
             connections = connections.filter(c => c.userId === userId);
         }
@@ -67,7 +62,6 @@ router.get('/', async (req, res) => {
     }
 });
 
-// Get single connection
 router.get('/:id', async (req, res) => {
     const { id } = req.params;
     
@@ -90,7 +84,6 @@ router.get('/:id', async (req, res) => {
     }
 });
 
-// Create new connection
 router.post('/', async (req, res) => {
     try {
         const { userId, integration, credentials, metadata } = req.body;
@@ -115,7 +108,6 @@ router.post('/', async (req, res) => {
         
         const data = await loadConnections();
         
-        // Check if connection already exists
         const existingConnection = data.connections.find(c => 
             c.userId === userId && c.integration === integration
         );
@@ -129,7 +121,6 @@ router.post('/', async (req, res) => {
         data.connections.push(newConnection);
         await saveConnections(data);
         
-        // Broadcast connection creation
         wsHandler.broadcast('connection-update', {
             action: 'created',
             connection: newConnection,
@@ -145,7 +136,6 @@ router.post('/', async (req, res) => {
     }
 });
 
-// Update connection
 router.put('/:id', async (req, res) => {
     const { id } = req.params;
     const updates = req.body;
@@ -160,7 +150,6 @@ router.put('/:id', async (req, res) => {
             });
         }
         
-        // Update connection
         const updatedConnection = {
             ...data.connections[connectionIndex],
             ...updates,
@@ -171,7 +160,6 @@ router.put('/:id', async (req, res) => {
         data.connections[connectionIndex] = updatedConnection;
         await saveConnections(data);
         
-        // Broadcast connection update
         wsHandler.broadcast('connection-update', {
             action: 'updated',
             connection: updatedConnection,
@@ -187,7 +175,6 @@ router.put('/:id', async (req, res) => {
     }
 });
 
-// Delete connection
 router.delete('/:id', async (req, res) => {
     const { id } = req.params;
     
@@ -204,12 +191,10 @@ router.delete('/:id', async (req, res) => {
         const deletedConnection = data.connections[connectionIndex];
         data.connections.splice(connectionIndex, 1);
         
-        // Also remove associated entities
         data.entities = data.entities.filter(e => e.connectionId !== id);
         
         await saveConnections(data);
         
-        // Broadcast connection deletion
         wsHandler.broadcast('connection-update', {
             action: 'deleted',
             connectionId: id,
@@ -229,7 +214,6 @@ router.delete('/:id', async (req, res) => {
     }
 });
 
-// Test connection with comprehensive checks
 router.post('/:id/test', async (req, res) => {
     const { id } = req.params;
     const { comprehensive = false } = req.body;
@@ -244,15 +228,11 @@ router.post('/:id/test', async (req, res) => {
             });
         }
         
-        // Perform real connection test
         const results = {};
         const startTime = Date.now();
         
-        // Test 1: Authentication validation
         try {
             const authStart = Date.now();
-            // This would call the actual integration API
-            // For now, simulate with a delay
             await new Promise(resolve => setTimeout(resolve, 100));
             
             results.auth = {
@@ -269,10 +249,8 @@ router.post('/:id/test', async (req, res) => {
         }
         
         if (comprehensive && results.auth.success) {
-            // Test 2: API connectivity
             try {
                 const apiStart = Date.now();
-                // Simulate API call
                 await new Promise(resolve => setTimeout(resolve, 150));
                 
                 results.api = {
@@ -288,10 +266,8 @@ router.post('/:id/test', async (req, res) => {
                 };
             }
             
-            // Test 3: Permissions check
             try {
                 const permStart = Date.now();
-                // Simulate permissions check
                 await new Promise(resolve => setTimeout(resolve, 80));
                 
                 results.permissions = {
@@ -307,10 +283,8 @@ router.post('/:id/test', async (req, res) => {
                 };
             }
             
-            // Test 4: Sample data fetch
             try {
                 const dataStart = Date.now();
-                // Simulate data fetch
                 await new Promise(resolve => setTimeout(resolve, 200));
                 
                 results.data = {
@@ -327,7 +301,6 @@ router.post('/:id/test', async (req, res) => {
             }
         }
         
-        // Calculate summary
         const totalLatency = Date.now() - startTime;
         const successfulTests = Object.values(results).filter(r => r.success).length;
         const totalTests = Object.keys(results).length;
@@ -355,13 +328,11 @@ router.post('/:id/test', async (req, res) => {
                 'Re-authenticate the connection';
         }
         
-        // Update connection status and last tested
         connection.lastTested = new Date().toISOString();
         connection.status = summary.success ? 'active' : 'error';
         connection.lastTestResult = summary;
         await saveConnections(data);
         
-        // Broadcast test result
         wsHandler.broadcast('connection-test', {
             connectionId: id,
             results,
@@ -377,7 +348,6 @@ router.post('/:id/test', async (req, res) => {
     }
 });
 
-// Get entities for a connection
 router.get('/:id/entities', async (req, res) => {
     const { id } = req.params;
     
@@ -397,7 +367,6 @@ router.get('/:id/entities', async (req, res) => {
     }
 });
 
-// Create entity for a connection
 router.post('/:id/entities', async (req, res) => {
     const { id } = req.params;
     const { type, externalId, data: entityData } = req.body;
@@ -425,7 +394,6 @@ router.post('/:id/entities', async (req, res) => {
         connectionsData.entities.push(newEntity);
         await saveConnections(connectionsData);
         
-        // Broadcast entity creation
         wsHandler.broadcast('entity-update', {
             action: 'created',
             entity: newEntity,
@@ -441,7 +409,6 @@ router.post('/:id/entities', async (req, res) => {
     }
 });
 
-// Sync entities for a connection
 router.post('/:id/sync', async (req, res) => {
     const { id } = req.params;
     
@@ -455,7 +422,6 @@ router.post('/:id/sync', async (req, res) => {
             });
         }
         
-        // Simulate entity sync
         const syncResult = {
             connectionId: id,
             status: 'success',
@@ -466,11 +432,9 @@ router.post('/:id/sync', async (req, res) => {
             timestamp: new Date().toISOString()
         };
         
-        // Update connection last sync
         connection.lastSync = new Date().toISOString();
         await saveConnections(data);
         
-        // Broadcast sync result
         wsHandler.broadcast('connection-sync', syncResult);
         
         res.json(syncResult);
@@ -482,7 +446,6 @@ router.post('/:id/sync', async (req, res) => {
     }
 });
 
-// Get connection statistics
 router.get('/stats/summary', async (req, res) => {
     try {
         const data = await loadConnections();
@@ -502,21 +465,17 @@ router.get('/stats/summary', async (req, res) => {
         const hourAgo = new Date(now - 60 * 60 * 1000);
         
         connections.forEach(connection => {
-            // Count by integration
             stats.byIntegration[connection.integration] = 
                 (stats.byIntegration[connection.integration] || 0) + 1;
             
-            // Count by status
             stats.byStatus[connection.status] = 
                 (stats.byStatus[connection.status] || 0) + 1;
             
-            // Count recently used
             if (connection.lastUsed && new Date(connection.lastUsed) > hourAgo) {
                 stats.recentlyUsed++;
             }
         });
         
-        // Count entities by type
         stats.entitiesByType = {};
         entities.forEach(entity => {
             stats.entitiesByType[entity.type] = 
@@ -532,22 +491,18 @@ router.get('/stats/summary', async (req, res) => {
     }
 });
 
-// OAuth initialization
 router.post('/oauth/init', async (req, res) => {
     const { integration, provider } = req.body;
     
     try {
-        // Generate state for CSRF protection
         const state = crypto.randomBytes(32).toString('hex');
         
-        // Generate PKCE code verifier and challenge
         const codeVerifier = crypto.randomBytes(32).toString('base64url');
         const codeChallenge = crypto
             .createHash('sha256')
             .update(codeVerifier)
             .digest('base64url');
         
-        // Store OAuth session
         const oauthSessions = await loadOAuthSessions();
         oauthSessions[state] = {
             integration,
@@ -558,7 +513,6 @@ router.post('/oauth/init', async (req, res) => {
         };
         await saveOAuthSessions(oauthSessions);
         
-        // Build OAuth URL based on provider
         const redirectUri = `${process.env.APP_URL || 'http://localhost:3001'}/api/connections/oauth/callback`;
         let authUrl;
         
@@ -580,7 +534,6 @@ router.post('/oauth/init', async (req, res) => {
                     `code_challenge=${codeChallenge}&` +
                     `code_challenge_method=S256`;
                 break;
-            // Add more providers as needed
             default:
                 throw new Error(`Unsupported OAuth provider: ${provider}`);
         }
@@ -598,7 +551,6 @@ router.post('/oauth/init', async (req, res) => {
     }
 });
 
-// OAuth callback
 router.get('/oauth/callback', async (req, res) => {
     const { code, state, error: oauthError } = req.query;
     
@@ -617,9 +569,6 @@ router.get('/oauth/callback', async (req, res) => {
             return res.send('<script>window.close();</script>');
         }
         
-        // Exchange code for tokens
-        // This would be implemented based on the provider
-        // For now, simulate success
         session.status = 'completed';
         session.tokens = {
             accessToken: crypto.randomBytes(32).toString('hex'),
@@ -627,7 +576,6 @@ router.get('/oauth/callback', async (req, res) => {
             expiresAt: new Date(Date.now() + 3600000).toISOString()
         };
         
-        // Create the connection
         const newConnection = {
             id: crypto.randomBytes(16).toString('hex'),
             integration: session.integration,
@@ -645,7 +593,6 @@ router.get('/oauth/callback', async (req, res) => {
         session.connectionId = newConnection.id;
         await saveOAuthSessions(oauthSessions);
         
-        // Close the OAuth window
         res.send('<script>window.close();</script>');
     } catch (error) {
         console.error('OAuth callback error:', error);
@@ -653,7 +600,6 @@ router.get('/oauth/callback', async (req, res) => {
     }
 });
 
-// Check OAuth status
 router.get('/oauth/status/:state', async (req, res) => {
     const { state } = req.params;
     
@@ -676,7 +622,6 @@ router.get('/oauth/status/:state', async (req, res) => {
                 connection
             });
             
-            // Clean up session
             delete oauthSessions[state];
             await saveOAuthSessions(oauthSessions);
         } else {
@@ -693,7 +638,6 @@ router.get('/oauth/status/:state', async (req, res) => {
     }
 });
 
-// Get connection health
 router.get('/:id/health', async (req, res) => {
     const { id } = req.params;
     
@@ -707,12 +651,10 @@ router.get('/:id/health', async (req, res) => {
             });
         }
         
-        // Calculate health metrics
         const now = Date.now();
         const createdAt = new Date(connection.createdAt).getTime();
         const uptime = Math.floor((now - createdAt) / 1000);
         
-        // Get API call stats (would be from actual logs)
         const apiCalls = {
             total: Math.floor(Math.random() * 1000) + 100,
             successful: 0,
@@ -740,7 +682,6 @@ router.get('/:id/health', async (req, res) => {
             ]
         };
         
-        // Broadcast health update
         wsHandler.broadcast(`connection-health-${id}`, health);
         
         res.json(health);
@@ -752,7 +693,6 @@ router.get('/:id/health', async (req, res) => {
     }
 });
 
-// Get entity relationships
 router.get('/:id/relationships', async (req, res) => {
     const { id } = req.params;
     
@@ -760,10 +700,8 @@ router.get('/:id/relationships', async (req, res) => {
         const data = await loadConnections();
         const entities = data.entities.filter(e => e.connectionId === id);
         
-        // Generate relationships based on entity data
         const relationships = [];
         
-        // Example: Create relationships between entities
         entities.forEach((entity, index) => {
             if (index < entities.length - 1) {
                 relationships.push({
@@ -788,7 +726,6 @@ router.get('/:id/relationships', async (req, res) => {
     }
 });
 
-// Update connection configuration
 router.put('/:id/config', async (req, res) => {
     const { id } = req.params;
     const config = req.body;
@@ -803,7 +740,6 @@ router.put('/:id/config', async (req, res) => {
             });
         }
         
-        // Update connection with new config
         data.connections[connectionIndex] = {
             ...data.connections[connectionIndex],
             ...config,
@@ -813,7 +749,6 @@ router.put('/:id/config', async (req, res) => {
         
         await saveConnections(data);
         
-        // Broadcast configuration update
         wsHandler.broadcast('connection-config-update', {
             connectionId: id,
             config,
@@ -829,7 +764,6 @@ router.put('/:id/config', async (req, res) => {
     }
 });
 
-// Helper functions for OAuth sessions
 async function getOAuthSessionsPath() {
     const dataDir = path.join(process.cwd(), '../../../backend/data');
     await fs.ensureDir(dataDir);

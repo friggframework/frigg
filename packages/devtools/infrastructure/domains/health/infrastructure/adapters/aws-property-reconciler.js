@@ -11,7 +11,6 @@
 
 const IPropertyReconciler = require('../../application/ports/IPropertyReconciler');
 
-// Lazy-loaded AWS SDK clients
 let CloudFormationClient, UpdateStackCommand, GetTemplateCommand;
 let EC2Client, ModifyVpcAttributeCommand;
 let LambdaClient, UpdateFunctionConfigurationCommand;
@@ -160,13 +159,10 @@ class AWSPropertyReconciler extends IPropertyReconciler {
      * Check if a property mismatch can be auto-fixed
      */
     async canReconcile(mismatch) {
-        // Immutable properties cannot be reconciled (require replacement)
         if (mismatch.requiresReplacement()) {
             return false;
         }
 
-        // Mutable and conditional properties can be reconciled
-        // Note: CONDITIONAL may require additional validation, but we treat it as reconcilable
         return true;
     }
 
@@ -207,7 +203,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
         mode = 'template',
         progressMonitor = null, // Optional UpdateProgressMonitor for async tracking
     }) {
-        // Route to appropriate reconciliation method based on mode
         if (mode === 'resource') {
             return await this._reconcileMultiplePropertiesViaResource({
                 stackIdentifier,
@@ -218,7 +213,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
             });
         }
 
-        // Template mode (original implementation)
         const results = [];
         let reconciledCount = 0;
         let failedCount = 0;
@@ -226,7 +220,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
         try {
             const client = this._getCFClient();
 
-            // 1. Get current template ONCE
             const getTemplateCommand = new GetTemplateCommand({
                 StackName: stackIdentifier.stackName,
                 TemplateStage: 'Original',
@@ -235,24 +228,17 @@ class AWSPropertyReconciler extends IPropertyReconciler {
             const templateResponse = await client.send(getTemplateCommand);
             const template = JSON.parse(templateResponse.TemplateBody);
 
-            // 2. Apply ALL property changes to the template
             for (const mismatch of mismatches) {
                 try {
-                    // Navigate to the property in the template
-                    // AWS drift detection returns paths without 'Properties.' prefix (e.g., 'VpcConfig.SubnetIds')
-                    // But CloudFormation templates have 'Properties' section, so we need to navigate there
                     const pathParts = mismatch.propertyPath.split('.');
                     let current = template.Resources[logicalId];
 
-                    // Ensure Properties section exists
                     if (!current.Properties) {
                         current.Properties = {};
                     }
 
-                    // Start navigation at Properties level
                     current = current.Properties;
 
-                    // Create nested objects if they don't exist
                     for (let i = 0; i < pathParts.length - 1; i++) {
                         if (!current[pathParts[i]]) {
                             current[pathParts[i]] = {};
@@ -260,11 +246,9 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                         current = current[pathParts[i]];
                     }
 
-                    // Update the property value
                     const lastPart = pathParts[pathParts.length - 1];
                     current[lastPart] = mismatch.actualValue;
 
-                    // Track as pending (will be confirmed by monitor)
                     results.push({
                         success: true,
                         mode: 'template',
@@ -275,7 +259,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                     });
                     reconciledCount++;
                 } catch (error) {
-                    // Track as failed
                     results.push({
                         success: false,
                         mode: 'template',
@@ -286,36 +269,30 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 }
             }
 
-            // 3. If any properties were updated, call UpdateStack ONCE with all changes
             if (reconciledCount > 0) {
                 const templateBody = JSON.stringify(template);
                 const templateSize = templateBody.length;
                 const TEMPLATE_SIZE_LIMIT = 51200; // CloudFormation inline template limit
 
-                // Use S3 for large templates, inline for small templates
                 const updateParams = {
                     StackName: stackIdentifier.stackName,
                 };
 
                 if (templateSize > TEMPLATE_SIZE_LIMIT && this.cfRepo) {
-                    // Upload template to S3 and use TemplateURL
                     const templateUrl = await this.cfRepo.uploadTemplate({
                         stackName: stackIdentifier.stackName,
                         templateBody,
                     });
                     updateParams.TemplateURL = templateUrl;
                 } else {
-                    // Use inline template body
                     updateParams.TemplateBody = templateBody;
                 }
 
-                // Add capabilities required for IAM resources
                 updateParams.Capabilities = ['CAPABILITY_NAMED_IAM'];
 
                 const updateCommand = new UpdateStackCommand(updateParams);
                 await client.send(updateCommand);
 
-                // 4. Monitor UpdateStack operation if CloudFormation repository available
                 if (this.cfRepo) {
                     const { UpdateProgressMonitor } = require('../../domain/services/update-progress-monitor');
                     const monitor = new UpdateProgressMonitor({
@@ -326,14 +303,12 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                         stackIdentifier,
                         resourceLogicalIds: [logicalId],
                         onProgress: (progress) => {
-                            // Progress callback for UI updates (optional)
                             if (progress.status === 'FAILED') {
                                 console.log(`  ⚠ ${progress.logicalId}: Update failed - ${progress.reason}`);
                             }
                         },
                     });
 
-                    // If monitoring detected failures, update results
                     if (!monitorResult.success) {
                         reconciledCount = 0;
                         failedCount = mismatches.length;
@@ -352,7 +327,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 }
             }
         } catch (error) {
-            // If UpdateStack fails, mark all as failed
             return {
                 reconciledCount: 0,
                 failedCount: mismatches.length,
@@ -409,7 +383,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
     async updateTemplateProperty({ stackIdentifier, logicalId, propertyPath, newValue }) {
         const client = this._getCFClient();
 
-        // Get current template
         const getTemplateCommand = new GetTemplateCommand({
             StackName: stackIdentifier.stackName,
             TemplateStage: 'Original',
@@ -418,7 +391,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
         const templateResponse = await client.send(getTemplateCommand);
         const template = JSON.parse(templateResponse.TemplateBody);
 
-        // Update property in template
         const pathParts = propertyPath.split('.');
         let current = template.Resources[logicalId];
 
@@ -432,7 +404,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
         const lastPart = pathParts[pathParts.length - 1];
         current[lastPart] = newValue;
 
-        // Update stack with new template
         const updateCommand = new UpdateStackCommand({
             StackName: stackIdentifier.stackName,
             TemplateBody: JSON.stringify(template),
@@ -452,7 +423,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
      * Update cloud resource property directly
      */
     async updateResourceProperty({ resourceType, physicalId, region, propertyPath, newValue }) {
-        // Only VPC properties are supported for direct resource updates in this implementation
         if (resourceType === 'AWS::EC2::VPC') {
             return await this._updateVpcProperty({ physicalId, propertyPath, newValue });
         }
@@ -477,10 +447,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
             limitations: config.limitations,
         };
     }
-
-    // ========================================
-    // Private Helper Methods
-    // ========================================
 
     /**
      * Reconcile via template update
@@ -509,15 +475,11 @@ class AWSPropertyReconciler extends IPropertyReconciler {
      * @private
      */
     async _reconcileViaResource({ stackIdentifier, logicalId, mismatch }) {
-        // This is a simplified implementation
-        // In production, would need resource type detection and proper API calls
 
-        // For now, only support VPC properties
         if (!mismatch.propertyPath.includes('EnableDns')) {
             throw new Error('Resource property update not supported for this property');
         }
 
-        // Mock resource update (in real implementation, would use EC2 API)
         const client = this._getEC2Client();
         const command = new ModifyVpcAttributeCommand({
             VpcId: 'vpc-placeholder',
@@ -543,7 +505,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
     async _updateVpcProperty({ physicalId, propertyPath, newValue }) {
         const client = this._getEC2Client();
 
-        // Map property paths to VPC attribute names
         if (propertyPath === 'Properties.EnableDnsSupport') {
             const command = new ModifyVpcAttributeCommand({
                 VpcId: physicalId,
@@ -584,7 +545,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
         resourceType,
         mismatches,
     }) {
-        // Validate resource type supports resource mode
         if (resourceType !== 'AWS::Lambda::Function') {
             throw new Error(`Resource mode reconciliation not supported for ${resourceType}`);
         }
@@ -595,7 +555,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
         let skippedCount = 0;
 
         try {
-            // Separate mutable from immutable properties
             const mutableMismatches = [];
             const mutableIndexMap = new Map(); // Track original index for mutable properties
 
@@ -609,7 +568,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 }
             }
 
-            // If no mutable properties, return early with all marked as skipped
             if (mutableMismatches.length === 0) {
                 const skippedResults = mismatches.map(m => ({
                     success: false,
@@ -627,7 +585,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 };
             }
 
-            // Route to resource-specific updater
             let lambdaResults = [];
             if (resourceType === 'AWS::Lambda::Function') {
                 const lambdaResult = await this._updateLambdaFunction({
@@ -640,11 +597,9 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 lambdaResults = lambdaResult.results;
             }
 
-            // Build results array in original input order
             for (let i = 0; i < mismatches.length; i++) {
                 const mismatch = mismatches[i];
                 if (mismatch.requiresReplacement()) {
-                    // Immutable - add skip result
                     results.push({
                         success: false,
                         mode: 'resource',
@@ -652,7 +607,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                         message: `Skipped: Property is immutable and cannot be updated without replacement`,
                     });
                 } else {
-                    // Mutable - find corresponding result from Lambda update
                     const lambdaResult = lambdaResults.find(r => r.propertyPath === mismatch.propertyPath);
                     if (lambdaResult) {
                         results.push(lambdaResult);
@@ -660,7 +614,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 }
             }
         } catch (error) {
-            // If update fails, mark all as failed
             return {
                 reconciledCount: 0,
                 failedCount: mismatches.length,
@@ -675,7 +628,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
             };
         }
 
-        // Determine appropriate message based on outcome
         let message;
         if (failedCount > 0 && reconciledCount === 0) {
             message = `Failed to update Lambda: ${results.find(r => !r.success)?.message || 'Unknown error'}`;
@@ -709,7 +661,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
         let failedCount = 0;
 
         try {
-            // Build VpcConfig update from mismatches
             const vpcConfigUpdate = {};
             const vpcConfigMismatches = mismatches.filter(m =>
                 m.propertyPath.startsWith('VpcConfig')
@@ -723,7 +674,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 }
             }
 
-            // If we have VpcConfig updates, call UpdateFunctionConfiguration
             if (Object.keys(vpcConfigUpdate).length > 0) {
                 const command = new UpdateFunctionConfigurationCommand({
                     FunctionName: physicalId,
@@ -732,7 +682,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
 
                 await client.send(command);
 
-                // Mark all VpcConfig properties as successful
                 for (const mismatch of vpcConfigMismatches) {
                     results.push({
                         success: true,
@@ -746,7 +695,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 }
             }
 
-            // Handle non-VpcConfig properties (currently unsupported)
             const otherMismatches = mismatches.filter(m =>
                 !m.propertyPath.startsWith('VpcConfig')
             );
@@ -760,7 +708,6 @@ class AWSPropertyReconciler extends IPropertyReconciler {
                 failedCount++;
             }
         } catch (error) {
-            // If Lambda API call fails, mark all as failed
             for (const mismatch of mismatches) {
                 results.push({
                     success: false,

@@ -12,7 +12,6 @@ const __dirname = path.dirname(__filename)
 const execAsync = promisify(exec)
 const router = express.Router()
 
-// Track project process state
 let projectProcess = null
 let projectStatus = 'stopped'
 let projectLogs = []
@@ -31,7 +30,6 @@ router.get('/status', asyncHandler(async (req, res) => {
     }
 
     try {
-        // Try to read package.json for project info
         const packageJsonPath = path.join(cwd, 'package.json')
         const packageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8'))
 
@@ -74,7 +72,6 @@ router.post('/start', asyncHandler(async (req, res) => {
         projectStatus = 'starting'
         projectLogs = []
 
-        // Broadcast status update via WebSocket
         const io = req.app.get('io')
         if (io) {
             io.emit('project:status', {
@@ -83,10 +80,8 @@ router.post('/start', asyncHandler(async (req, res) => {
             })
         }
 
-        // Find the project directory (current working directory)
         const projectPath = process.cwd()
 
-        // Build command arguments
         const args = ['run', 'start']
         if (stage !== 'dev') {
             args.push('--', '--stage', stage)
@@ -95,14 +90,12 @@ router.post('/start', asyncHandler(async (req, res) => {
             args.push('--', '--verbose')
         }
 
-        // Set environment variables
         const env = {
             ...process.env,
             NODE_ENV: stage === 'production' ? 'production' : 'development',
             PORT: port.toString()
         }
 
-        // Start the project process
         projectProcess = spawn('npm', args, {
             cwd: projectPath,
             env,
@@ -112,7 +105,6 @@ router.post('/start', asyncHandler(async (req, res) => {
 
         projectStartTime = Date.now()
 
-        // Handle stdout
         projectProcess.stdout?.on('data', (data) => {
             const log = {
                 type: 'stdout',
@@ -124,13 +116,11 @@ router.post('/start', asyncHandler(async (req, res) => {
                 projectLogs.shift()
             }
 
-            // Broadcast log via WebSocket
             if (io) {
                 io.emit('project:logs', log)
             }
         })
 
-        // Handle stderr
         projectProcess.stderr?.on('data', (data) => {
             const log = {
                 type: 'stderr',
@@ -142,13 +132,11 @@ router.post('/start', asyncHandler(async (req, res) => {
                 projectLogs.shift()
             }
 
-            // Broadcast log via WebSocket
             if (io) {
                 io.emit('project:logs', log)
             }
         })
 
-        // Handle process exit
         projectProcess.on('exit', (code, signal) => {
             const wasRunning = projectStatus === 'running'
             projectStatus = 'stopped'
@@ -174,7 +162,6 @@ router.post('/start', asyncHandler(async (req, res) => {
             }
         })
 
-        // Handle process errors
         projectProcess.on('error', (error) => {
             projectStatus = 'stopped'
             projectProcess = null
@@ -249,10 +236,8 @@ router.post('/stop', asyncHandler(async (req, res) => {
             })
         }
 
-        // Gracefully terminate the process
         projectProcess.kill('SIGTERM')
 
-        // Force kill after 5 seconds if still running
         setTimeout(() => {
             if (projectProcess && !projectProcess.killed) {
                 projectProcess.kill('SIGKILL')
@@ -276,11 +261,9 @@ router.post('/stop', asyncHandler(async (req, res) => {
  */
 router.post('/restart', asyncHandler(async (req, res) => {
     try {
-        // Stop if running
         if (projectProcess && projectStatus === 'running') {
             projectProcess.kill('SIGTERM')
 
-            // Wait for process to exit
             await new Promise((resolve) => {
                 if (projectProcess) {
                     projectProcess.on('exit', resolve)
@@ -290,10 +273,8 @@ router.post('/restart', asyncHandler(async (req, res) => {
             })
         }
 
-        // Wait a moment
         await new Promise(resolve => setTimeout(resolve, 1000))
 
-        // Start again - we'll simulate calling the start endpoint
         const startResponse = await fetch(`http://localhost:${process.env.PORT || 3001}/api/project/start`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -362,7 +343,6 @@ router.get('/repositories', asyncHandler(async (req, res) => {
     try {
         let repositories = []
 
-        // First, check if we have available repositories from the CLI
         if (process.env.AVAILABLE_REPOSITORIES) {
             try {
                 repositories = JSON.parse(process.env.AVAILABLE_REPOSITORIES)
@@ -372,10 +352,8 @@ router.get('/repositories', asyncHandler(async (req, res) => {
             }
         }
 
-        // If no repositories from CLI, fall back to direct discovery
         if (repositories.length === 0) {
             console.log('No repositories from CLI, executing discovery command...')
-            // Execute the frigg CLI command directly
             const friggPath = path.join(__dirname, '../../../frigg-cli/index.js')
             const command = `node "${friggPath}" repos list --json`
             console.log('Executing command:', command)
@@ -394,9 +372,7 @@ router.get('/repositories', asyncHandler(async (req, res) => {
                 console.error('Repository discovery stderr:', stderr)
             }
 
-            // Parse the JSON output
             try {
-                // With the --json flag, we should get clean JSON output
                 repositories = JSON.parse(stdout)
                 console.log(`Found ${repositories.length} repositories via command`)
             } catch (parseError) {
@@ -405,7 +381,6 @@ router.get('/repositories', asyncHandler(async (req, res) => {
             }
         }
 
-        // Get current repository info
         const currentRepo = process.env.REPOSITORY_INFO ?
             JSON.parse(process.env.REPOSITORY_INFO) :
             await getCurrentRepositoryInfo()
@@ -439,17 +414,14 @@ router.post('/switch-repository', asyncHandler(async (req, res) => {
     }
 
     try {
-        // Verify the repository exists and is valid
         const stats = await fs.stat(repositoryPath)
         if (!stats.isDirectory()) {
             throw new Error('Invalid repository path')
         }
 
-        // Check if it's a valid Frigg repository
         const packageJsonPath = path.join(repositoryPath, 'package.json')
         const packageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8'))
 
-        // Update environment variable
         process.env.PROJECT_ROOT = repositoryPath
         process.env.REPOSITORY_INFO = JSON.stringify({
             name: packageJson.name || path.basename(repositoryPath),
@@ -457,14 +429,12 @@ router.post('/switch-repository', asyncHandler(async (req, res) => {
             version: packageJson.version
         })
 
-        // Stop any running processes
         if (projectProcess && projectStatus === 'running') {
             projectProcess.kill('SIGTERM')
             projectStatus = 'stopped'
             projectProcess = null
         }
 
-        // Notify via WebSocket
         const io = req.app.get('io')
         if (io) {
             io.emit('repository:switched', {

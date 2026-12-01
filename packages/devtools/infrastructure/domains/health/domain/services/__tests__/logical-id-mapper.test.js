@@ -12,7 +12,6 @@ describe('LogicalIdMapper', () => {
   let mockEc2Client;
 
   beforeEach(() => {
-    // Mock EC2 client
     mockEc2Client = {
       send: jest.fn(),
     };
@@ -23,7 +22,6 @@ describe('LogicalIdMapper', () => {
 
   describe('mapOrphanedResourcesToLogicalIds', () => {
     it('should map orphaned resources using CloudFormation tags (highest confidence)', async () => {
-      // Arrange
       const orphanedResources = [
         {
           physicalId: 'vpc-12345678',
@@ -42,14 +40,12 @@ describe('LogicalIdMapper', () => {
       const buildTemplate = { resources: {} };
       const deployedTemplate = { resources: {} };
 
-      // Act
       const result = await mapper.mapOrphanedResourcesToLogicalIds({
         orphanedResources,
         buildTemplate,
         deployedTemplate,
       });
 
-      // Assert
       expect(result).toHaveLength(1);
       expect(result[0]).toEqual({
         logicalId: 'FriggVPC',
@@ -61,7 +57,6 @@ describe('LogicalIdMapper', () => {
     });
 
     it('should map VPC by contained resources when no tag found', async () => {
-      // Arrange
       const orphanedResources = [
         {
           physicalId: 'vpc-12345678',
@@ -104,7 +99,6 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Mock EC2 describe-subnets response
       mockEc2Client.send.mockResolvedValueOnce({
         Subnets: [
           { SubnetId: 'subnet-11111111', VpcId: 'vpc-12345678' },
@@ -112,14 +106,12 @@ describe('LogicalIdMapper', () => {
         ],
       });
 
-      // Act
       const result = await mapper.mapOrphanedResourcesToLogicalIds({
         orphanedResources,
         buildTemplate,
         deployedTemplate,
       });
 
-      // Assert
       expect(result).toHaveLength(1);
       expect(result[0]).toEqual({
         logicalId: 'FriggVPC',
@@ -131,7 +123,6 @@ describe('LogicalIdMapper', () => {
     });
 
     it('should map subnet by VPC usage in Lambda functions', async () => {
-      // Arrange
       const orphanedResources = [
         {
           physicalId: 'subnet-11111111',
@@ -171,14 +162,12 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = await mapper.mapOrphanedResourcesToLogicalIds({
         orphanedResources,
         buildTemplate,
         deployedTemplate,
       });
 
-      // Assert
       expect(result).toHaveLength(1);
       expect(result[0]).toEqual({
         logicalId: 'FriggPrivateSubnet1',
@@ -190,7 +179,6 @@ describe('LogicalIdMapper', () => {
     });
 
     it('should map security group by usage in Lambda functions', async () => {
-      // Arrange
       const orphanedResources = [
         {
           physicalId: 'sg-07c01370e830b6ad6',
@@ -229,14 +217,12 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = await mapper.mapOrphanedResourcesToLogicalIds({
         orphanedResources,
         buildTemplate,
         deployedTemplate,
       });
 
-      // Assert
       expect(result).toHaveLength(1);
       expect(result[0]).toEqual({
         logicalId: 'FriggLambdaSecurityGroup',
@@ -248,7 +234,6 @@ describe('LogicalIdMapper', () => {
     });
 
     it('should return null logical ID if no match found', async () => {
-      // Arrange
       const orphanedResources = [
         {
           physicalId: 'vpc-unknown',
@@ -263,14 +248,12 @@ describe('LogicalIdMapper', () => {
       const buildTemplate = { resources: {} };
       const deployedTemplate = { resources: {} };
 
-      // Act
       const result = await mapper.mapOrphanedResourcesToLogicalIds({
         orphanedResources,
         buildTemplate,
         deployedTemplate,
       });
 
-      // Assert
       expect(result).toHaveLength(1);
       expect(result[0]).toEqual({
         logicalId: null,
@@ -282,7 +265,6 @@ describe('LogicalIdMapper', () => {
     });
 
     it('should map multiple orphaned resources with different strategies', async () => {
-      // Arrange
       const orphanedResources = [
         {
           physicalId: 'vpc-12345678',
@@ -332,14 +314,12 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = await mapper.mapOrphanedResourcesToLogicalIds({
         orphanedResources,
         buildTemplate,
         deployedTemplate,
       });
 
-      // Assert
       expect(result).toHaveLength(2);
       expect(result[0].matchMethod).toBe('tag');
       expect(result[0].confidence).toBe('high');
@@ -350,56 +330,45 @@ describe('LogicalIdMapper', () => {
 
   describe('_getLogicalIdFromTags', () => {
     it('should extract logical ID from CloudFormation tags', () => {
-      // Arrange
       const tags = [
         { Key: 'aws:cloudformation:stack-name', Value: 'acme-integrations-dev' },
         { Key: 'aws:cloudformation:logical-id', Value: 'FriggVPC' },
         { Key: 'Name', Value: 'My VPC' },
       ];
 
-      // Act
       const result = mapper._getLogicalIdFromTags(tags);
 
-      // Assert
       expect(result).toBe('FriggVPC');
     });
 
     it('should return null if logical-id tag not found', () => {
-      // Arrange
       const tags = [
         { Key: 'Name', Value: 'My VPC' },
         { Key: 'Environment', Value: 'dev' },
       ];
 
-      // Act
       const result = mapper._getLogicalIdFromTags(tags);
 
-      // Assert
       expect(result).toBeNull();
     });
 
     it('should return null if tags is null or undefined', () => {
-      // Act
       const resultNull = mapper._getLogicalIdFromTags(null);
       const resultUndefined = mapper._getLogicalIdFromTags(undefined);
 
-      // Assert
       expect(resultNull).toBeNull();
       expect(resultUndefined).toBeNull();
     });
 
     it('should return null if tags is not an array', () => {
-      // Act
       const result = mapper._getLogicalIdFromTags('not-an-array');
 
-      // Assert
       expect(result).toBeNull();
     });
   });
 
   describe('_matchVpcByContainedResources', () => {
     it('should match VPC that contains all expected subnets', async () => {
-      // Arrange
       const vpc = {
         physicalId: 'vpc-12345678',
         resourceType: 'AWS::EC2::VPC',
@@ -424,7 +393,6 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Mock EC2 describe-subnets response
       mockEc2Client.send.mockResolvedValueOnce({
         Subnets: [
           { SubnetId: 'subnet-111', VpcId: 'vpc-12345678' },
@@ -433,19 +401,16 @@ describe('LogicalIdMapper', () => {
         ],
       });
 
-      // Act
       const result = await mapper._matchVpcByContainedResources(
         vpc,
         buildTemplate,
         deployedTemplate
       );
 
-      // Assert
       expect(result).toBe('FriggVPC');
     });
 
     it('should return null if VPC does not contain expected subnets', async () => {
-      // Arrange
       const vpc = {
         physicalId: 'vpc-wrong',
         resourceType: 'AWS::EC2::VPC',
@@ -470,7 +435,6 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Mock EC2 describe-subnets response - VPC has different subnets
       mockEc2Client.send.mockResolvedValueOnce({
         Subnets: [
           { SubnetId: 'subnet-999', VpcId: 'vpc-wrong' },
@@ -478,19 +442,16 @@ describe('LogicalIdMapper', () => {
         ],
       });
 
-      // Act
       const result = await mapper._matchVpcByContainedResources(
         vpc,
         buildTemplate,
         deployedTemplate
       );
 
-      // Assert
       expect(result).toBeNull();
     });
 
     it('should return null if no expected subnets in deployed template', async () => {
-      // Arrange
       const vpc = {
         physicalId: 'vpc-12345678',
         resourceType: 'AWS::EC2::VPC',
@@ -499,21 +460,18 @@ describe('LogicalIdMapper', () => {
       const buildTemplate = { resources: {} };
       const deployedTemplate = { resources: {} };
 
-      // Act
       const result = await mapper._matchVpcByContainedResources(
         vpc,
         buildTemplate,
         deployedTemplate
       );
 
-      // Assert
       expect(result).toBeNull();
     });
   });
 
   describe('_extractSubnetIdsFromTemplate', () => {
     it('should extract subnet IDs from Lambda VpcConfig', () => {
-      // Arrange
       const template = {
         resources: {
           Lambda1: {
@@ -535,15 +493,12 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = mapper._extractSubnetIdsFromTemplate(template);
 
-      // Assert
       expect(result).toEqual(['subnet-111', 'subnet-222', 'subnet-333']);
     });
 
     it('should deduplicate subnet IDs', () => {
-      // Arrange
       const template = {
         resources: {
           Lambda1: {
@@ -565,32 +520,26 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = mapper._extractSubnetIdsFromTemplate(template);
 
-      // Assert
       expect(result).toEqual(['subnet-111', 'subnet-222', 'subnet-333']);
     });
 
     it('should return empty array if no Lambda VPC configs', () => {
-      // Arrange
       const template = {
         resources: {
           MyQueue: { Type: 'AWS::SQS::Queue' },
         },
       };
 
-      // Act
       const result = mapper._extractSubnetIdsFromTemplate(template);
 
-      // Assert
       expect(result).toEqual([]);
     });
   });
 
   describe('_extractSubnetRefsFromTemplate', () => {
     it('should extract subnet Refs from build template', () => {
-      // Arrange
       const template = {
         resources: {
           MyLambda: {
@@ -607,15 +556,12 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = mapper._extractSubnetRefsFromTemplate(template);
 
-      // Assert
       expect(result).toEqual(['FriggPrivateSubnet1', 'FriggPrivateSubnet2']);
     });
 
     it('should return empty array if no Refs found', () => {
-      // Arrange
       const template = {
         resources: {
           MyLambda: {
@@ -629,17 +575,14 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = mapper._extractSubnetRefsFromTemplate(template);
 
-      // Assert
       expect(result).toEqual([]);
     });
   });
 
   describe('_findVpcLogicalIdInTemplate', () => {
     it('should find VPC logical ID in build template', () => {
-      // Arrange
       const template = {
         resources: {
           FriggVPC: { Type: 'AWS::EC2::VPC' },
@@ -647,25 +590,20 @@ describe('LogicalIdMapper', () => {
         },
       };
 
-      // Act
       const result = mapper._findVpcLogicalIdInTemplate(template);
 
-      // Assert
       expect(result).toBe('FriggVPC');
     });
 
     it('should return null if no VPC in template', () => {
-      // Arrange
       const template = {
         resources: {
           MyLambda: { Type: 'AWS::Lambda::Function' },
         },
       };
 
-      // Act
       const result = mapper._findVpcLogicalIdInTemplate(template);
 
-      // Assert
       expect(result).toBeNull();
     });
   });

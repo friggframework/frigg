@@ -32,26 +32,19 @@ class MigrationBuilder extends InfrastructureBuilder {
     }
 
     shouldExecute(appDefinition) {
-        // Only create migration infrastructure for PostgreSQL
-        // MongoDB uses `db push` which doesn't need queue/worker
-        // Skip in local mode
         if (process.env.FRIGG_SKIP_AWS_DISCOVERY === 'true') {
             return false;
         }
 
-        // Default to true if not explicitly disabled
         return appDefinition.database?.postgres?.enable !== false;
     }
 
     getDependencies() {
-        return []; // No dependencies - migrations can run independently
+        return [];
     }
 
     validate(appDefinition) {
         const result = new ValidationResult();
-
-        // No specific validation needed - PostgreSQL builder handles DB validation
-        // This builder just creates the migration infrastructure
 
         return result;
     }
@@ -62,22 +55,19 @@ class MigrationBuilder extends InfrastructureBuilder {
     async build(appDefinition, discoveredResources) {
         console.log(`\n[${this.name}] Configuring database migration infrastructure...`);
 
-        // Backwards compatibility: Translate old schema to new ownership schema
         appDefinition = this.translateLegacyConfig(appDefinition, discoveredResources);
 
         const usePrismaLayer = appDefinition.usePrismaLambdaLayer !== false;
 
         const result = {
-            functions: {}, // Lambda function definitions
+            functions: {},
             resources: {},
             iamStatements: [],
             environment: {},
         };
 
-        // Get structured discovery result
         const discovery = discoveredResources._structured || this.convertFlatDiscoveryToStructured(discoveredResources, appDefinition);
 
-        // Use MigrationResourceResolver to make ownership decisions
         const resolver = new MigrationResourceResolver();
         const decisions = resolver.resolveAll(appDefinition, discovery);
 
@@ -85,7 +75,6 @@ class MigrationBuilder extends InfrastructureBuilder {
         console.log(`     Bucket: ${decisions.bucket.ownership} - ${decisions.bucket.reason}`);
         console.log(`     Queue: ${decisions.queue.ownership} - ${decisions.queue.reason}`);
 
-        // Build resources based on ownership decisions
         await this.buildFromDecisions(decisions, appDefinition, discoveredResources, result, usePrismaLayer);
 
         console.log(`[${this.name}] ✅ Migration infrastructure configuration completed`);
@@ -103,7 +92,6 @@ class MigrationBuilder extends InfrastructureBuilder {
             return discovery;
         }
 
-        // Check if resources are from CloudFormation stack
         const isManagedIsolated = appDefinition.managementMode === 'managed' &&
                                    (appDefinition.vpcIsolation === 'isolated' || !appDefinition.vpcIsolation);
         const hasExistingStackResources = isManagedIsolated &&
@@ -113,10 +101,8 @@ class MigrationBuilder extends InfrastructureBuilder {
             discovery.fromCloudFormation = true;
             discovery.stackName = flatDiscovery.stackName || 'assumed-stack';
 
-            // Add stack-managed resources
             let existingLogicalIds = flatDiscovery.existingLogicalIds || [];
 
-            // Infer logical IDs from physical IDs if needed
             if (hasExistingStackResources && existingLogicalIds.length === 0) {
                 if (flatDiscovery.migrationStatusBucket) existingLogicalIds.push('FriggMigrationStatusBucket');
                 if (flatDiscovery.migrationQueueUrl) existingLogicalIds.push('DbMigrationQueue');
@@ -143,7 +129,6 @@ class MigrationBuilder extends InfrastructureBuilder {
                 }
             });
         } else {
-            // Resources discovered from AWS API (external)
             if (flatDiscovery.migrationStatusBucket && typeof flatDiscovery.migrationStatusBucket === 'string') {
                 discovery.external.push({
                     physicalId: flatDiscovery.migrationStatusBucket,
@@ -169,20 +154,17 @@ class MigrationBuilder extends InfrastructureBuilder {
      * Provides backwards compatibility
      */
     translateLegacyConfig(appDefinition, discoveredResources) {
-        // If already using ownership schema, return as-is
         if (appDefinition.migration?.ownership) {
             return appDefinition;
         }
 
         const translated = JSON.parse(JSON.stringify(appDefinition));
 
-        // Initialize ownership sections
         if (!translated.migration) translated.migration = {};
         if (!translated.migration.ownership) {
             translated.migration.ownership = {};
         }
 
-        // Handle top-level managementMode
         const globalMode = appDefinition.managementMode || 'discover';
         const vpcIsolation = appDefinition.vpcIsolation || 'shared';
 
@@ -206,7 +188,6 @@ class MigrationBuilder extends InfrastructureBuilder {
                 console.log(`  managementMode='managed' + vpcIsolation='shared' → discovering migration resources`);
             }
         } else {
-            // Default to creating resources (current behavior)
             translated.migration.ownership.bucket = 'stack';
             translated.migration.ownership.queue = 'stack';
         }
@@ -218,21 +199,17 @@ class MigrationBuilder extends InfrastructureBuilder {
      * Build migration resources based on ownership decisions
      */
     async buildFromDecisions(decisions, appDefinition, discoveredResources, result, usePrismaLayer = true) {
-        // Determine if we need to create resources or use existing ones
         const shouldCreateBucket = decisions.bucket.ownership === ResourceOwnership.STACK;
         const shouldCreateQueue = decisions.queue.ownership === ResourceOwnership.STACK;
 
         if (shouldCreateBucket && shouldCreateQueue && !decisions.bucket.physicalId && !decisions.queue.physicalId) {
-            // Create all new migration infrastructure
             console.log('  → Creating new migration infrastructure in stack');
             await this.createMigrationInfrastructure(appDefinition, result, usePrismaLayer);
         } else if ((decisions.bucket.ownership === ResourceOwnership.STACK && decisions.bucket.physicalId) ||
                    (decisions.queue.ownership === ResourceOwnership.STACK && decisions.queue.physicalId)) {
-            // Resources exist in stack - add definitions (CloudFormation idempotency)
             console.log('  → Adding migration definitions to template (existing in stack)');
             await this.createMigrationInfrastructure(appDefinition, result, usePrismaLayer);
         } else {
-            // Use external resources
             console.log('  → Using external migration resources');
             await this.useExternalMigrationResources(decisions, appDefinition, result, usePrismaLayer);
         }
@@ -248,25 +225,20 @@ class MigrationBuilder extends InfrastructureBuilder {
         const architecture = resolveLambdaArchitecture(appDefinition);
         const engineExcludes = foreignPrismaEngineExcludes(architecture.name);
         const engines = prismaEngineFileNames(architecture.prismaBinaryTarget);
-        // Migration WORKER package config (needs Prisma CLI WASM files)
         const migrationWorkerPackageConfig = {
             individually: true,
             exclude: [
-                // Exclude Prisma runtime client when using Lambda Layer (but keep CLI folder)
                 ...(usePrismaLayer ? [
                     'node_modules/@prisma/client/**',
                     'node_modules/.prisma/**',
                     'node_modules/@friggframework/core/generated/**',
                 ] : []),
-                // But KEEP node_modules/prisma/** (the CLI with WASM)
 
                 ...nestedNodeModulesExcludes(appDefinition, usePrismaLayer),
 
-                // Exclude AWS SDK (provided by Lambda runtime)
                 'node_modules/aws-sdk/**',
                 'node_modules/@aws-sdk/**',
 
-                // Exclude build tools
                 'node_modules/esbuild/**',
                 'node_modules/@esbuild/**',
                 'node_modules/typescript/**',
@@ -279,7 +251,6 @@ class MigrationBuilder extends InfrastructureBuilder {
                 'node_modules/serverless-dotenv-plugin/**',
                 'node_modules/serverless-kms-grants/**',
 
-                // Exclude dev dependencies
                 'node_modules/@friggframework/test/**',
                 'node_modules/@friggframework/eslint-config/**',
                 'node_modules/@friggframework/prettier-config/**',
@@ -289,12 +260,10 @@ class MigrationBuilder extends InfrastructureBuilder {
                 'node_modules/prettier/**',
                 'node_modules/eslint/**',
 
-                // Exclude non-essential Frigg core modules
                 'node_modules/@friggframework/core/generated/prisma-mongodb/**',
                 'node_modules/@friggframework/core/integrations/**',
                 'node_modules/@friggframework/core/user/**',
 
-                // Exclude other handlers we don't need (keep db-migration worker)
                 'node_modules/@friggframework/core/handlers/routers/auth.js',
                 'node_modules/@friggframework/core/handlers/routers/health.js',
                 'node_modules/@friggframework/core/handlers/routers/user.js',
@@ -302,8 +271,6 @@ class MigrationBuilder extends InfrastructureBuilder {
                 'node_modules/@friggframework/core/handlers/routers/integration-*.js',
                 'node_modules/@friggframework/core/handlers/workers/integration-*.js',
 
-                // Exclude the engines of every platform and architecture this
-                // stack does not run on
                 '**/query-engine-darwin*',
                 '**/schema-engine-darwin*',
                 '**/libquery_engine-darwin*',
@@ -311,11 +278,8 @@ class MigrationBuilder extends InfrastructureBuilder {
                 '**/*-darwin*',
                 ...engineExcludes,
 
-                // Migration worker DOES need Prisma CLI WASM files (for migrate deploy)
-                // Only exclude runtime engine WASM (query engine internals)
                 '**/runtime/*.wasm',
 
-                // Additional size optimizations
                 '**/*.map',
                 '**/*.md',
                 '**/LICENSE*',
@@ -340,27 +304,22 @@ class MigrationBuilder extends InfrastructureBuilder {
             ],
         };
 
-        // Migration ROUTER package config (lighter, no Prisma CLI needed)
         const migrationRouterPackageConfig = {
             individually: true,
             exclude: [
-                // Exclude Prisma runtime client when using Lambda Layer
                 ...(usePrismaLayer ? [
                     'node_modules/@prisma/client/**',
                     'node_modules/.prisma/**',
                     'node_modules/@friggframework/core/generated/**',
                 ] : []),
 
-                // Router only skips Prisma CLI if Lambda Layer is enabled
                 ...(usePrismaLayer ? ['node_modules/prisma/**'] : []),
 
                 ...nestedNodeModulesExcludes(appDefinition, usePrismaLayer),
 
-                // Exclude AWS SDK (provided by Lambda runtime)
                 'node_modules/aws-sdk/**',
                 'node_modules/@aws-sdk/**',
 
-                // Exclude build tools
                 'node_modules/esbuild/**',
                 'node_modules/@esbuild/**',
                 'node_modules/typescript/**',
@@ -373,7 +332,6 @@ class MigrationBuilder extends InfrastructureBuilder {
                 'node_modules/serverless-dotenv-plugin/**',
                 'node_modules/serverless-kms-grants/**',
 
-                // Exclude dev dependencies
                 'node_modules/@friggframework/test/**',
                 'node_modules/@friggframework/eslint-config/**',
                 'node_modules/@friggframework/prettier-config/**',
@@ -383,12 +341,10 @@ class MigrationBuilder extends InfrastructureBuilder {
                 'node_modules/prettier/**',
                 'node_modules/eslint/**',
 
-                // Exclude non-essential Frigg core modules
                 'node_modules/@friggframework/core/generated/prisma-mongodb/**',
                 'node_modules/@friggframework/core/integrations/**',
                 'node_modules/@friggframework/core/user/**',
 
-                // Exclude other handlers we don't need (keep db-migration router)
                 'node_modules/@friggframework/core/handlers/routers/auth.js',
                 'node_modules/@friggframework/core/handlers/routers/health.js',
                 'node_modules/@friggframework/core/handlers/routers/user.js',
@@ -396,8 +352,6 @@ class MigrationBuilder extends InfrastructureBuilder {
                 'node_modules/@friggframework/core/handlers/routers/integration-*.js',
                 'node_modules/@friggframework/core/handlers/workers/**',
 
-                // Exclude the engines of every platform and architecture this
-                // stack does not run on
                 '**/query-engine-darwin*',
                 '**/schema-engine-darwin*',
                 '**/libquery_engine-darwin*',
@@ -405,11 +359,9 @@ class MigrationBuilder extends InfrastructureBuilder {
                 '**/*-darwin*',
                 ...engineExcludes,
 
-                // Router doesn't run migrations - exclude ALL WASM files
                 '**/runtime/*.wasm',
                 '**/*.wasm*',
 
-                // Additional size optimizations
                 '**/*.map',
                 '**/*.md',
                 '**/LICENSE*',
@@ -437,24 +389,17 @@ class MigrationBuilder extends InfrastructureBuilder {
             ],
         };
 
-        // Create migration worker Lambda (triggered by SQS)
         console.log('  🔍 DEBUG: About to create dbMigrationWorker...');
         result.functions.dbMigrationWorker = {
             handler: 'node_modules/@friggframework/core/handlers/workers/db-migration.handler',
             ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }),
             skipEsbuild: true,
-            timeout: 900, // 15 minutes for long migrations
-            memorySize: 1024, // Extra memory for Prisma operations
-            reservedConcurrency: 1, // Process one migration at a time (critical for safety)
+            timeout: 900,
+            memorySize: 1024,
+            reservedConcurrency: 1,
             description: 'Database migration worker (triggered by SQS queue)',
             package: migrationWorkerPackageConfig,
             environment: {
-                // Ensure migration functions get DATABASE_URL from provider.environment
-                // Note: Serverless will merge this with provider.environment
-
-                // Pin the migrate CLI to the shipped engines. With these set,
-                // Prisma neither downloads an engine at cold start (into the
-                // read-only /var/task) nor picks another file.
                 PRISMA_SCHEMA_ENGINE_BINARY: `/var/task/${PRISMA_ENGINES_PACKAGE_DIR}/${engines.schemaEngine}`,
                 PRISMA_QUERY_ENGINE_LIBRARY: `/var/task/${PRISMA_ENGINES_PACKAGE_DIR}/${engines.queryEngineLibrary}`,
             },
@@ -462,7 +407,7 @@ class MigrationBuilder extends InfrastructureBuilder {
                 {
                     sqs: {
                         arn: { 'Fn::GetAtt': ['DbMigrationQueue', 'Arn'] },
-                        batchSize: 1, // Process one migration at a time
+                        batchSize: 1,
                     },
                 },
             ],
@@ -470,25 +415,17 @@ class MigrationBuilder extends InfrastructureBuilder {
         console.log('  ✓ Created dbMigrationWorker function');
         console.log('  🔍 DEBUG: result.functions.dbMigrationWorker is:', !!result.functions.dbMigrationWorker);
 
-        // Create migration router Lambda (HTTP API)
         console.log('  🔍 DEBUG: About to create dbMigrationRouter...');
         result.functions.dbMigrationRouter = {
             handler: 'node_modules/@friggframework/core/handlers/routers/db-migration.handler',
-            // No Prisma layer needed - router doesn't access database
             skipEsbuild: true,
-            timeout: 30, // Router just queues jobs, doesn't run migrations
+            timeout: 30,
             memorySize: 512,
             description: 'Database migration HTTP API (POST to trigger, GET to check status)',
             package: migrationRouterPackageConfig,
             environment: {
-                // Ensure migration functions get DATABASE_URL from provider.environment
-                // Note: Serverless will merge this with provider.environment
             },
             events: [
-                // Paths must match the Express router in core's db-migration.js,
-                // which mounts under /admin/db-migrate (consolidated with the
-                // other admin endpoints). A mismatch routes API Gateway to the
-                // Lambda but Express 404s ("Cannot POST /db-migrate").
                 {
                     httpApi: {
                         path: '/admin/db-migrate/status',
@@ -512,8 +449,6 @@ class MigrationBuilder extends InfrastructureBuilder {
         };
         console.log('  ✓ Created dbMigrationRouter function');
 
-        // Add worker function name to router environment (for Lambda invocation)
-        // Router needs this to invoke worker for database state checks
         if (!result.functions.dbMigrationRouter.environment) {
             result.functions.dbMigrationRouter.environment = {};
         }
@@ -533,31 +468,24 @@ class MigrationBuilder extends InfrastructureBuilder {
         console.log('  🔍 DEBUG: createMigrationInfrastructure called');
         console.log('  🔍 DEBUG: result object before createFunctionDefinitions:', Object.keys(result));
 
-        // Create Lambda function definitions first (they reference the queue)
         await this.createFunctionDefinitions(result, usePrismaLayer, appDefinition);
 
         console.log('  🔍 DEBUG: result.functions after createFunctionDefinitions:', Object.keys(result.functions || {}));
 
-        // Create S3 bucket for migration status tracking
         result.resources.FriggMigrationStatusBucket = {
             Type: 'AWS::S3::Bucket',
-            DeletionPolicy: 'Retain', // Protect migration history during stack rollbacks/deletions
-            UpdateReplacePolicy: 'Retain', // Protect during stack updates that require replacement
+            DeletionPolicy: 'Retain',
+            UpdateReplacePolicy: 'Retain',
             Properties: {
-                // Let CloudFormation auto-generate bucket name for global uniqueness
-                // Result: ${StackName}-friggmigrationstatusbucket-${randomHash}
-                // Example: quo-integrations-prod-friggmigrationstatusbucket-abc123xyz
-                // This ensures no conflicts across accounts/regions/stages
-                // BucketName: undefined (CloudFormation generates unique name)
                 VersioningConfiguration: {
-                    Status: 'Enabled', // Enable versioning for audit trail
+                    Status: 'Enabled',
                 },
                 LifecycleConfiguration: {
                     Rules: [
                         {
                             Id: 'DeleteOldMigrations',
                             Status: 'Enabled',
-                            ExpirationInDays: 90, // Keep migration history for 90 days
+                            ExpirationInDays: 90,
                         },
                     ],
                 },
@@ -576,28 +504,25 @@ class MigrationBuilder extends InfrastructureBuilder {
 
         console.log('  ✓ Created FriggMigrationStatusBucket resource');
 
-        // Create SQS queue for migration jobs
         result.resources.DbMigrationQueue = {
             Type: 'AWS::SQS::Queue',
             Properties: {
                 QueueName: '${self:service}-${self:provider.stage}-DbMigrationQueue',
-                VisibilityTimeout: 900, // 15 minutes for long-running migrations
-                MessageRetentionPeriod: 1209600, // 14 days
-                ReceiveMessageWaitTimeSeconds: 20, // Long polling
+                VisibilityTimeout: 900,
+                MessageRetentionPeriod: 1209600,
+                ReceiveMessageWaitTimeSeconds: 20,
             },
         };
 
         console.log('  ✓ Created DbMigrationQueue resource');
 
         const migrationEnvironment = {
-            // S3 bucket for migration Lambda functions
             S3_BUCKET_NAME: { Ref: 'FriggMigrationStatusBucket' },
             MIGRATION_STATUS_BUCKET: { Ref: 'FriggMigrationStatusBucket' },
             DB_MIGRATION_QUEUE_URL: { Ref: 'DbMigrationQueue' },
         };
 
         if (isScopedEnvironmentActive(appDefinition)) {
-            // Only the migration functions read these
             result.functionEnvironments = result.functionEnvironments || {};
             for (const fnName of ['dbMigrationRouter', 'dbMigrationWorker']) {
                 result.functionEnvironments[fnName] = {
@@ -609,15 +534,10 @@ class MigrationBuilder extends InfrastructureBuilder {
             Object.assign(result.environment, migrationEnvironment);
         }
 
-        // Hardcode DB_TYPE for PostgreSQL-only migrations. Stays app-wide
-        // even when scoping: it is tiny and broadly consumed, and scoping it
-        // would push every function through the app-definition fallback in
-        // core's getDatabaseType() at cold start.
         result.environment.DB_TYPE = 'postgresql';
 
         console.log('  ✓ Added S3_BUCKET_NAME, DB_MIGRATION_QUEUE_URL, and DB_TYPE environment variables');
 
-        // Add IAM permissions for SQS (for Lambda functions)
         result.iamStatements.push({
             Effect: 'Allow',
             Action: [
@@ -630,8 +550,6 @@ class MigrationBuilder extends InfrastructureBuilder {
 
         console.log('  ✓ Added SQS IAM permissions');
 
-        // Add IAM permissions for S3 (migration status storage)
-        // Object-level permissions (put, get, delete)
         result.iamStatements.push({
             Effect: 'Allow',
             Action: [
@@ -650,7 +568,6 @@ class MigrationBuilder extends InfrastructureBuilder {
             },
         });
 
-        // Bucket-level permissions (list objects)
         result.iamStatements.push({
             Effect: 'Allow',
             Action: ['s3:ListBucket'],
@@ -659,7 +576,6 @@ class MigrationBuilder extends InfrastructureBuilder {
 
         console.log('  ✓ Added S3 IAM permissions for migration status tracking');
 
-        // Add IAM permission for router to invoke worker Lambda
         result.iamStatements.push({
             Effect: 'Allow',
             Action: ['lambda:InvokeFunction'],
@@ -676,13 +592,11 @@ class MigrationBuilder extends InfrastructureBuilder {
      * Only references external resources - Lambda functions are defined in serverless.yml
      */
     async useExternalMigrationResources(decisions, appDefinition, result, usePrismaLayer = true) {
-        // Reference external bucket
         const bucketName = decisions.bucket.physicalId;
         if (!bucketName) {
             throw new Error('External bucket specified but no migrationStatusBucket discovered');
         }
 
-        // Reference external queue
         const queueUrl = decisions.queue.physicalId;
         if (!queueUrl) {
             throw new Error('External queue specified but no migrationQueueUrl discovered');
@@ -691,12 +605,10 @@ class MigrationBuilder extends InfrastructureBuilder {
         console.log(`  ✓ Using external S3 bucket: ${bucketName}`);
         console.log(`  ✓ Using external SQS queue: ${queueUrl}`);
 
-        // Extract queue ARN from queue URL for IAM permissions
         const queueArn = queueUrl.replace('https://sqs.', 'arn:aws:sqs:')
                                   .replace('.amazonaws.com/', ':')
                                   .replace(/\//g, ':');
 
-        // Add environment variables (using external resource names/URLs)
         const migrationEnvironment = {
             S3_BUCKET_NAME: bucketName,
             MIGRATION_STATUS_BUCKET: bucketName,
@@ -704,7 +616,6 @@ class MigrationBuilder extends InfrastructureBuilder {
         };
 
         if (isScopedEnvironmentActive(appDefinition)) {
-            // Only the migration functions read these
             result.functionEnvironments = result.functionEnvironments || {};
             for (const fnName of ['dbMigrationRouter', 'dbMigrationWorker']) {
                 result.functionEnvironments[fnName] = {
@@ -716,15 +627,10 @@ class MigrationBuilder extends InfrastructureBuilder {
             Object.assign(result.environment, migrationEnvironment);
         }
 
-        // Hardcode DB_TYPE for PostgreSQL-only migrations. Stays app-wide
-        // even when scoping: it is tiny and broadly consumed, and scoping it
-        // would push every function through the app-definition fallback in
-        // core's getDatabaseType() at cold start.
         result.environment.DB_TYPE = 'postgresql';
 
         console.log('  ✓ Added S3_BUCKET_NAME, DB_MIGRATION_QUEUE_URL, and DB_TYPE environment variables');
 
-        // Add IAM permissions for external SQS queue
         result.iamStatements.push({
             Effect: 'Allow',
             Action: [
@@ -737,7 +643,6 @@ class MigrationBuilder extends InfrastructureBuilder {
 
         console.log('  ✓ Added SQS IAM permissions');
 
-        // Add IAM permissions for external S3 bucket
         const bucketArn = `arn:aws:s3:::${bucketName}`;
         result.iamStatements.push({
             Effect: 'Allow',
@@ -757,7 +662,6 @@ class MigrationBuilder extends InfrastructureBuilder {
 
         console.log('  ✓ Added S3 IAM permissions for migration status tracking');
 
-        // Add IAM permission for router to invoke worker Lambda
         result.iamStatements.push({
             Effect: 'Allow',
             Action: ['lambda:InvokeFunction'],

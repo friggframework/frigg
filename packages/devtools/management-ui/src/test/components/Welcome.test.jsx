@@ -5,7 +5,6 @@ import '@testing-library/jest-dom'
 import Welcome from '../../components/Welcome'
 import { FriggProvider } from '../../hooks/useFrigg'
 
-// Mock the navigation
 const mockNavigate = vi.fn()
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual('react-router-dom')
@@ -15,7 +14,6 @@ vi.mock('react-router-dom', async () => {
   }
 })
 
-// Mock the socket hook
 vi.mock('../../hooks/useSocket', () => ({
   useSocket: () => ({
     on: vi.fn(),
@@ -23,7 +21,6 @@ vi.mock('../../hooks/useSocket', () => ({
   })
 }))
 
-// Mock API
 const mockApi = {
   get: vi.fn(),
   post: vi.fn()
@@ -32,7 +29,6 @@ vi.mock('../../services/api', () => ({
   default: mockApi
 }))
 
-// Test wrapper component
 const TestWrapper = ({ children, friggContextValue }) => {
   return (
     <BrowserRouter>
@@ -48,7 +44,6 @@ describe('Welcome Component - Repository Selection', () => {
     vi.clearAllMocks()
     mockNavigate.mockClear()
     
-    // Default API responses
     mockApi.get.mockImplementation((url) => {
       switch (url) {
         case '/api/project/repositories':
@@ -82,12 +77,10 @@ describe('Welcome Component - Repository Selection', () => {
       </TestWrapper>
     )
 
-    // Should show loading animation and messages
     expect(screen.getByText(/Scanning for local Frigg repositories/)).toBeInTheDocument()
   })
 
   it('should show repository selection even for single repository', async () => {
-    // Mock single repository response
     mockApi.get.mockImplementation((url) => {
       switch (url) {
         case '/api/project/repositories':
@@ -119,16 +112,13 @@ describe('Welcome Component - Repository Selection', () => {
       </TestWrapper>
     )
 
-    // Wait for loading to complete
     await waitFor(() => {
       expect(screen.getByText('Welcome to Frigg')).toBeInTheDocument()
     }, { timeout: 5000 })
 
-    // Should show repository selection interface, not auto-navigate
     expect(screen.getByText('Choose Your Project')).toBeInTheDocument()
     expect(screen.getByText('Select a Frigg Project')).toBeInTheDocument()
     
-    // Should NOT navigate to dashboard automatically
     expect(mockNavigate).not.toHaveBeenCalledWith('/dashboard')
   })
 
@@ -154,7 +144,6 @@ describe('Welcome Component - Repository Selection', () => {
       }
     ]
 
-    // Mock multi-repository response
     mockApi.get.mockImplementation((url) => {
       switch (url) {
         case '/api/project/repositories':
@@ -194,25 +183,20 @@ describe('Welcome Component - Repository Selection', () => {
       </TestWrapper>
     )
 
-    // Wait for loading to complete
     await waitFor(() => {
       expect(screen.getByText('Welcome to Frigg Management UI')).toBeInTheDocument()
     }, { timeout: 3000 })
 
-    // Should show repository selection interface
     expect(screen.getByText('Select Your Frigg Application')).toBeInTheDocument()
     
-    // Should show all repositories
     expect(screen.getByText('frigg-app-1')).toBeInTheDocument()
     expect(screen.getByText('frigg-app-2')).toBeInTheDocument()
     expect(screen.getByText('frigg-app-3')).toBeInTheDocument()
     
-    // Should show paths
     expect(screen.getByText('/path/to/app1')).toBeInTheDocument()
     expect(screen.getByText('/path/to/app2')).toBeInTheDocument() 
     expect(screen.getByText('/path/to/app3')).toBeInTheDocument()
 
-    // Should NOT navigate to dashboard automatically
     expect(mockNavigate).not.toHaveBeenCalledWith('/dashboard')
   })
 
@@ -230,7 +214,6 @@ describe('Welcome Component - Repository Selection', () => {
       }
     ]
 
-    // Mock repository response
     mockApi.get.mockImplementation((url) => {
       switch (url) {
         case '/api/project/repositories':
@@ -252,7 +235,6 @@ describe('Welcome Component - Repository Selection', () => {
       }
     })
 
-    // Mock successful repository switch
     mockApi.post.mockImplementation((url) => {
       if (url === '/api/project/switch-repository') {
         return Promise.resolve({
@@ -275,48 +257,39 @@ describe('Welcome Component - Repository Selection', () => {
       </TestWrapper>
     )
 
-    // Wait for loading to complete
     await waitFor(() => {
       expect(screen.getByText('Choose Your Project')).toBeInTheDocument()
     })
 
-    // Click dropdown to open
     const dropdown = screen.getByText('Select a Frigg Project')
     fireEvent.click(dropdown)
 
-    // Wait for dropdown options to appear
     await waitFor(() => {
       expect(screen.getByText('frigg-app-1')).toBeInTheDocument()
     })
 
-    // Click on first repository in dropdown
     const repoOption = screen.getByText('frigg-app-1')
     fireEvent.click(repoOption)
 
-    // Wait for selection to be made
     await waitFor(() => {
       expect(screen.getByText('Launch Project')).toBeInTheDocument()
     })
 
-    // Click launch button
     const launchButton = screen.getByText('Launch Project')
     fireEvent.click(launchButton)
 
-    // Should call switch repository API
     await waitFor(() => {
       expect(mockApi.post).toHaveBeenCalledWith('/api/project/switch-repository', {
         repositoryPath: '/path/to/app1'
       })
     })
 
-    // Should navigate to dashboard after selection
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/dashboard')
     }, { timeout: 2000 })
   })
 
   it('should show create new app option when no repositories found', async () => {
-    // Mock empty repository response
     mockApi.get.mockImplementation((url) => {
       switch (url) {
         case '/api/project/repositories':
@@ -344,15 +317,12 @@ describe('Welcome Component - Repository Selection', () => {
       </TestWrapper>
     )
 
-    // Wait for loading to complete
     await waitFor(() => {
       expect(screen.getByText('Welcome to Frigg')).toBeInTheDocument()
     })
 
-    // Should show no repositories message
     expect(screen.getByText('No Frigg Projects Found')).toBeInTheDocument()
     
-    // Should show create new button
     expect(screen.getByText('Create Your First Frigg Application')).toBeInTheDocument()
   })
 
@@ -363,10 +333,8 @@ describe('Welcome Component - Repository Selection', () => {
       </TestWrapper>
     )
 
-    // Should start with first loading message
     expect(screen.getByText('Scanning for local Frigg repositories...')).toBeInTheDocument()
 
-    // Wait for additional messages to appear
     await waitFor(() => {
       expect(screen.getByText('Checking installed integrations...')).toBeInTheDocument()
     }, { timeout: 1000 })

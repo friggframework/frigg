@@ -77,16 +77,13 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
 
     describe('Real-world scenario: quo-integrations-dev VPC drift', () => {
         test('should score 70/100 for VPC config drift on all Lambdas (not 0/100)', () => {
-            // 111 resources: 16 Lambda functions, 95 infrastructure
             const resources = [
-                // 16 Lambda functions with VPC drift
                 ...Array.from({ length: 16 }, (_, i) => ({
                     logicalId: `Lambda${i}`,
                     physicalId: `lambda-${i}`,
                     resourceType: 'AWS::Lambda::Function',
                     state: ResourceState.DRIFTED,
                 })),
-                // 95 infrastructure resources (in sync)
                 ...Array.from({ length: 95 }, (_, i) => ({
                     logicalId: `Infra${i}`,
                     physicalId: `infra-${i}`,
@@ -95,7 +92,6 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
                 })),
             ].map((r) => new Resource(r));
 
-            // 32 warnings: 2 per Lambda (SecurityGroupIds + SubnetIds drift)
             const issues = Array.from({ length: 32 }, (_, i) => {
                 const lambdaIndex = Math.floor(i / 2);
                 const property = i % 2 === 0 ? 'VpcConfig.SecurityGroupIds' : 'VpcConfig.SubnetIds';
@@ -112,10 +108,8 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
                 });
             });
 
-            // Act
             const score = calculator.calculate({ resources, issues });
 
-            // Assert
             // Functional drift: 16/16 = 100% of critical resources drifted
             // Penalty: 100% × 30 = 30 points
             // Score: 100 - 30 = 70
@@ -127,7 +121,6 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
 
     describe('Critical issues (orphaned, missing resources)', () => {
         test('should apply minimal penalty for small percentage of orphaned resources', () => {
-            // 50 resources, 2 orphaned VPCs
             const resources = [
                 ...Array.from({ length: 48 }, (_, i) => ({
                     logicalId: `Resource${i}`,
@@ -172,8 +165,6 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
         });
 
         test('should apply significant penalty for high percentage of missing critical resources', () => {
-            // 10 resources: 5 Lambda, 5 infrastructure
-            // 2 Lambdas missing
             const resources = [
                 ...Array.from({ length: 3 }, (_, i) => ({
                     logicalId: `Lambda${i}`,
@@ -220,8 +211,6 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
 
     describe('Functional drift (Lambda, RDS, DynamoDB)', () => {
         test('should weight functional drift higher than infrastructure drift', () => {
-            // 20 resources: 10 Lambda, 10 VPC
-            // 5 Lambdas drifted, 10 VPCs drifted
             const resources = [
                 ...Array.from({ length: 5 }, (_, i) => ({
                     logicalId: `DriftedLambda${i}`,
@@ -284,8 +273,6 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
 
     describe('Complete disaster scenario', () => {
         test('should reflect severity when everything is broken', () => {
-            // 20 resources: 10 Lambda, 10 infrastructure
-            // 5 Lambdas missing, 5 Lambdas drifted, 10 infrastructure drifted
             const resources = [
                 ...Array.from({ length: 5 }, (_, i) => ({
                     logicalId: `MissingLambda${i}`,
@@ -359,7 +346,6 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
         test('should handle stack with no resources gracefully', () => {
             const score = calculator.calculate({ resources: [], issues: [] });
 
-            // No resources, no issues = perfect score
             expect(score.value).toBe(100);
         });
 
@@ -373,7 +359,6 @@ describe('Percentage-Based Health Score Calculation (TDD)', () => {
 
             const score = calculator.calculate({ resources, issues: [] });
 
-            // No issues = perfect score
             expect(score.value).toBe(100);
         });
     });

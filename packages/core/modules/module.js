@@ -9,11 +9,7 @@ const {
     createModuleRepository,
 } = require('./repositories/module-repository-factory');
 
-// todo: this class should be a Domain class, and the Delegate function is preventing us from
-// doing that, we probably have to get rid of the Delegate class as well as the event based
-// calls since they go against the Domain Driven Design principles (eg. a domain class should not call repository methods or use cases)
 class Module extends Delegate {
-    //todo: entity should be replaced with actual entity properties
     /**
      *
      * @param {Object} params
@@ -46,7 +42,6 @@ class Module extends Delegate {
         this.credentialRepository = createCredentialRepository();
         this.moduleRepository = createModuleRepository();
 
-        // Module → parent delegate (typically IntegrationBase) events
         this.DLGT_CREDENTIAL_INVALIDATED = 'CREDENTIAL_INVALIDATED';
         this.delegateTypes.push(this.DLGT_CREDENTIAL_INVALIDATED);
         this.DLGT_CREDENTIAL_VALIDATED = 'CREDENTIAL_VALIDATED';
@@ -61,7 +56,7 @@ class Module extends Delegate {
             ...(state ? { state } : {}),
             ...(this.credential?.data
                 ? this.apiParamsFromCredential(this.credential.data)
-                : {}), // Handle case when credential is undefined
+                : {}),
             ...this.apiParamsFromEntity(this.entity),
         };
         this.api = new this.apiClass(apiParams);
@@ -201,22 +196,8 @@ class Module extends Delegate {
             false
         );
 
-        // Keep the in-memory snapshot consistent so that callers can read the
-        // updated state without another fetch.
         this.credential.authIsValid = false;
 
-        // Propagate upward so a parent delegate (e.g. IntegrationBase) can
-        // react — for instance by flipping Integration.status to DISABLED.
-        // Delegate.notify is a silent no-op when this.delegate is null, so
-        // Module instances constructed outside of an Integration context
-        // (e.g. during ProcessAuthorizationCallback) remain unaffected.
-        //
-        // Best-effort: this method is invoked from the OAuth2Requester 401
-        // refresh catch block, which depends on us NOT throwing. A DB hiccup
-        // in the downstream status flip must not alter refreshAuth's
-        // documented `return false` contract. The credential has already
-        // been persisted as invalid; integrations left un-flipped can be
-        // recovered by the next retry or by operator intervention.
         try {
             await this.notify(this.DLGT_CREDENTIAL_INVALIDATED, {
                 credentialId: this.credential.id,
@@ -235,31 +216,25 @@ class Module extends Delegate {
     }
 
     async deauthorize() {
-        //todo: Check if this is correct, we're instantiating a new api without params (credentials, tokens, etc...)
         this.api = new this.apiClass();
         this.api.logger = this.logger;
 
-        // Remove persisted credential (if any)
         if (this.entity?.credential) {
             const credentialId =
                 this.entity.credential.id || this.entity.credential;
 
-            // Delete credential via repository
             await this.credentialRepository.deleteCredentialById(credentialId);
             this.credential = undefined;
 
-            // Unset credential reference on the Entity document
             const entityId = this.entity.id;
             if (entityId) {
                 await this.moduleRepository.unsetCredential(entityId);
             }
 
-            // Keep in-memory snapshot consistent
             this.entity.credential = undefined;
         }
     }
 
-    // todo: check if all these props are still up to date
     validateDefinition(definition) {
         if (!definition) {
             throw new Error('Module definition is required');

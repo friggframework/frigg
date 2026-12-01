@@ -45,10 +45,8 @@ class ImportTemplateGenerator {
     buildTemplatePath,
     stackIdentifier,
   }) {
-    // 1. Parse build template
     const buildTemplate = this.templateParser.parseTemplate(buildTemplatePath);
 
-    // 2. Get current stack template (if exists)
     let currentTemplate;
     try {
       currentTemplate = await this.stackRepository.getTemplate(stackIdentifier);
@@ -57,14 +55,12 @@ class ImportTemplateGenerator {
       currentTemplate = { Resources: {} };
     }
 
-    // 3. For each resource to import, get AWS properties
     const resourceDefinitions = {};
     const resourceIdentifiers = [];
 
     for (const resource of resourcesToImport) {
       const { logicalId, physicalId, resourceType } = resource;
 
-      // Get current resource state from AWS
       const awsResourceDetails =
         await this.resourceDetector.getResourceDetails({
           resourceType,
@@ -72,7 +68,6 @@ class ImportTemplateGenerator {
           region: stackIdentifier.region,
         });
 
-      // Generate CloudFormation resource definition
       const resourceDef = this._generateResourceDefinition({
         logicalId,
         resourceType,
@@ -83,7 +78,6 @@ class ImportTemplateGenerator {
 
       resourceDefinitions[logicalId] = resourceDef;
 
-      // Generate resource identifier for import
       resourceIdentifiers.push({
         ResourceType: resourceType,
         LogicalResourceId: logicalId,
@@ -94,7 +88,6 @@ class ImportTemplateGenerator {
       });
     }
 
-    // 4. Merge with current template (keep existing resources)
     const importTemplate = {
       ...currentTemplate,
       Resources: {
@@ -103,13 +96,11 @@ class ImportTemplateGenerator {
       },
     };
 
-    // DEBUG: Write template to file for inspection
     if (process.env.DEBUG_IMPORT_TEMPLATE === 'true') {
       const fs = require('fs');
       const path = require('path');
       const debugDir = path.join(__dirname, '../../debug');
 
-      // Ensure debug directory exists
       if (!fs.existsSync(debugDir)) {
         fs.mkdirSync(debugDir, { recursive: true });
       }
@@ -159,7 +150,6 @@ class ImportTemplateGenerator {
     buildTemplate,
     awsResourceDetails,
   }) {
-    // Start with build template definition if available
     const buildResource = buildTemplate.resources?.[logicalId];
 
     if (!buildResource) {
@@ -169,7 +159,6 @@ class ImportTemplateGenerator {
       );
     }
 
-    // Resolve intrinsics with actual AWS values
     const resolvedProperties = this._resolveIntrinsics({
       properties: buildResource.Properties,
       awsResourceDetails,
@@ -179,8 +168,8 @@ class ImportTemplateGenerator {
     return {
       Type: resourceType,
       Properties: resolvedProperties,
-      DeletionPolicy: 'Retain', // Required for CloudFormation IMPORT operations
-      UpdateReplacePolicy: 'Retain', // Protects old resources during stack updates
+      DeletionPolicy: 'Retain',
+      UpdateReplacePolicy: 'Retain',
     };
   }
 
@@ -227,31 +216,25 @@ class ImportTemplateGenerator {
    * @returns {*} Resolved value
    */
   _resolveValue(value, awsResourceDetails, resourceType) {
-    // Handle intrinsic functions
     if (typeof value === 'object' && value !== null) {
-      // !Ref
       if (value.Ref) {
         return this._resolveRef(value.Ref, awsResourceDetails, resourceType);
       }
 
-      // !Sub
       if (value['Fn::Sub']) {
         return this._resolveSub(value['Fn::Sub'], awsResourceDetails);
       }
 
-      // !GetAtt
       if (value['Fn::GetAtt']) {
         return this._resolveGetAtt(value['Fn::GetAtt'], awsResourceDetails);
       }
 
-      // Recursively process nested objects
       if (Array.isArray(value)) {
         return value.map((v) =>
           this._resolveValue(v, awsResourceDetails, resourceType)
         );
       }
 
-      // Recursively process object properties
       const resolved = {};
       for (const [k, v] of Object.entries(value)) {
         resolved[k] = this._resolveValue(v, awsResourceDetails, resourceType);
@@ -259,7 +242,6 @@ class ImportTemplateGenerator {
       return resolved;
     }
 
-    // Literal value
     return value;
   }
 
@@ -279,7 +261,6 @@ class ImportTemplateGenerator {
    * @returns {*} Resolved value
    */
   _resolveRef(refName, awsResourceDetails, resourceType) {
-    // Map common parameters to AWS properties
     const refMap = {
       VpcCidr: awsResourceDetails.properties?.CidrBlock,
       VpcId: awsResourceDetails.properties?.VpcId,
@@ -289,8 +270,6 @@ class ImportTemplateGenerator {
       return refMap[refName];
     }
 
-    // First, try direct property lookup
-    // This handles cases like { Ref: 'Subnet1' } where properties.Subnet1 = 'subnet-111'
     const directValue = awsResourceDetails.properties?.[refName];
     if (directValue !== undefined) {
       return directValue;
@@ -301,17 +280,13 @@ class ImportTemplateGenerator {
     // For example: { Ref: 'FriggVPC' } should resolve to VpcId from properties
     // For example: { Ref: 'FriggLambdaSecurityGroup' } should resolve to GroupId from properties
     if (refName.includes('VPC') && !refName.includes('Endpoint')) {
-      // VPC resource reference
       return awsResourceDetails.properties?.VpcId || refName;
     } else if (refName.includes('Subnet')) {
-      // Subnet resource reference
       return awsResourceDetails.properties?.SubnetId || refName;
     } else if (refName.includes('SecurityGroup')) {
-      // Security Group resource reference
       return awsResourceDetails.properties?.GroupId || refName;
     }
 
-    // Fallback: return the ref name itself if not found
     return refName;
   }
 
@@ -335,13 +310,11 @@ class ImportTemplateGenerator {
       return subValue;
     }
 
-    // Replace ${AWS::StackName} with actual stack name
     let resolved = subValue.replace(
       /\$\{AWS::StackName\}/g,
       awsResourceDetails.stackName || ''
     );
 
-    // Replace other variables if present in tags
     if (awsResourceDetails.tags) {
       for (const [key, value] of Object.entries(awsResourceDetails.tags)) {
         resolved = resolved.replace(new RegExp(`\\$\\{${key}\\}`, 'g'), value);
@@ -369,7 +342,6 @@ class ImportTemplateGenerator {
    * @returns {*} Attribute value or null
    */
   _resolveGetAtt([resourceName, attributeName], awsResourceDetails) {
-    // First try to get directly from properties
     const directValue = awsResourceDetails.properties?.[attributeName];
     if (directValue !== undefined && directValue !== null) {
       // Check if this is the actual value we want
@@ -394,7 +366,6 @@ class ImportTemplateGenerator {
       return directValue;
     }
 
-    // Check Tags as fallback
     const tags = awsResourceDetails.properties?.Tags;
     if (Array.isArray(tags)) {
       const tag = tags.find(t => t.Key === attributeName || t.Key === `${resourceName}${attributeName}`);

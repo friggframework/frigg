@@ -21,14 +21,12 @@ async function isFriggRepository(directory) {
     try {
         const packageJsonPath = path.join(directory, 'package.json');
         
-        // Check if package.json exists
         if (!fs.existsSync(packageJsonPath)) {
             return { isFriggRepo: false, repoInfo: null };
         }
 
         const packageJson = await fs.readJson(packageJsonPath);
         
-        // Primary indicators of a Frigg repository
         const indicators = {
             hasFriggDependencies: false,
             hasBackendWorkspace: false,
@@ -37,7 +35,6 @@ async function isFriggRepository(directory) {
             friggDependencies: []
         };
 
-        // Check for @friggframework dependencies
         const allDeps = {
             ...packageJson.dependencies,
             ...packageJson.devDependencies,
@@ -51,7 +48,6 @@ async function isFriggRepository(directory) {
             }
         }
 
-        // Check for Frigg-specific files
         const friggConfigFiles = [
             'frigg.config.js',
             'frigg.config.json',
@@ -64,7 +60,6 @@ async function isFriggRepository(directory) {
             fs.existsSync(path.join(directory, file))
         );
 
-        // Check for Frigg-specific directories
         const friggDirs = [
             '.frigg',
             'frigg-modules',
@@ -75,7 +70,6 @@ async function isFriggRepository(directory) {
             fs.existsSync(path.join(directory, dir))
         );
 
-        // Check for Frigg-specific scripts in package.json
         indicators.hasFriggScripts = false;
         if (packageJson.scripts) {
             const friggScriptPatterns = ['frigg', 'frigg-dev', 'frigg-build', 'frigg-deploy'];
@@ -87,7 +81,6 @@ async function isFriggRepository(directory) {
             );
         }
 
-        // Check for workspace structure
         if (packageJson.workspaces) {
             const workspaces = Array.isArray(packageJson.workspaces) 
                 ? packageJson.workspaces 
@@ -101,11 +94,9 @@ async function isFriggRepository(directory) {
             );
         }
 
-        // Check for backend/serverless.yml
         const serverlessPath = path.join(directory, 'backend', 'serverless.yml');
         indicators.hasServerlessConfig = fs.existsSync(serverlessPath);
 
-        // Check for individual frontend directories (React, Vue, etc.)
         const frontendDirs = ['frontend', 'react', 'vue', 'svelte', 'angular'];
         const existingFrontendDirs = frontendDirs.filter(dir => 
             fs.existsSync(path.join(directory, dir))
@@ -123,7 +114,6 @@ async function isFriggRepository(directory) {
             (packageJson.scripts && packageJson.scripts.zapier)
         );
 
-        // Check for specific Frigg indicators in serverless.yml
         let hasFriggServerlessIndicators = false;
         if (indicators.hasServerlessConfig) {
             try {
@@ -136,32 +126,20 @@ async function isFriggRepository(directory) {
             }
         }
 
-        // A directory is considered a Frigg repo if it has:
-        // 1. Frigg dependencies (MANDATORY - most reliable indicator) OR
-        // 2. Frigg-specific configuration files OR
-        // 3. Frigg-specific directories OR
-        // 4. Frigg-specific scripts in package.json OR
-        // 5. Serverless config with explicit Frigg references AND proper structure
-        // 
-        // For Zapier apps, we require explicit Frigg indicators
         const hasFriggIndicators = indicators.hasFriggDependencies || 
                                   indicators.hasFriggConfig || 
                                   indicators.hasFriggDirectories ||
                                   indicators.hasFriggScripts ||
                                   hasFriggServerlessIndicators;
 
-        // Determine if it's a Frigg repository
         let isFriggRepo = false;
         
         if (isZapierApp) {
-            // For Zapier apps, require explicit Frigg dependencies or config
             isFriggRepo = indicators.hasFriggDependencies || indicators.hasFriggConfig;
         } else {
-            // For non-Zapier apps, any Frigg indicator is sufficient
             isFriggRepo = hasFriggIndicators;
         }
 
-        // Additional validation for edge cases
         if (isZapierApp && !indicators.hasFriggDependencies && !indicators.hasFriggConfig) {
             return { isFriggRepo: false, repoInfo: null };
         }
@@ -199,7 +177,6 @@ async function isFriggRepository(directory) {
  * @returns {string} Framework name
  */
 function detectFramework(directory, existingFrontendDirs) {
-    // Check for framework-specific directories
     const frameworkDirs = {
         'react': 'React',
         'vue': 'Vue',
@@ -213,7 +190,6 @@ function detectFramework(directory, existingFrontendDirs) {
         }
     }
 
-    // Check frontend directory for framework indicators
     const frontendPath = path.join(directory, 'frontend');
     if (fs.existsSync(frontendPath)) {
         try {
@@ -263,7 +239,6 @@ async function discoverFriggRepositories(options = {}) {
         }
     }
 
-    // Remove duplicates and sort by name
     const uniqueRepos = Array.from(
         new Map(discoveredRepos.map(repo => [repo.path, repo])).values()
     );
@@ -283,21 +258,18 @@ async function searchDirectory(dirPath, currentDepth, maxDepth, excludePatterns,
     if (currentDepth > maxDepth) return;
 
     try {
-        // Check if current directory is a Frigg repo
         const { isFriggRepo, repoInfo } = await isFriggRepository(dirPath);
         if (isFriggRepo) {
             results.push(repoInfo);
             return; // Don't search inside Frigg repos
         }
 
-        // Continue searching subdirectories
         const entries = await fs.readdir(dirPath, { withFileTypes: true });
         
         for (const entry of entries) {
             if (entry.isDirectory()) {
                 const entryName = entry.name;
                 
-                // Skip excluded patterns
                 if (excludePatterns.some(pattern => entryName.includes(pattern))) {
                     continue;
                 }
@@ -323,14 +295,12 @@ async function searchDirectory(dirPath, currentDepth, maxDepth, excludePatterns,
 async function getCurrentRepositoryInfo() {
     const currentDir = process.cwd();
     
-    // Check current directory
     let { isFriggRepo, repoInfo } = await isFriggRepository(currentDir);
     
     if (isFriggRepo) {
         return { ...repoInfo, isCurrent: true };
     }
 
-    // Check parent directories up to 3 levels
     let checkDir = currentDir;
     for (let i = 0; i < 3; i++) {
         const parentDir = path.dirname(checkDir);
@@ -374,7 +344,6 @@ async function promptRepositorySelection(repositories) {
 
     console.log();
     
-    // For now, return the first one. In a full implementation, you'd use a prompt library
     console.log(chalk.yellow('Auto-selecting first repository. Use interactive selection in future versions.'));
     return repositories[0];
 }

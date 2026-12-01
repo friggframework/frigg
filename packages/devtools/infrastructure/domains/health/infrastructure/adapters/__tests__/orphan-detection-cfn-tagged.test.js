@@ -22,7 +22,6 @@
 const AWSResourceDetector = require('../aws-resource-detector');
 const StackIdentifier = require('../../../domain/value-objects/stack-identifier');
 
-// Mock AWS SDK
 jest.mock('@aws-sdk/client-ec2', () => ({
     EC2Client: jest.fn(),
     DescribeVpcsCommand: jest.fn(),
@@ -52,17 +51,14 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
-        // Mock EC2 client
         mockEC2Send = jest.fn();
         const { EC2Client } = require('@aws-sdk/client-ec2');
         EC2Client.mockImplementation(() => ({ send: mockEC2Send }));
 
-        // Mock RDS client - return empty arrays by default
         mockRDSSend = jest.fn().mockResolvedValue({ DBClusters: [] });
         const { RDSClient } = require('@aws-sdk/client-rds');
         RDSClient.mockImplementation(() => ({ send: mockRDSSend }));
 
-        // Mock KMS client - return empty arrays by default
         mockKMSSend = jest.fn().mockResolvedValue({ Keys: [] });
         const { KMSClient } = require('@aws-sdk/client-kms');
         KMSClient.mockImplementation(() => ({ send: mockKMSSend }));
@@ -88,7 +84,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 // NO VPCs in the stack!
             ];
 
-            // Mock EC2 returns 2 VPCs both with CloudFormation tags
             mockEC2Send.mockResolvedValue({
                 Vpcs: [
                     {
@@ -140,21 +135,17 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 ],
             });
 
-            // Act
             const orphans = await detector.findOrphanedResources({
                 stackIdentifier,
                 stackResources,
             });
 
-            // Assert
             // Should find BOTH VPCs as orphans despite having CloudFormation tags
             expect(orphans).toHaveLength(2);
 
-            // Both orphaned VPCs should be identified
             const orphanIds = orphans.map((o) => o.physicalId).sort();
             expect(orphanIds).toEqual(['vpc-0e2351eac99adcb83', 'vpc-0eadd96976d29ede7']);
 
-            // Each orphan should have proper reason
             for (const orphan of orphans) {
                 expect(orphan.isOrphaned).toBe(true);
                 expect(orphan.reason).toContain(
@@ -169,7 +160,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 region: 'us-east-1',
             });
 
-            // Stack HAS a VPC in CloudFormation
             const stackResources = [
                 {
                     logicalId: 'MyVPC',
@@ -197,7 +187,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 stackResources,
             });
 
-            // Should find NO orphans - VPC is actually in the stack
             expect(orphans).toEqual([]);
         });
 
@@ -207,7 +196,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 region: 'us-east-1',
             });
 
-            // Stack has 2 subnets
             const stackResources = [
                 {
                     logicalId: 'Subnet1',
@@ -265,7 +253,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 stackResources,
             });
 
-            // Should find 1 orphan (subnet-orphan)
             expect(orphans).toHaveLength(1);
             expect(orphans[0].physicalId).toBe('subnet-orphan');
         });
@@ -276,7 +263,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 region: 'us-east-1',
             });
 
-            // Stack only has Lambda functions (no VPCs, no subnets)
             const stackResources = [
                 {
                     logicalId: 'MyFunction',
@@ -285,7 +271,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 },
             ];
 
-            // Region has VPCs with CloudFormation tags for this stack
             mockEC2Send.mockResolvedValue({
                 Vpcs: [
                     {
@@ -304,7 +289,6 @@ describe('Orphan Detection with CloudFormation-Tagged Resources (TDD)', () => {
                 stackResources,
             });
 
-            // Should find 1 orphan VPC (stack doesn't manage any VPCs)
             expect(orphans).toHaveLength(1);
             expect(orphans[0].physicalId).toBe('vpc-orphan');
         });

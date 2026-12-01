@@ -22,8 +22,6 @@ const {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
-// A node-fetch error message holds the raw URL, and util.inspect prints the
-// cause chain, so the FetchError keeps only a sanitized copy.
 function sanitizedCause(err) {
     const surrogate = toSanitizedSurrogate(err);
     for (const key of ['errno', 'type']) {
@@ -33,16 +31,8 @@ function sanitizedCause(err) {
 }
 const MAX_AUTH_RETRIES = 3;
 
-// Hinted waits are bounded by time, but a provider that always answers with a
-// short Retry-After would still keep the request in a long loop.
 const MAX_HINTED_RETRIES = 10;
 
-// This context marks the async call chain that holds the refresh slot, and
-// names the requester that holds it. Token requests re-enter _rawRequest
-// through this._post. A 401 from inside that chain must fail fast: if it
-// joins the refresh in flight, it awaits its own promise and hangs. The
-// identity keeps a second requester used inside the chain out of the check.
-// AsyncLocalStorage reaches the nested calls without help from the subclasses.
 const refreshContext = new AsyncLocalStorage();
 
 class Requester extends Delegate {
@@ -54,32 +44,12 @@ class Requester extends Delegate {
         this.isRefreshable = false;
         this.refreshCount = 0;
         this.authGraceRetryCount = 0;
-        // Concurrent 401s share one refreshAuth() run. See _refreshAuthOnce().
         this._inFlightRefresh = null;
-        // This counter increases when the tokens change. A stale 401 (the
-        // token changed already) then retries and does not refresh again.
         this._authGeneration = 0;
         this.DLGT_INVALID_AUTH = 'INVALID_AUTH';
         this.delegateTypes.push(this.DLGT_INVALID_AUTH);
         this.agent = get(params, 'agent', null);
 
-        // Per-attempt HTTP timeout. Without this the framework called fetch()
-        // with no AbortController and no timeout — a silently-hung TCP
-        // connection (server accepts but never responds) blocked the calling
-        // promise forever, cascading into stalled batches, stalled syncs,
-        // and worker-lambda timeouts.
-        //
-        // Configuration precedence:
-        //   1. Instance param:   new Requester({ requestTimeoutMs: 30_000 })
-        //   2. Class static:     static requestTimeoutMs = 30_000
-        //   3. Default:          DEFAULT_REQUEST_TIMEOUT_MS (60s)
-        //
-        // Pass 0 (or null) to disable the timeout entirely — reserved for
-        // test doubles and documented long-running endpoints.
-        // Intentionally NOT using `get(params, ...)` here — the Frigg
-        // `get` helper throws RequiredPropertyError if the key is missing
-        // and no default is provided, which would collide with the fall-
-        // through to the class-level static override.
         const instanceTimeout = params?.requestTimeoutMs;
         this.requestTimeoutMs =
             instanceTimeout !== undefined && instanceTimeout !== null
@@ -87,20 +57,13 @@ class Requester extends Delegate {
                 : this.constructor.requestTimeoutMs ??
                   DEFAULT_REQUEST_TIMEOUT_MS;
 
-        // Allow passing in the fetch function
-        // Instance methods can use this.fetch without differentiating
         this.fetch = get(params, 'fetch', fetch);
 
-        // Defaults to the process singleton. Pass an integration's bound
-        // `this.telemetry` to attribute out-of-band requests — setup/OAuth calls
-        // made before an integration context exists aren't rolled up otherwise.
         this.telemetry = (params && params.telemetry) || getTelemetry();
 
-        // Not `get(params, 'logger')`: it throws when the key is missing.
         this._logger = params?.logger ?? null;
     }
 
-    // Resolved per read, so a delegate set after construction names the logger.
     get logger() {
         return this._logger ?? getLogger(`module.${this._telemetryModuleLabel()}`);
     }
@@ -122,7 +85,6 @@ class Requester extends Delegate {
             const u = new URL(raw);
             return `${u.protocol}//${u.host}${u.pathname}`;
         } catch (_) {
-            // Relative/opaque URL: drop the query string at minimum.
             return raw.split('?')[0];
         }
     }
@@ -188,14 +150,11 @@ class Requester extends Delegate {
                 span.setAttributes({
                     'frigg.module': module,
                     'http.request.method': method,
-                    // Redacted (no query/userinfo) — never emit raw URLs.
                     'url.path': safeUrl,
                     ...(requestId !== undefined && { requestId }),
                     ...(messageId !== undefined && { messageId }),
                 });
             }
-            // Redacted url (unbounded) rides the bus-only context for North Star
-            // derived-from-trace matching — never a metric label.
             const busContext = { url: safeUrl };
             try {
                 const result = await this._rawRequest(url, options, 0);
@@ -251,16 +210,10 @@ class Requester extends Delegate {
 
         options.headers = await this.addAuthHeaders(options.headers);
 
-        // A 401 that arrives after a concurrent refresh is stale. It is not
-        // proof that the new token failed.
         const authGenerationAtDispatch = this._authGeneration;
 
         if (this.agent) options.agent = this.agent;
 
-        // Per-attempt timeout — fresh AbortController per call so the retry
-        // recursion (with its own backoff sleeps) always gets a clean
-        // signal. Timer is cleared in the finally block regardless of
-        // outcome.
         const timeoutMs = this.requestTimeoutMs;
         const controller = timeoutMs > 0 ? new AbortController() : null;
         const timeoutHandle = controller
@@ -270,14 +223,6 @@ class Requester extends Delegate {
             ? { ...options, signal: controller.signal }
             : options;
 
-        // Timer must stay active through body consumption. node-fetch v2
-        // resolves the fetch() promise when headers arrive, not when the
-        // body is fully read — so a server that sends headers and then
-        // stalls the body would still hang parsedBody() or
-        // FetchError.create()'s response.text() call. We clear the timer
-        // only after the body is fully consumed (success path) or
-        // deliberately before each recursive retry so the new attempt
-        // starts with its own fresh timer.
         let timerCleared = false;
         const clearRequestTimer = () => {
             if (!timerCleared && timeoutHandle) {
@@ -291,12 +236,6 @@ class Requester extends Delegate {
             try {
                 response = await this.fetch(encodedUrl, fetchOptions);
             } catch (e) {
-                // AbortController fires AbortError (name) / ETIMEDOUT-shaped
-                // errors (type on node-fetch) when we hit the timeout. No
-                // retry on timeout: a slow endpoint is a downstream problem,
-                // and each retry would wait another `timeoutMs` before giving
-                // up — amplifying the hang into a per-record multi-minute
-                // stall at batch scale.
                 const isTimeout =
                     e?.name === 'AbortError' || e?.type === 'aborted';
                 if (e?.code === 'ECONNRESET' && attempt < this.backOff.length) {
@@ -311,9 +250,6 @@ class Requester extends Delegate {
                     cause: sanitizedCause(e),
                 });
                 if (isTimeout) {
-                    // Flag + machine-readable fields so callers can
-                    // distinguish a timeout from a generic network error
-                    // without parsing the message.
                     fetchError.isTimeout = true;
                     fetchError.timeoutMs = timeoutMs;
                 }
@@ -348,7 +284,6 @@ class Requester extends Delegate {
                 });
             }
 
-            // If the status is retriable and there are back off requests left, retry the request
             if (
                 (throttle?.throttled || status >= 500) &&
                 attempt < this.backOff.length
@@ -360,9 +295,6 @@ class Requester extends Delegate {
             }
 
             if (status === 401) {
-                // A 401 from inside the refresh flow means the provider
-                // rejected the credential itself (invalid_client). A new
-                // refresh cannot help. A join would await this same call.
                 if (this._isInsideRefreshFlow()) {
                     throw await this._invalidateAuth(
                         encodedUrl,
@@ -374,15 +306,11 @@ class Requester extends Delegate {
                 const tokenReplacedWhileInFlight =
                     this._authGeneration !== authGenerationAtDispatch;
                 if (this.isRefreshable && tokenReplacedWhileInFlight) {
-                    // This request did not try the current token. Retry with
-                    // it. Do not spend one more provider-side rotation.
                     clearRequestTimer();
                     return this._rawRequest(url, options, attempt + 1, hinted);
                 }
 
                 if (!this.isRefreshable) {
-                    // Up to MAX_AUTH_RETRIES grace retries before invalidating
-                    // — a 401 alone isn't proof the credential is bad.
                     if (
                         this.authGraceRetryCount < MAX_AUTH_RETRIES &&
                         this.authGraceRetryCount < this.backOff.length
@@ -409,9 +337,6 @@ class Requester extends Delegate {
                     );
                 }
 
-                // Concurrent 401s share one refresh. Independent refreshes
-                // kill each other, because many providers use single-use
-                // refresh tokens. Only the initiator spends the retry budget.
                 const refreshAlreadyInFlight = Boolean(this._inFlightRefresh);
 
                 if (
@@ -438,9 +363,6 @@ class Requester extends Delegate {
                 throw await this._invalidateAuth(encodedUrl, options, response);
             }
 
-            // If the error wasn't retried, throw. FetchError.create reads
-            // the response body (response.text()) — timer must still be
-            // alive to catch a stalled body stream.
             if (status >= 400) {
                 this._logRequestFailed(encodedUrl, options, status);
                 const fetchError = await FetchError.create({
@@ -455,21 +377,13 @@ class Requester extends Delegate {
                 );
             }
 
-            // Successful response: reset the per-instance refresh budget so
-            // a later 401 in the same Requester lifetime can attempt refresh
-            // again instead of silently falling through.
             this.refreshCount = 0;
             this.authGraceRetryCount = 0;
 
-            // parsedBody consumes the response body stream. If the server
-            // stalls mid-stream the timer (still armed) aborts it.
             return options.returnFullRes
                 ? response
                 : await this.parsedBody(response);
         } catch (e) {
-            // If the abort fired during body consumption, node-fetch emits
-            // the error as an AbortError on the body stream. Surface the
-            // same isTimeout flag callers use for header-phase timeouts.
             const flagged = this._maybeFlagTimeoutDuringBodyRead(e, timeoutMs);
             throw this._wrapFetchLibraryError(flagged, encodedUrl, options);
         } finally {
@@ -621,8 +535,6 @@ class Requester extends Delegate {
         return fetchError;
     }
 
-    // node-fetch names its own error class FetchError too, and its message
-    // holds the raw URL. Only our class passes through unwrapped.
     _wrapFetchLibraryError(err, encodedUrl, options) {
         if (!err || typeof err !== 'object' || err instanceof FetchError) {
             return err;
@@ -727,9 +639,6 @@ class Requester extends Delegate {
      */
     _refreshAuthOnce() {
         if (!this._inFlightRefresh) {
-            // Keep .finally last. The stored promise must be the promise
-            // that clears the slot. Then the slot is free before a waiter
-            // resumes.
             this._inFlightRefresh = this._adoptOrRefresh().finally(() => {
                 this._inFlightRefresh = null;
             });

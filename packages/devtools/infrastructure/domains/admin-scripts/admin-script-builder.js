@@ -37,7 +37,7 @@ class AdminScriptBuilder extends InfrastructureBuilder {
     }
 
     getDependencies() {
-        return []; // Can run independently
+        return [];
     }
 
     validate(appDefinition) {
@@ -84,8 +84,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
         const hasReports =
             reports.length > 0 || adminConfig.includeBuiltinReports === true;
 
-        // Only non-JSON report output is stored in S3, so provision the bucket
-        // only for that. Built-in reports emit JSON, so they don't trigger it.
         const reportsNeedArtifacts = reports.some((report) => {
             const format = report?.Definition?.output?.format;
             return Boolean(format) && format !== 'json';
@@ -142,7 +140,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
     }
 
     createAdminScriptQueue(result, appDefinition) {
-        // Registered under custom so the serverless plugin creates it in LocalStack offline
         result.custom.AdminScriptQueue = '${self:service}-${self:provider.stage}-AdminScriptQueue';
         result.resources.AdminScriptQueue = {
             Type: 'AWS::SQS::Queue',
@@ -174,9 +171,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             };
         }
 
-        // The router enqueues async executions and scripts enqueue continuations
-        // via queueScript()/queueScriptBatch(). The base role's wildcard does not
-        // cover this queue's name, so grant SendMessage explicitly.
         result.iamStatements.push({
             Effect: 'Allow',
             Action: [
@@ -219,24 +213,17 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }),
             timeout: 30,
             events: [
-                // List scripts
                 { httpApi: { path: '/admin/scripts', method: 'GET' } },
-                // Get script details
                 { httpApi: { path: '/admin/scripts/{scriptName}', method: 'GET' } },
-                // Execute script (sync or async)
                 { httpApi: { path: '/admin/scripts/{scriptName}', method: 'POST' } },
-                // Validate script input (dry-run preview)
                 { httpApi: { path: '/admin/scripts/{scriptName}/validate', method: 'POST' } },
-                // List executions for a script
                 { httpApi: { path: '/admin/scripts/{scriptName}/executions', method: 'GET' } },
-                // Get a single execution
                 {
                     httpApi: {
                         path: '/admin/scripts/{scriptName}/executions/{executionId}',
                         method: 'GET',
                     },
                 },
-                // Schedule management (Phase 2)
                 { httpApi: { path: '/admin/scripts/{scriptName}/schedule', method: 'GET' } },
                 { httpApi: { path: '/admin/scripts/{scriptName}/schedule', method: 'PUT' } },
                 { httpApi: { path: '/admin/scripts/{scriptName}/schedule', method: 'DELETE' } },
@@ -267,7 +254,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
     }
 
     createReportQueue(result, appDefinition) {
-        // Registered under custom so the serverless plugin creates it in LocalStack offline
         result.custom.ReportQueue = '${self:service}-${self:provider.stage}-ReportQueue';
         result.resources.ReportQueue = {
             Type: 'AWS::SQS::Queue',
@@ -297,9 +283,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             result.environment.REPORT_QUEUE_URL = { Ref: 'ReportQueue' };
         }
 
-        // The report router enqueues async recorded/snapshot runs. The base
-        // role's wildcard does not cover this queue's name, so grant
-        // SendMessage explicitly.
         result.iamStatements.push({
             Effect: 'Allow',
             Action: [
@@ -392,9 +375,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
         console.log('  ✓ Created ReportArtifactBucket');
     }
 
-    // Without this, the skipEsbuild functions package the whole node_modules
-    // closure (aws-sdk, Prisma, dev deps) and blow past Lambda's 250 MB limit.
-    // Mirrors the exclusions the framework's other node_modules handlers use.
     skipEsbuildPackageConfig(appDefinition, usePrismaLayer) {
         const tlsCAFile = appDefinition?.database?.documentDB?.tlsCAFile;
         return {
@@ -432,7 +412,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
                 'node_modules/serverless-offline-sqs/**',
                 'node_modules/serverless-dotenv-plugin/**',
                 'node_modules/serverless-kms-grants/**',
-                // Never deploy secrets or the lockfile.
                 '.env',
                 '.env.*',
                 '**/.env',
@@ -453,8 +432,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
         result,
         { scriptsPresent = true, hasReports = false } = {}
     ) {
-        // Constructed ARNs, not Fn::GetAtt: a GetAtt edge to an executor closes a
-        // CloudFormation circular dependency via the shared Lambda execution role.
         const fnArn = (logicalName) => ({
             'Fn::Sub': `arn:aws:lambda:\${AWS::Region}:\${AWS::AccountId}:function:\${self:service}-\${self:provider.stage}-${logicalName}`,
         });
@@ -468,7 +445,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
         const invokeResource =
             invokeResources.length === 1 ? invokeResources[0] : invokeResources;
 
-        // Create IAM role for EventBridge Scheduler
         result.resources.AdminScriptSchedulerRole = {
             Type: 'AWS::IAM::Role',
             Properties: {
@@ -495,7 +471,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Create schedule group
         result.resources.AdminScriptScheduleGroup = {
             Type: 'AWS::Scheduler::ScheduleGroup',
             Properties: {
@@ -503,12 +478,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Router-scoped, not shared provider env. Two reasons: broadcasting the
-        // resource references to every function creates CloudFormation circular
-        // deps; and SCHEDULER_PROVIDER='aws' is only valid for the admin-scripts
-        // adapter (the routers are its sole consumers) — core's scheduler
-        // factory, used by integration Lambdas, rejects 'aws', so it must not
-        // leak app-wide.
         if (scriptsPresent) {
             result.functions.adminScriptRouter.environment = {
                 ...(result.functions.adminScriptRouter.environment || {}),
@@ -521,8 +490,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             };
         }
 
-        // Report schedules reuse the shared role/group but must target the
-        // report executor, not the script one (REPORT_EXECUTOR_LAMBDA_ARN).
         if (hasReports) {
             result.functions.reportRouter.environment = {
                 ...(result.functions.reportRouter.environment || {}),
@@ -535,9 +502,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             };
         }
 
-        // The router manages schedules through the AWS scheduler adapter, so it
-        // needs scheduler:* on this group plus iam:PassRole for the role it hands
-        // to EventBridge. (UpdateSchedule covers the upsert conflict path.)
         result.iamStatements.push(
             {
                 Effect: 'Allow',

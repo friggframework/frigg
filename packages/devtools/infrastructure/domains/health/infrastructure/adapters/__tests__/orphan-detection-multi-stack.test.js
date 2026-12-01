@@ -14,7 +14,6 @@
 const AWSResourceDetector = require('../aws-resource-detector');
 const StackIdentifier = require('../../../domain/value-objects/stack-identifier');
 
-// Mock AWS SDK
 jest.mock('@aws-sdk/client-ec2', () => ({
     EC2Client: jest.fn(),
     DescribeVpcsCommand: jest.fn(),
@@ -50,22 +49,18 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
-        // Mock EC2 client
         mockEC2Send = jest.fn();
         const { EC2Client } = require('@aws-sdk/client-ec2');
         EC2Client.mockImplementation(() => ({ send: mockEC2Send }));
 
-        // Mock RDS client - return empty arrays by default
         mockRDSSend = jest.fn().mockResolvedValue({ DBClusters: [] });
         const { RDSClient } = require('@aws-sdk/client-rds');
         RDSClient.mockImplementation(() => ({ send: mockRDSSend }));
 
-        // Mock KMS client - return empty arrays by default
         mockKMSSend = jest.fn().mockResolvedValue({ Keys: [] });
         const { KMSClient } = require('@aws-sdk/client-kms');
         KMSClient.mockImplementation(() => ({ send: mockKMSSend }));
 
-        // Mock CloudFormation client
         mockCFSend = jest.fn();
         const { CloudFormationClient } = require('@aws-sdk/client-cloudformation');
         CloudFormationClient.mockImplementation(() => ({ send: mockCFSend }));
@@ -80,7 +75,6 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
                 region: 'us-east-1',
             });
 
-            // Stack resources from CloudFormation (what's in the template)
             const stackResources = [
                 {
                     logicalId: 'MyVPC',
@@ -94,7 +88,6 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
                 },
             ];
 
-            // Mock CloudFormation stack resources
             mockCFSend.mockResolvedValue({
                 StackResources: [
                     {
@@ -110,7 +103,6 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
                 ],
             });
 
-            // Mock EC2 DescribeVpcs - returns 5 VPCs in region
             mockEC2Send.mockResolvedValue({
                 Vpcs: [
                     {
@@ -161,7 +153,6 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
                 ],
             });
 
-            // Mock RDS DescribeDBClusters - returns 2 clusters in region
             mockRDSSend.mockResolvedValue({
                 DBClusters: [
                     {
@@ -189,13 +180,11 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
                 ],
             });
 
-            // Act
             const orphans = await detector.findOrphanedResources({
                 stackIdentifier,
                 stackResources,
             });
 
-            // Assert
             // Should ONLY find vpc-orphan (has frigg:stack=quo-integrations-dev but no CloudFormation tag)
             expect(orphans).toHaveLength(1);
             expect(orphans[0].physicalId).toBe('vpc-orphan');
@@ -260,7 +249,6 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
                 stackResources,
             });
 
-            // Should find NO orphans
             expect(orphans).toEqual([]);
         });
 
@@ -308,8 +296,8 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
             // Should check ALL resource types (EC2, RDS, KMS) even if stack only has VPC
             // This is because orphaned resources by definition are NOT in the stack
             expect(mockEC2Send).toHaveBeenCalled();
-            expect(mockRDSSend).toHaveBeenCalled(); // Changed: now checks all types
-            expect(mockKMSSend).toHaveBeenCalled(); // Changed: now checks all types
+            expect(mockRDSSend).toHaveBeenCalled();
+            expect(mockKMSSend).toHaveBeenCalled();
         });
 
         test('should filter out default VPCs', async () => {
@@ -360,7 +348,6 @@ describe('Orphan Detection with Multiple Stacks (TDD)', () => {
                 stackResources,
             });
 
-            // Should NOT include default VPC
             expect(orphans).toEqual([]);
         });
     });

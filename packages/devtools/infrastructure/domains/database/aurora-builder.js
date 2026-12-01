@@ -21,28 +21,6 @@ const AuroraResourceResolver = require('./aurora-resolver');
 const { createEmptyDiscoveryResult } = require('../shared/types/discovery-result');
 const { ResourceOwnership } = require('../shared/types/resource-ownership');
 
-// Pool + timeout query params appended to DATABASE_URL for Lambda-to-Aurora
-// connections. Chosen to make worker Lambdas fail loud and fast on any DB
-// contention rather than silently hanging for Lambda's 900s timeout.
-//
-//   connection_limit=2  — two pg connections per Lambda container. One is too
-//                         tight: several core use cases (get-process.executeMany,
-//                         field-encryption-service batches) issue in-handler
-//                         Promise.all against Prisma, and would serialize
-//                         behind a single slot. Two removes that cliff while
-//                         still being safe against max_connections (at 4 ACU
-//                         Aurora pg 15 allows ~400 connections; 200 concurrent
-//                         Lambdas × 2 = 400, leaves cluster room for maint).
-//   pool_timeout=20     — wait up to 20s for a pool slot, then throw P2024.
-//                         Still fail-fast relative to 900s Lambda cap; gives
-//                         in-handler fan-outs headroom.
-//   connect_timeout=10  — bound TCP/TLS handshake.
-//   socket_timeout=60   — kill dead client sockets (server never responds).
-//   options=-c statement_timeout=30000 -c lock_timeout=10000
-//                       — Postgres-side hard caps. A query stuck >30s aborts
-//                         with SQLSTATE 57014; a lock wait >10s aborts with
-//                         SQLSTATE 55P03. URL encoding per libpq URI rules
-//                         (space→%20, `=`→%3D inside the options value).
 const LAMBDA_DATABASE_URL_QUERY_PARAMS = [
     'connection_limit=2',
     'pool_timeout=20',
@@ -58,19 +36,12 @@ class AuroraBuilder extends InfrastructureBuilder {
     }
 
     shouldExecute(appDefinition) {
-        // Skip Aurora in local mode (when FRIGG_SKIP_AWS_DISCOVERY is set)
-        // Aurora is an AWS-specific service that should only be created in production
         if (process.env.FRIGG_SKIP_AWS_DISCOVERY === 'true') {
             return false;
         }
 
         const postgres = appDefinition.database?.postgres;
 
-        // management='external': the app brings its own PostgreSQL (any
-        // provider) and connects through DATABASE_URL. Frigg creates and
-        // discovers no database resources and needs no VPC for it. This
-        // check precedes managementMode, which otherwise always manages
-        // Aurora. Migrations still run (MigrationBuilder) against DATABASE_URL.
         if (postgres?.management === 'external') {
             return false;
         }
@@ -79,7 +50,7 @@ class AuroraBuilder extends InfrastructureBuilder {
     }
 
     getDependencies() {
-        return ['VpcBuilder']; // Aurora requires VPC to be configured first
+        return ['VpcBuilder'];
     }
 
     validate(appDefinition) {
@@ -92,19 +63,16 @@ class AuroraBuilder extends InfrastructureBuilder {
 
         const dbConfig = appDefinition.database.postgres;
 
-        // Validate management mode
         const validModes = ['discover', 'managed', 'use-existing', 'external'];
         const management = dbConfig.management || 'discover';
         if (!validModes.includes(management)) {
             result.addError(`Invalid database.postgres.management: "${management}"`);
         }
 
-        // Validate use-existing requirements
         if (management === 'use-existing' && !dbConfig.endpoint) {
             result.addError('database.postgres.endpoint is required when management="use-existing"');
         }
 
-        // Validate capacity settings
         if (dbConfig.minCapacity !== undefined && (dbConfig.minCapacity < 0.5 || dbConfig.minCapacity > 128)) {
             result.addError('database.postgres.minCapacity must be between 0.5 and 128');
         }
@@ -112,7 +80,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             result.addError('database.postgres.maxCapacity must be between 0.5 and 128');
         }
 
-        // Warn about public accessibility in production
         if (dbConfig.publiclyAccessible === true) {
             result.addWarning('database.postgres.publiclyAccessible=true is not recommended for production');
         }
@@ -126,17 +93,14 @@ class AuroraBuilder extends InfrastructureBuilder {
     async build(appDefinition, discoveredResources) {
         console.log(`\n[${this.name}] Configuring Aurora PostgreSQL...`);
 
-        // Backwards compatibility: Translate old schema to new ownership schema
         appDefinition = this.translateLegacyConfig(appDefinition, discoveredResources);
 
-        // Initialize result
         const result = {
             resources: {},
             iamStatements: [],
             environment: {},
         };
 
-        // Special case: use-existing with endpoint (bypass resolver)
         if (appDefinition.database?.postgres?._useExistingEndpoint) {
             console.log('  Using provided database endpoint (use-existing mode)');
             await this.useExistingAurora(appDefinition, discoveredResources, result);
@@ -144,10 +108,8 @@ class AuroraBuilder extends InfrastructureBuilder {
             return result;
         }
 
-        // Get structured discovery result
         const discovery = discoveredResources._structured || this.convertFlatDiscoveryToStructured(discoveredResources, appDefinition);
 
-        // Use AuroraResourceResolver to make ownership decisions
         const resolver = new AuroraResourceResolver();
         const decisions = resolver.resolveAll(appDefinition, discovery);
 
@@ -157,7 +119,6 @@ class AuroraBuilder extends InfrastructureBuilder {
         console.log(`     Subnet Group: ${decisions.subnetGroup.ownership} - ${decisions.subnetGroup.reason}`);
         console.log(`     Secret: ${decisions.secret.ownership} - ${decisions.secret.reason}`);
 
-        // Build resources based on ownership decisions
         await this.buildFromDecisions(decisions, appDefinition, discoveredResources, result);
 
         console.log(`\n[${this.name}] ✅ Aurora PostgreSQL configuration completed`);
@@ -175,7 +136,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             return discovery;
         }
 
-        // Check if resources are from CloudFormation stack
         const isManagedIsolated = appDefinition.managementMode === 'managed' &&
                                    (appDefinition.vpcIsolation === 'isolated' || !appDefinition.vpcIsolation);
         const hasExistingStackResources = isManagedIsolated && flatDiscovery.auroraClusterId &&
@@ -185,10 +145,8 @@ class AuroraBuilder extends InfrastructureBuilder {
             discovery.fromCloudFormation = true;
             discovery.stackName = flatDiscovery.stackName || 'assumed-stack';
 
-            // Add stack-managed resources
             let existingLogicalIds = flatDiscovery.existingLogicalIds || [];
 
-            // Infer logical IDs from physical IDs if needed
             if (hasExistingStackResources && existingLogicalIds.length === 0) {
                 if (flatDiscovery.auroraClusterId) existingLogicalIds.push('FriggAuroraCluster');
                 if (flatDiscovery.auroraInstanceId) existingLogicalIds.push('FriggAuroraInstance');
@@ -223,8 +181,6 @@ class AuroraBuilder extends InfrastructureBuilder {
                 }
             });
         } else {
-            // Resources discovered from AWS API (external)
-            // Handle both cluster ID and endpoint
             if (flatDiscovery.auroraClusterId && typeof flatDiscovery.auroraClusterId === 'string') {
                 discovery.external.push({
                     physicalId: flatDiscovery.auroraClusterId,
@@ -232,7 +188,6 @@ class AuroraBuilder extends InfrastructureBuilder {
                     source: 'aws-discovery'
                 });
             } else if (flatDiscovery.auroraClusterEndpoint && typeof flatDiscovery.auroraClusterEndpoint === 'string') {
-                // Endpoint provided (discover mode) - treat as external
                 discovery.external.push({
                     physicalId: flatDiscovery.auroraClusterEndpoint,
                     resourceType: 'AWS::RDS::DBCluster',
@@ -258,14 +213,12 @@ class AuroraBuilder extends InfrastructureBuilder {
      * Provides backwards compatibility
      */
     translateLegacyConfig(appDefinition, discoveredResources) {
-        // If already using ownership schema, return as-is
         if (appDefinition.database?.postgres?.ownership) {
             return appDefinition;
         }
 
         const translated = JSON.parse(JSON.stringify(appDefinition));
 
-        // Initialize ownership sections
         if (!translated.database) translated.database = {};
         if (!translated.database.postgres) translated.database.postgres = {};
         if (!translated.database.postgres.ownership) {
@@ -278,7 +231,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             translated.database.postgres.config = {};
         }
 
-        // Handle top-level managementMode
         const globalMode = appDefinition.managementMode || 'discover';
         const vpcIsolation = appDefinition.vpcIsolation || 'shared';
 
@@ -316,8 +268,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             translated.database.postgres.ownership.instance = 'external';
         }
 
-        // Handle legacy database.postgres.management
-        // BUT: if managementMode (top-level) is set, it takes precedence
         const dbManagement = appDefinition.database?.postgres?.management;
         if (dbManagement && globalMode !== 'managed' && globalMode !== 'existing') {
             if (dbManagement === 'managed') {
@@ -326,8 +276,6 @@ class AuroraBuilder extends InfrastructureBuilder {
                 translated.database.postgres.ownership.subnetGroup = 'stack';
                 translated.database.postgres.ownership.secret = 'stack';
             } else if (dbManagement === 'use-existing') {
-                // For use-existing with endpoint, we bypass resolver entirely
-                // Mark this with a special flag
                 translated.database.postgres._useExistingEndpoint = true;
                 if (appDefinition.database.postgres.endpoint) {
                     translated.database.postgres.external.endpoint = appDefinition.database.postgres.endpoint;
@@ -338,7 +286,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             }
         }
 
-        // Preserve other database config
         if (appDefinition.database?.postgres?.minCapacity) {
             translated.database.postgres.config.minCapacity = appDefinition.database.postgres.minCapacity;
         }
@@ -356,22 +303,16 @@ class AuroraBuilder extends InfrastructureBuilder {
      * Build all Aurora resources based on ownership decisions
      */
     async buildFromDecisions(decisions, appDefinition, discoveredResources, result) {
-        // Determine build strategy from ownership decisions
-
         if (decisions.cluster.ownership === ResourceOwnership.EXTERNAL) {
-            // External cluster discovered - reference it without creating infrastructure
             console.log('  → Discovering and referencing external Aurora cluster');
             await this.discoverAurora(appDefinition, discoveredResources, result);
         } else if (decisions.cluster.ownership === ResourceOwnership.STACK && decisions.cluster.physicalId) {
-            // Cluster exists in stack - add definitions (CloudFormation idempotency)
             console.log('  → Adding Aurora definitions to template (existing in stack)');
             await this.createNewAurora(appDefinition, discoveredResources, result);
         } else if (decisions.cluster.ownership === ResourceOwnership.STACK && !decisions.cluster.physicalId) {
-            // Create new cluster (stack, no existing)
             console.log('  → Creating new Aurora cluster in stack');
             await this.createNewAurora(appDefinition, discoveredResources, result);
         } else {
-            // Fallback: discover mode
             console.log('  → Discovering Aurora resources');
             await this.discoverAurora(appDefinition, discoveredResources, result);
         }
@@ -386,7 +327,6 @@ class AuroraBuilder extends InfrastructureBuilder {
         const dbConfig = appDefinition.database.postgres;
         const publiclyAccessible = dbConfig.publiclyAccessible === true;
 
-        // Get subnet IDs for DB Subnet Group
         const subnetIds = publiclyAccessible
             ? [discoveredResources.publicSubnetId1, discoveredResources.publicSubnetId2]
             : [discoveredResources.privateSubnetId1, discoveredResources.privateSubnetId2];
@@ -398,7 +338,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             );
         }
 
-        // Database Subnet Group
         result.resources.FriggDBSubnetGroup = {
             Type: 'AWS::RDS::DBSubnetGroup',
             Properties: {
@@ -412,7 +351,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Database Credentials Secret
         result.resources.FriggDBSecret = {
             Type: 'AWS::SecretsManager::Secret',
             Properties: {
@@ -422,9 +360,6 @@ class AuroraBuilder extends InfrastructureBuilder {
                     SecretStringTemplate: JSON.stringify({ username: dbConfig.username || 'postgres' }),
                     GenerateStringKey: 'password',
                     PasswordLength: 32,
-                    // Exclude URL-special characters for Prisma connection string compatibility
-                    // Prisma docs: https://www.prisma.io/docs/reference/database-reference/connection-urls#special-characters
-                    // Exclude: " @ : / ? # [ ] % \ (all have special meaning in URLs or need escaping)
                     ExcludeCharacters: '"@:/?#[]%\\\\',
                 },
                 Tags: [
@@ -434,14 +369,13 @@ class AuroraBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Aurora Cluster
         result.resources.FriggAuroraCluster = {
             Type: 'AWS::RDS::DBCluster',
             DeletionPolicy: 'Snapshot',
             Properties: {
                 Engine: 'aurora-postgresql',
                 EngineMode: 'provisioned',
-                EngineVersion: dbConfig.engineVersion || '15.13', // Configurable, defaults to 15.13 (latest as of Oct 2025)
+                EngineVersion: dbConfig.engineVersion || '15.13',
                 Port: 5432, // Explicitly set PostgreSQL port (AWS may not auto-detect)
                 DatabaseName: dbConfig.database || 'frigg',
                 MasterUsername: {
@@ -454,15 +388,6 @@ class AuroraBuilder extends InfrastructureBuilder {
                 VpcSecurityGroupIds: discoveredResources.vpcSecurityGroupIds || [
                     { Ref: 'FriggLambdaSecurityGroup' },
                 ],
-                // Note: PubliclyAccessible is NOT supported on Aurora clusters
-                // It should only be set on DB instances (see FriggAuroraInstance below)
-                // MaxCapacity default bumped 1 → 4 ACU: at 0.5–1 ACU Aurora is
-                // CPU-starved under 20-way concurrent writes from a Lambda
-                // fan-out sync, which starves worker queries and compounds
-                // the tail-latency problem. 4 ACU is still cheap (scales to
-                // min when idle) and gives the DB enough headroom to
-                // absorb bursty sync traffic. Apps can still override both
-                // via app definition dbConfig.
                 ServerlessV2ScalingConfiguration: {
                     MinCapacity: dbConfig.minCapacity || 0.5,
                     MaxCapacity: dbConfig.maxCapacity || 4,
@@ -478,7 +403,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Aurora Instance
         result.resources.FriggAuroraInstance = {
             Type: 'AWS::RDS::DBInstance',
             Properties: {
@@ -493,7 +417,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Environment variables
         result.environment.DATABASE_URL = this.buildDatabaseUrl(
             { 'Fn::GetAtt': ['FriggAuroraCluster', 'Endpoint.Address'] },
             { 'Fn::GetAtt': ['FriggAuroraCluster', 'Endpoint.Port'] },
@@ -501,15 +424,12 @@ class AuroraBuilder extends InfrastructureBuilder {
             { Ref: 'FriggDBSecret' }
         );
 
-        // IAM permissions for Secrets Manager
         result.iamStatements.push({
             Effect: 'Allow',
             Action: ['secretsmanager:GetSecretValue'],
             Resource: { Ref: 'FriggDBSecret' },
         });
 
-        // Add self-referencing security group ingress rule to allow Lambda to connect to Aurora
-        // Since both Lambda and Aurora share the same security group, we need to allow the SG to accept traffic from itself
         result.resources.FriggAuroraIngressRule = {
             Type: 'AWS::EC2::SecurityGroupIngress',
             Properties: {
@@ -537,14 +457,10 @@ class AuroraBuilder extends InfrastructureBuilder {
             throw new Error('database.postgres.endpoint is required when management="use-existing"');
         }
 
-        // Set environment variables for existing cluster
         result.environment.DATABASE_HOST = dbConfig.endpoint;
         result.environment.DATABASE_PORT = String(dbConfig.port || 5432);
         result.environment.DATABASE_NAME = dbConfig.database || 'frigg';
         result.environment.DATABASE_USER = dbConfig.username || 'postgres';
-        // Consumers that build DATABASE_URL from components at runtime MUST
-        // append `?${DATABASE_URL_PARAMS}` to get the same hang-prevention
-        // timeouts as the managed path.
         result.environment.DATABASE_URL_PARAMS = LAMBDA_DATABASE_URL_QUERY_PARAMS;
 
         console.log(`  ✅ Using existing cluster: ${dbConfig.endpoint}`);
@@ -566,15 +482,12 @@ class AuroraBuilder extends InfrastructureBuilder {
 
         const dbConfig = appDefinition.database.postgres;
 
-        // Use discovered cluster details
         result.environment.DATABASE_HOST = discoveredResources.auroraClusterEndpoint;
         result.environment.DATABASE_PORT = String(discoveredResources.auroraPort || 5432);
 
-        // Check if we should auto-create credentials
         if (dbConfig.autoCreateCredentials && !discoveredResources.databaseSecretArn) {
             console.log('  Creating Secrets Manager secret and rotating Aurora password...');
 
-            // Create Secrets Manager secret with auto-generated password
             result.resources.FriggDBSecret = {
                 Type: 'AWS::SecretsManager::Secret',
                 Properties: {
@@ -584,9 +497,6 @@ class AuroraBuilder extends InfrastructureBuilder {
                         SecretStringTemplate: JSON.stringify({ username: dbConfig.username || 'postgres' }),
                         GenerateStringKey: 'password',
                         PasswordLength: 32,
-                        // Exclude URL-special characters for Prisma connection string compatibility
-                        // Prisma docs: https://www.prisma.io/docs/reference/database-reference/connection-urls#special-characters
-                        // Exclude: " @ : / ? # [ ] % \ (all have special meaning in URLs or need escaping)
                         ExcludeCharacters: '"@:/?#[]%\\\\',
                     },
                     Tags: [
@@ -601,8 +511,6 @@ class AuroraBuilder extends InfrastructureBuilder {
             // Format: cluster-name.cluster-xyz.region.rds.amazonaws.com
             const clusterIdentifier = discoveredResources.auroraClusterEndpoint.split('.')[0];
 
-            // Create custom resource to rotate the Aurora master password
-            // This uses a Lambda-backed CloudFormation custom resource
             result.resources.FriggAuroraPasswordRotator = {
                 Type: 'Custom::AuroraPasswordRotator',
                 Properties: {
@@ -614,7 +522,6 @@ class AuroraBuilder extends InfrastructureBuilder {
                 DependsOn: ['FriggDBSecret', 'PasswordRotatorLambda'],
             };
 
-            // Lambda function to rotate the password
             result.resources.PasswordRotatorLambda = {
                 Type: 'AWS::Lambda::Function',
                 Properties: {
@@ -691,7 +598,6 @@ exports.handler = async (event, context) => {
                 },
             };
 
-            // IAM role for the password rotator Lambda
             result.resources.PasswordRotatorRole = {
                 Type: 'AWS::IAM::Role',
                 Properties: {
@@ -734,7 +640,6 @@ exports.handler = async (event, context) => {
                 },
             };
 
-            // Use the secret for DATABASE_URL
             result.environment.DATABASE_SECRET_ARN = { Ref: 'FriggDBSecret' };
             result.environment.DATABASE_URL = this.buildDatabaseUrl(
                 discoveredResources.auroraClusterEndpoint,
@@ -743,7 +648,6 @@ exports.handler = async (event, context) => {
                 { Ref: 'FriggDBSecret' }
             );
 
-            // Grant Lambda functions permission to read the secret
             result.iamStatements.push({
                 Effect: 'Allow',
                 Action: ['secretsmanager:GetSecretValue'],
@@ -752,7 +656,6 @@ exports.handler = async (event, context) => {
 
             console.log('  ✅ Credentials auto-creation configured');
         } else if (discoveredResources.databaseSecretArn) {
-            // Use existing discovered secret
             result.environment.DATABASE_SECRET_ARN = discoveredResources.databaseSecretArn;
             result.environment.DATABASE_URL = this.buildDatabaseUrl(
                 discoveredResources.auroraClusterEndpoint,
@@ -769,21 +672,12 @@ exports.handler = async (event, context) => {
 
             console.log('  ✅ Using discovered Secrets Manager credentials');
         } else {
-            // No secret and no auto-create - set individual DB connection components
-            // The application will construct DATABASE_URL at runtime from these components + DATABASE_USER + DATABASE_PASSWORD
             const dbName = dbConfig.database || 'frigg';
 
             result.environment.DATABASE_HOST = discoveredResources.auroraClusterEndpoint;
             result.environment.DATABASE_PORT = String(discoveredResources.auroraPort || 5432);
             result.environment.DATABASE_NAME = dbName;
-            // Consumers that build DATABASE_URL from components at runtime MUST
-            // append `?${DATABASE_URL_PARAMS}` to get the same hang-prevention
-            // timeouts as the managed path.
             result.environment.DATABASE_URL_PARAMS = LAMBDA_DATABASE_URL_QUERY_PARAMS;
-
-            // Note: DATABASE_URL is NOT set here to avoid Serverless variable resolution errors
-            // The application (Frigg Core) should construct it at runtime from:
-            // DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD, DATABASE_URL_PARAMS
 
             console.log('  ℹ️  No Secrets Manager secret found - set DATABASE_USER and DATABASE_PASSWORD in Lambda environment');
             console.log('  ℹ️  Application will construct DATABASE_URL at runtime from DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD');
@@ -791,7 +685,6 @@ exports.handler = async (event, context) => {
             console.log('  ℹ️  Or enable autoCreateCredentials=true to automatically create and rotate credentials');
         }
 
-        // Add security group ingress rule to allow Lambda to connect to Aurora
         if (discoveredResources.auroraSecurityGroupId) {
             result.resources.FriggAuroraIngressRule = {
                 Type: 'AWS::EC2::SecurityGroupIngress',
@@ -818,10 +711,8 @@ exports.handler = async (event, context) => {
      * @param {string|object} secretRef - Secret ARN (string) or CloudFormation Ref object
      */
     buildDatabaseUrl(host, port, database, secretRef) {
-        // Handle secretRef as either a string ARN or CloudFormation Ref object
         const resolveSecretRef = (secretRefValue) => {
             if (typeof secretRefValue === 'object' && secretRefValue.Ref) {
-                // CloudFormation Ref - use nested Fn::Sub to resolve it
                 return {
                     'Fn::Sub': [
                         '{{resolve:secretsmanager:${SecretArn}:SecretString:username}}',
@@ -829,13 +720,11 @@ exports.handler = async (event, context) => {
                     ],
                 };
             }
-            // String ARN - use directly
             return `{{resolve:secretsmanager:${secretRefValue}:SecretString:username}}`;
         };
 
         const resolveSecretPassword = (secretRefValue) => {
             if (typeof secretRefValue === 'object' && secretRefValue.Ref) {
-                // CloudFormation Ref - use nested Fn::Sub to resolve it
                 return {
                     'Fn::Sub': [
                         '{{resolve:secretsmanager:${SecretArn}:SecretString:password}}',
@@ -843,12 +732,9 @@ exports.handler = async (event, context) => {
                     ],
                 };
             }
-            // String ARN - use directly
             return `{{resolve:secretsmanager:${secretRefValue}:SecretString:password}}`;
         };
 
-        // Query params are defined at module scope (LAMBDA_DATABASE_URL_QUERY_PARAMS)
-        // so runtime-URL-construction paths can emit the same timeouts as an env var.
         return {
             'Fn::Sub': [
                 `postgresql://\${Username}:\${Password}@\${Host}:\${Port}/\${Database}?${LAMBDA_DATABASE_URL_QUERY_PARAMS}`,

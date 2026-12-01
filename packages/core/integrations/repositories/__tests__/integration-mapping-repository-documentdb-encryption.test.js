@@ -22,19 +22,15 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
     let testSourceId;
 
     beforeEach(() => {
-        // Create mock encryption service
         mockEncryptionService = {
             encryptFields: jest.fn(),
             decryptFields: jest.fn(),
         };
 
-        // Mock the constructor to return our mock
         DocumentDBEncryptionService.mockImplementation(() => mockEncryptionService);
 
-        // Create repository instance
         repository = new IntegrationMappingRepositoryDocumentDB();
 
-        // Test data
         testIntegrationId = new ObjectId().toHexString();
         testSourceId = 'asana-task-123';
     });
@@ -54,12 +50,10 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
             };
             const encryptedMapping = 'keyId:iv:cipher:encKey';
 
-            // Mock encryption
             mockEncryptionService.encryptFields.mockResolvedValue({
                 mapping: encryptedMapping,
             });
 
-            // Mock insert and read-back
             const insertedId = new ObjectId();
             prisma.$runCommandRaw.mockImplementation((command) => {
                 if (command.insert) {
@@ -84,7 +78,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 }
             });
 
-            // Mock decryption for read-back
             mockEncryptionService.decryptFields.mockResolvedValue({
                 _id: insertedId,
                 integrationId: testIntegrationId,
@@ -94,14 +87,12 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 updatedAt: new Date(),
             });
 
-            // Execute upsert (insert path - no existing)
             const result = await repository.upsertMapping(
                 testIntegrationId,
                 testSourceId,
                 plainMapping
             );
 
-            // Verify encryption was called
             expect(mockEncryptionService.encryptFields).toHaveBeenCalledWith(
                 'IntegrationMapping',
                 expect.objectContaining({
@@ -109,7 +100,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 })
             );
 
-            // Verify decryption was called
             expect(mockEncryptionService.decryptFields).toHaveBeenCalledWith(
                 'IntegrationMapping',
                 expect.objectContaining({
@@ -117,7 +107,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 })
             );
 
-            // Verify result is decrypted
             expect(result.mapping).toEqual(plainMapping);
         });
 
@@ -133,7 +122,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
             let findCalls = 0;
             prisma.$runCommandRaw.mockImplementation((command) => {
                 if (command.insert) {
-                    // Verify encrypted data goes to database
                     expect(command.documents[0].mapping).toBe(encryptedMapping);
                     return Promise.resolve({ insertedId, n: 1, ok: 1 });
                 }
@@ -179,7 +167,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 plainMapping
             );
 
-            // Insert command was called with encrypted data
             const insertCalls = prisma.$runCommandRaw.mock.calls.filter(
                 call => call[0].insert
             );
@@ -215,7 +202,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                             ok: 1,
                         });
                     } else {
-                        // Second find after update
                         return Promise.resolve({
                             cursor: {
                                 firstBatch: [
@@ -235,32 +221,27 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 }
             });
 
-            // Mock decryption of existing
             mockEncryptionService.decryptFields.mockResolvedValueOnce({
                 ...existing,
                 mapping: existingMapping,
             });
 
-            // Mock encryption of new
             mockEncryptionService.encryptFields.mockResolvedValue({
                 mapping: encryptedNew,
             });
 
-            // Mock decryption of updated
             mockEncryptionService.decryptFields.mockResolvedValueOnce({
                 ...existing,
                 mapping: newMapping,
                 updatedAt: new Date(),
             });
 
-            // Execute upsert (update path - existing found)
             const result = await repository.upsertMapping(
                 testIntegrationId,
                 testSourceId,
                 newMapping
             );
 
-            // Verify decrypt existing was called
             expect(mockEncryptionService.decryptFields).toHaveBeenCalledWith(
                 'IntegrationMapping',
                 expect.objectContaining({
@@ -268,7 +249,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 })
             );
 
-            // Verify encrypt new was called
             expect(mockEncryptionService.encryptFields).toHaveBeenCalledWith(
                 'IntegrationMapping',
                 expect.objectContaining({
@@ -276,7 +256,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 })
             );
 
-            // Verify result is decrypted
             expect(result.mapping).toEqual(newMapping);
         });
 
@@ -299,9 +278,7 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 }
                 if (command.update) {
                     const { $set } = command.updates[0].u;
-                    // Verify createdAt is NOT in update
                     expect($set.createdAt).toBeUndefined();
-                    // Verify updatedAt IS in update
                     expect($set.updatedAt).toBeDefined();
                     return Promise.resolve({ nModified: 1, n: 1, ok: 1 });
                 }
@@ -322,7 +299,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 { new: 'data' }
             );
 
-            // Verify update was called
             const updateCalls = prisma.$runCommandRaw.mock.calls.filter(
                 call => call[0].update
             );
@@ -494,13 +470,11 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 if (command.find) {
                     findCallCount++;
                     if (findCallCount === 1) {
-                        // First find returns existing
                         return Promise.resolve({
                             cursor: { firstBatch: [existing] },
                             ok: 1,
                         });
                     } else {
-                        // Second find returns updated
                         return Promise.resolve({
                             cursor: {
                                 firstBatch: [
@@ -520,18 +494,15 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 }
             });
 
-            // Mock decryption of existing
             mockEncryptionService.decryptFields.mockResolvedValueOnce({
                 ...existing,
                 mapping: existingMapping,
             });
 
-            // Mock encryption of new
             mockEncryptionService.encryptFields.mockResolvedValue({
                 mapping: encryptedNew,
             });
 
-            // Mock decryption of updated
             mockEncryptionService.decryptFields.mockResolvedValueOnce({
                 ...existing,
                 mapping: newMapping,
@@ -598,7 +569,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
                 someOtherField: 'value',
             });
 
-            // Verify encrypt was called with existing mapping
             expect(mockEncryptionService.encryptFields).toHaveBeenCalledWith(
                 'IntegrationMapping',
                 expect.objectContaining({
@@ -686,10 +656,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Encryption Integration', () =
     });
 });
 
-// ==========================================
-// REAL ENCRYPTION INTEGRATION TESTS
-// ==========================================
-
 describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration', () => {
     let repositoryWithRealEncryption;
     let realEncryptionService;
@@ -698,12 +664,10 @@ describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration',
     let testSourceId;
 
     beforeEach(() => {
-        // Unmock encryption service for real tests
         jest.unmock('../../../database/documentdb-encryption-service');
         const { Cryptor } = require('../../../encrypt/Cryptor');
         const { DocumentDBEncryptionService } = jest.requireActual('../../../database/documentdb-encryption-service');
 
-        // Setup real encryption with test keys
         process.env.AES_KEY_ID = 'test-key-id-for-unit-tests';
         process.env.AES_KEY = '12345678901234567890123456789012'; // 32 bytes
 
@@ -731,7 +695,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration',
             mapping: plainMapping,
         });
 
-        // Verify encrypted format
         expect(encrypted.mapping).not.toBe(JSON.stringify(plainMapping));
         expect(typeof encrypted.mapping).toBe('string');
         expect(encrypted.mapping.split(':').length).toBe(4); // keyId:iv:cipher:encKey
@@ -762,10 +725,8 @@ describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration',
             mapping: plainMapping,
         });
 
-        // Same plaintext produces different ciphertext (due to random IV)
         expect(encrypted1.mapping).not.toBe(encrypted2.mapping);
 
-        // Both decrypt to same plaintext
         const decrypted1 = await realEncryptionService.decryptFields('IntegrationMapping', {
             mapping: encrypted1.mapping,
         });
@@ -788,21 +749,17 @@ describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration',
             webhookSecret: 'whsec_secret_webhook_key',
         };
 
-        // Encrypt
         const encrypted = await realEncryptionService.encryptFields('IntegrationMapping', {
             mapping: originalMapping,
         });
 
-        // Verify it's encrypted
         expect(encrypted.mapping).not.toEqual(originalMapping);
         expect(typeof encrypted.mapping).toBe('string');
 
-        // Decrypt
         const decrypted = await realEncryptionService.decryptFields('IntegrationMapping', {
             mapping: encrypted.mapping,
         });
 
-        // Verify round-trip success
         expect(decrypted.mapping).toEqual(originalMapping);
     });
 
@@ -907,10 +864,6 @@ describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration',
     });
 });
 
-// ==========================================
-// DEFENSIVE CHECKS TESTS
-// ==========================================
-
 describe('IntegrationMappingRepositoryDocumentDB - Defensive Checks', () => {
     let repository;
     let mockEncryptionService;
@@ -944,13 +897,11 @@ describe('IntegrationMappingRepositoryDocumentDB - Defensive Checks', () => {
             mapping: 'encrypted',
         });
 
-        // Mock insert succeeds but read-back fails
         prisma.$runCommandRaw.mockImplementation((command) => {
             if (command.insert) {
                 return Promise.resolve({ insertedId, n: 1, ok: 1 });
             }
             if (command.find) {
-                // Simulate document not found
                 return Promise.resolve({
                     cursor: { firstBatch: [] },
                     ok: 1,
@@ -995,13 +946,11 @@ describe('IntegrationMappingRepositoryDocumentDB - Defensive Checks', () => {
             if (command.find) {
                 findCallCount++;
                 if (findCallCount === 1) {
-                    // First find returns existing
                     return Promise.resolve({
                         cursor: { firstBatch: [existing] },
                         ok: 1,
                     });
                 } else {
-                    // Second find after update returns nothing
                     return Promise.resolve({
                         cursor: { firstBatch: [] },
                         ok: 1,
@@ -1060,13 +1009,11 @@ describe('IntegrationMappingRepositoryDocumentDB - Defensive Checks', () => {
             if (command.find) {
                 findCallCount++;
                 if (findCallCount === 1) {
-                    // First find returns existing
                     return Promise.resolve({
                         cursor: { firstBatch: [existing] },
                         ok: 1,
                     });
                 } else {
-                    // Second find after update returns nothing
                     return Promise.resolve({
                         cursor: { firstBatch: [] },
                         ok: 1,

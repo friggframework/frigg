@@ -21,11 +21,6 @@ function normalizeMongoCompatible(dbType) {
 
 function getPrismaSchemaPath(dbType, projectRoot = process.cwd()) {
     const normalizedType = normalizeMongoCompatible(dbType);
-    // Try multiple locations for the schema file
-    // Priority order:
-    // 1. Lambda layer path (where the schema actually exists in deployed Lambda)
-    // 2. Local node_modules (where @friggframework/core is installed - production scenario)
-    // 3. Parent node_modules (workspace/monorepo setup)
     const possiblePaths = [
         // Lambda layer path - this is where the schema actually exists in deployed Lambda
         `/opt/nodejs/node_modules/generated/prisma-${normalizedType}/schema.prisma`,
@@ -40,7 +35,6 @@ function getPrismaSchemaPath(dbType, projectRoot = process.cwd()) {
         }
     }
 
-    // If not found in any location, throw error
     throw new Error(
         `Prisma schema not found at:\n${possiblePaths.join('\n')}\n\n` +
         'Ensure @friggframework/core is installed.'
@@ -57,12 +51,10 @@ async function runPrismaGenerate(dbType, verbose = false) {
     try {
         const schemaPath = getPrismaSchemaPath(dbType);
 
-        // Check if Prisma client already exists (e.g., in Lambda or pre-generated)
         const normalizedType = normalizeMongoCompatible(dbType);
         const generatedClientPath = path.join(path.dirname(path.dirname(schemaPath)), 'generated', `prisma-${normalizedType}`, 'client.js');
         const isLambdaEnvironment = !!process.env.AWS_LAMBDA_FUNCTION_NAME || !!process.env.LAMBDA_TASK_ROOT;
 
-        // In Lambda, also check the layer path (/opt/nodejs/node_modules)
         const lambdaLayerClientPath = `/opt/nodejs/node_modules/generated/prisma-${normalizedType}/client.js`;
 
         const clientExists = fs.existsSync(generatedClientPath) || (isLambdaEnvironment && fs.existsSync(lambdaLayerClientPath));
@@ -129,7 +121,6 @@ async function checkDatabaseState(dbType) {
         const schemaPath = getPrismaSchemaPath(dbType);
         const prismaBin = getPrismaBinaryPath();
 
-        // Use direct path instead of npx to avoid WASM file resolution issues
         const isDirectBinary = prismaBin !== 'npx prisma';
         const command = isDirectBinary
             ? `${prismaBin} migrate status --schema=${schemaPath}`
@@ -151,7 +142,6 @@ async function checkDatabaseState(dbType) {
             return { upToDate: true };
         }
 
-        // Parse pending migrations count
         const pendingMatch = output.match(/(\d+) migration/);
         const pendingMigrations = pendingMatch ? parseInt(pendingMatch[1]) : 0;
 
@@ -182,25 +172,21 @@ async function checkDatabaseState(dbType) {
 function getPrismaBinaryPath() {
     const fs = require('fs');
 
-    // Check function's bundled Prisma (Lambda) - use actual CLI location
     const functionPrisma = '/var/task/node_modules/prisma/build/index.js';
     if (fs.existsSync(functionPrisma)) {
         return `node ${functionPrisma}`;
     }
 
-    // Check Lambda layer path - use actual CLI location
     const layerPrisma = '/opt/nodejs/node_modules/prisma/build/index.js';
     if (fs.existsSync(layerPrisma)) {
         return `node ${layerPrisma}`;
     }
 
-    // Check local node_modules - use actual CLI location
     const localPrisma = path.join(process.cwd(), 'node_modules', 'prisma', 'build', 'index.js');
     if (fs.existsSync(localPrisma)) {
         return `node ${localPrisma}`;
     }
 
-    // Fallback to npx (local dev)
     return 'npx prisma';
 }
 
@@ -215,13 +201,9 @@ async function runPrismaMigrate(command = 'dev', verbose = false) {
         try {
             const schemaPath = getPrismaSchemaPath('postgresql');
 
-            // Get Prisma binary path (checks multiple locations)
             const isLambdaEnvironment = !!process.env.AWS_LAMBDA_FUNCTION_NAME || !!process.env.LAMBDA_TASK_ROOT;
             const prismaBin = getPrismaBinaryPath();
 
-            // Determine args based on whether we're using direct binary or npx
-            // Direct binary (e.g., /var/task/node_modules/.bin/prisma): ['migrate', command, ...]
-            // npx (local dev or fallback): ['prisma', 'migrate', command, ...]
             const isDirectBinary = prismaBin !== 'npx';
             const args = isDirectBinary
                 ? ['migrate', command, '--schema', schemaPath]
@@ -296,7 +278,6 @@ async function runPrismaDbPush(verbose = false, nonInteractive = false) {
                 '--skip-generate' // We generate separately
             ];
 
-            // Add non-interactive flag for Lambda/CI environments
             if (nonInteractive) {
                 args.push('--accept-data-loss');
             }
@@ -312,7 +293,7 @@ async function runPrismaDbPush(verbose = false, nonInteractive = false) {
             }
 
             const proc = spawn('npx', args, {
-                stdio: nonInteractive ? 'pipe' : 'inherit', // Use pipe for non-interactive to capture output
+                stdio: nonInteractive ? 'pipe' : 'inherit',
                 env: {
                     ...process.env,
                     PRISMA_HIDE_UPDATE_MESSAGE: '1'
@@ -322,7 +303,6 @@ async function runPrismaDbPush(verbose = false, nonInteractive = false) {
             let stdout = '';
             let stderr = '';
 
-            // Capture output in non-interactive mode
             if (nonInteractive) {
                 if (proc.stdout) {
                     proc.stdout.on('data', (data) => {
@@ -385,10 +365,8 @@ async function runPrismaMigrateResolve(migrationName, action = 'applied', verbos
         try {
             const schemaPath = getPrismaSchemaPath('postgresql');
 
-            // Get Prisma binary path (checks multiple locations)
             const prismaBin = getPrismaBinaryPath();
 
-            // Determine args based on whether we're using direct binary or npx
             const isDirectBinary = prismaBin !== 'npx prisma';
             const args = isDirectBinary
                 ? ['migrate', 'resolve', `--${action}`, migrationName, '--schema', schemaPath]

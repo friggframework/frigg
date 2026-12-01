@@ -18,7 +18,6 @@ const EnvironmentEditor = ({
   const editorRef = useRef(null)
   const { on } = useSocket()
 
-  // Convert variables to editor content
   const variablesToContent = useCallback((vars) => {
     let content = `# Environment: ${environment}\n`
     content += `# Generated at: ${new Date().toISOString()}\n\n`
@@ -41,7 +40,6 @@ const EnvironmentEditor = ({
     return content.trim()
   }, [environment, showMaskedValues])
 
-  // Parse content back to variables
   const contentToVariables = useCallback((content) => {
     const lines = content.split('\n')
     const vars = []
@@ -51,30 +49,24 @@ const EnvironmentEditor = ({
     lines.forEach((line, index) => {
       const trimmed = line.trim()
       
-      // Skip empty lines
       if (!trimmed) return
       
-      // Handle comments
       if (trimmed.startsWith('#')) {
-        // Skip generated headers
         if (trimmed.includes('Environment:') || trimmed.includes('Generated at:')) return
         currentDescription = trimmed.substring(1).trim()
         return
       }
       
-      // Parse variable
       const equalIndex = trimmed.indexOf('=')
       if (equalIndex > 0) {
         const key = trimmed.substring(0, equalIndex).trim()
         let value = trimmed.substring(equalIndex + 1).trim()
         
-        // Remove quotes if present
         if ((value.startsWith('"') && value.endsWith('"')) || 
             (value.startsWith("'") && value.endsWith("'"))) {
           value = value.slice(1, -1)
         }
         
-        // Validate key format
         if (!/^[A-Z_][A-Z0-9_]*$/i.test(key)) {
           errors.push({
             line: index + 1,
@@ -110,23 +102,19 @@ const EnvironmentEditor = ({
     return { variables: vars, errors }
   }, [variables])
 
-  // Check if variable name suggests it's sensitive
   const isSecretVariable = (key) => {
     const patterns = ['PASSWORD', 'SECRET', 'KEY', 'TOKEN', 'PRIVATE', 'CREDENTIAL']
     return patterns.some(pattern => key.toUpperCase().includes(pattern))
   }
 
-  // Initialize editor content
   useEffect(() => {
     setEditorContent(variablesToContent(variables))
     setIsDirty(false)
   }, [variables, variablesToContent])
 
-  // Listen for real-time updates
   useEffect(() => {
     const unsubscribe = on('env-update', (data) => {
       if (data.environment === environment) {
-        // Refresh content if not dirty
         if (!isDirty) {
           setEditorContent(variablesToContent(variables))
         }
@@ -136,18 +124,15 @@ const EnvironmentEditor = ({
     return unsubscribe
   }, [on, environment, isDirty, variables, variablesToContent])
 
-  // Handle content changes
   const handleContentChange = (e) => {
     const newContent = e.target.value
     setEditorContent(newContent)
     setIsDirty(true)
     
-    // Real-time validation
     const { errors: validationErrors } = contentToVariables(newContent)
     setErrors(validationErrors)
   }
 
-  // Save changes
   const handleSave = async () => {
     const { variables: parsedVars, errors: validationErrors } = contentToVariables(editorContent)
     
@@ -165,7 +150,6 @@ const EnvironmentEditor = ({
     }
   }
 
-  // Handle line selection for bulk operations
   const handleLineClick = (lineNumber, event) => {
     if (event.ctrlKey || event.metaKey) {
       const newSelected = new Set(selectedLines)
@@ -178,7 +162,6 @@ const EnvironmentEditor = ({
     }
   }
 
-  // Filter content based on search
   const getFilteredContent = () => {
     if (!searchTerm) return editorContent
     
@@ -192,14 +175,12 @@ const EnvironmentEditor = ({
     return filtered.join('\n')
   }
 
-  // Copy selected variables to clipboard
   const copySelectedVariables = () => {
     const lines = editorContent.split('\n')
     const selected = lines.filter((_, index) => selectedLines.has(index + 1))
     navigator.clipboard.writeText(selected.join('\n'))
   }
 
-  // Insert template variables
   const insertTemplate = (template) => {
     const templates = {
       database: `# Database Configuration
@@ -231,10 +212,8 @@ API_TIMEOUT=30000`
 
   return (
     <div className="environment-editor">
-      {/* Toolbar */}
       <div className="bg-muted border-b border-border p-2 flex items-center justify-between">
         <div className="flex items-center space-x-2">
-          {/* Save Button */}
           <button
             onClick={handleSave}
             disabled={!isDirty || readOnly}
@@ -247,7 +226,6 @@ API_TIMEOUT=30000`
             {isDirty ? 'Save Changes' : 'Saved'}
           </button>
           
-          {/* Revert Button */}
           {isDirty && (
             <button
               onClick={() => {
@@ -261,7 +239,6 @@ API_TIMEOUT=30000`
             </button>
           )}
           
-          {/* Toggle Secrets */}
           <button
             onClick={() => setShowMaskedValues(!showMaskedValues)}
             className="px-3 py-1 rounded text-sm font-medium bg-gray-200 text-gray-700 hover:bg-gray-300 flex items-center"
@@ -276,7 +253,6 @@ API_TIMEOUT=30000`
             {showMaskedValues ? 'Hide' : 'Show'} Secrets
           </button>
           
-          {/* Templates Dropdown */}
           <div className="relative group">
             <button className="px-3 py-1 rounded text-sm font-medium bg-gray-200 text-gray-700 hover:bg-gray-300">
               Insert Template ▼
@@ -289,7 +265,6 @@ API_TIMEOUT=30000`
             </div>
           </div>
           
-          {/* Copy Selected */}
           {selectedLines.size > 0 && (
             <button
               onClick={copySelectedVariables}
@@ -300,7 +275,6 @@ API_TIMEOUT=30000`
           )}
         </div>
         
-        {/* Search */}
         <div className="flex items-center">
           <input
             type="text"
@@ -312,9 +286,7 @@ API_TIMEOUT=30000`
         </div>
       </div>
       
-      {/* Editor */}
       <div className="relative">
-        {/* Line Numbers */}
         <div className="absolute left-0 top-0 bottom-0 w-12 bg-muted/50 border-r border-border select-none">
           {editorContent.split('\n').map((_, index) => (
             <div
@@ -329,7 +301,6 @@ API_TIMEOUT=30000`
           ))}
         </div>
         
-        {/* Text Area */}
         <textarea
           ref={editorRef}
           value={searchTerm ? getFilteredContent() : editorContent}
@@ -340,7 +311,6 @@ API_TIMEOUT=30000`
           style={{ tabSize: 2 }}
         />
         
-        {/* Error Indicators */}
         {errors.length > 0 && (
           <div className="absolute right-2 top-2 bg-destructive/10 border border-destructive/20 rounded p-2 max-w-xs">
             <h4 className="text-sm font-medium text-destructive mb-1">Validation Errors:</h4>
@@ -355,7 +325,6 @@ API_TIMEOUT=30000`
         )}
       </div>
       
-      {/* Status Bar */}
       <div className="bg-gray-100 border-t border-gray-300 px-3 py-1 flex items-center justify-between text-xs text-gray-600">
         <div>
           {variables.length} variables • {environment} environment

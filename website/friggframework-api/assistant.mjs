@@ -7,12 +7,6 @@
 // Anthropic()` picks both up with no extra config. If those are absent (local
 // dev without the gateway, or the gateway not enabled), the function returns a
 // friendly "assistant is offline" response so the widget degrades gracefully.
-//
-// Freya seam: Left Hook's companion agent framework (Freya) will eventually
-// drive this endpoint with tool use and richer grounding. Everything the model
-// needs today flows through `buildSystemPrompt()` and the single messages.create
-// call in `answer()`. When Freya lands, swap `answer()` for a Freya session and
-// keep this handler's request/response contract unchanged. Look for FREYA-SEAM.
 
 import { getStore } from '@netlify/blobs';
 import { createRequire } from 'node:module';
@@ -48,7 +42,6 @@ function clientIp(request, context) {
 }
 
 async function checkRateLimit(ip) {
-    // Best-effort: if Blobs is unavailable, fail open rather than block chat.
     try {
         const store = getStore('assistant-rate');
         const key = `rl:${ip}`;
@@ -68,10 +61,6 @@ async function checkRateLimit(ip) {
     }
 }
 
-// Condensed, curated grounding. Deliberately not the full 224-API catalog or
-// all 27 ADRs — the assistant points people at /roadmap/ for the searchable
-// directory rather than reciting it. Keeps the prompt tight and the answers
-// honest about where the authoritative lists live.
 const KNOWLEDGE = `
 # Frigg framework — quick facts
 

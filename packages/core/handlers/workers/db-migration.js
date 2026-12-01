@@ -53,7 +53,6 @@ const {
     MigrationStatusRepositoryS3,
 } = require('../../database/repositories/migration-status-repository-s3');
 
-// Inject prisma-runner as dependency
 const prismaRunner = require('../../database/utils/prisma-runner');
 const { getLogger } = require('../../logs');
 
@@ -72,16 +71,11 @@ function sanitizeError(errorMessage) {
     if (!errorMessage) return 'Unknown error';
 
     return String(errorMessage)
-        // Remove PostgreSQL connection strings
         .replace(/postgresql:\/\/[^@\s]+@[^\s/]+/gi, 'postgresql://***:***@***')
-        // Remove MongoDB connection strings
         .replace(/mongodb(\+srv)?:\/\/[^@\s]+@[^\s/]+/gi, 'mongodb$1://***:***@***')
-        // Remove password parameters
         .replace(/password[=:]\s*[^\s,;)]+/gi, 'password=***')
-        // Remove API keys
         .replace(/apikey[=:]\s*[^\s,;)]+/gi, 'apikey=***')
         .replace(/api[_-]?key[=:]\s*[^\s,;)]+/gi, 'api_key=***')
-        // Remove tokens
         .replace(/token[=:]\s*[^\s,;)]+/gi, 'token=***')
         .replace(/bearer\s+[^\s,;)]+/gi, 'bearer ***');
 }
@@ -94,7 +88,6 @@ function sanitizeError(errorMessage) {
 function sanitizeDatabaseUrl(url) {
     if (!url) return '';
 
-    // Replace credentials in connection string
     return url.replace(/(:\/\/)([^:]+):([^@]+)@/, '$1***:***@');
 }
 
@@ -108,9 +101,7 @@ function extractMigrationParams(event) {
     let stage = null;
     let dbType = process.env.DB_TYPE || 'postgresql';
 
-    // Check if this is an SQS event
     if (event.Records && event.Records.length > 0) {
-        // SQS event - extract from message body
         const message = JSON.parse(event.Records[0].body);
         migrationId = message.migrationId;
         stage = message.stage || process.env.STAGE || 'production';
@@ -121,7 +112,6 @@ function extractMigrationParams(event) {
         console.log(`  DB Type: ${dbType}`);
         console.log(`  Stage: ${stage}`);
     } else {
-        // Direct invocation - use event properties or environment variables
         migrationId = event.migrationId || null;
         stage = event.stage || process.env.STAGE || 'production';
         dbType = event.dbType || dbType;
@@ -153,11 +143,9 @@ exports.handler = async (event, context) => {
         remainingTimeInMillis: context.getRemainingTimeInMillis(),
     }, null, 2));
 
-    // Extract migration parameters from event
     const { migrationId, dbType, stage } = extractMigrationParams(event);
 
-    // Check for action parameter (direct invocation for status checks)
-    const action = event.action || 'migrate'; // Default to migration
+    const action = event.action || 'migrate';
 
     // targetStage, not stage: the record's own stage field would win.
     log.info('Database migration invoked', {
@@ -168,7 +156,6 @@ exports.handler = async (event, context) => {
         action,
     });
 
-    // Handle checkStatus action
     if (action === 'checkStatus') {
         console.log(`\n========================================`);
         console.log(`Action: checkStatus (dbType=${dbType}, stage=${stage})`);
@@ -274,16 +261,13 @@ exports.handler = async (event, context) => {
         }
     }
 
-    // Otherwise, handle migration (existing code)
     console.log(`\n========================================`);
     console.log(`Action: migrate (migrationId=${migrationId || 'new'})`);
     console.log(`========================================`);
 
-    // Get environment variables
     const databaseUrl = process.env.DATABASE_URL;
 
     try {
-        // Validate DATABASE_URL is set
         if (!databaseUrl) {
             const error = 'DATABASE_URL environment variable is not set';
             console.error('❌ Validation failed:', error);
@@ -301,7 +285,6 @@ exports.handler = async (event, context) => {
         console.log(`  Stage: ${stage}`);
         console.log(`  Database URL: ${sanitizeDatabaseUrl(databaseUrl)}`);
 
-        // Update migration status to RUNNING (if migrationId provided)
         if (migrationId) {
             console.log(`\n✓ Updating migration status to RUNNING: ${migrationId}`);
             await migrationStatusRepository.update({
@@ -313,7 +296,6 @@ exports.handler = async (event, context) => {
             });
         }
 
-        // Create use case with dependencies (Dependency Injection)
         const runDatabaseMigrationUseCase = new RunDatabaseMigrationUseCase({
             prismaRunner,
         });
@@ -322,7 +304,6 @@ exports.handler = async (event, context) => {
         console.log('Executing Database Migration');
         console.log('========================================');
 
-        // Execute use case (business logic layer)
         const result = await runDatabaseMigrationUseCase.execute({
             dbType,
             stage,
@@ -339,7 +320,6 @@ exports.handler = async (event, context) => {
         console.log(`  Command: ${result.command}`);
         console.log('========================================');
 
-        // Update migration status to COMPLETED (if migrationId provided)
         if (migrationId) {
             console.log(`\n✓ Updating migration status to COMPLETED: ${migrationId}`);
             await migrationStatusRepository.update({
@@ -352,7 +332,6 @@ exports.handler = async (event, context) => {
             });
         }
 
-        // Return success response (adapter layer - HTTP mapping)
         const responseBody = {
             success: true,
             message: result.message,
@@ -377,30 +356,25 @@ exports.handler = async (event, context) => {
         console.error('========================================');
         console.error('Error:', error.name, error.message);
 
-        // Log full stack trace to CloudWatch (only visible to developers)
         if (error.stack) {
             console.error('Stack:', error.stack);
         }
 
-        // Log context if available (from MigrationError)
         if (error.context) {
             console.error('Context:', JSON.stringify(error.context, null, 2));
         }
 
-        // Map domain errors to HTTP status codes (adapter layer)
         let statusCode = 500;
         let errorMessage = error.message || 'Unknown error occurred';
 
         if (error instanceof ValidationError) {
-            statusCode = 400; // Bad Request for validation errors
+            statusCode = 400;
         } else if (error instanceof MigrationError) {
-            statusCode = 500; // Internal Server Error for migration failures
+            statusCode = 500;
         }
 
-        // Sanitize error message before returning
         const sanitizedError = sanitizeError(errorMessage);
 
-        // Update migration status to FAILED (if migrationId provided)
         if (migrationId) {
             try {
                 console.log(`\n✓ Updating migration status to FAILED: ${migrationId}`);

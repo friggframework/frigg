@@ -33,7 +33,6 @@ class StackHealthReport {
         timestamp = new Date(),
         metadata = {},
     }) {
-        // Validate required fields
         if (!stackIdentifier) {
             throw new Error('stackIdentifier is required');
         }
@@ -50,7 +49,6 @@ class StackHealthReport {
             throw new Error('healthScore must be a HealthScore instance');
         }
 
-        // Validate resources array
         if (!Array.isArray(resources)) {
             throw new Error('resources must be an array');
         }
@@ -61,7 +59,6 @@ class StackHealthReport {
             }
         }
 
-        // Validate issues array
         if (!Array.isArray(issues)) {
             throw new Error('issues must be an array');
         }
@@ -79,10 +76,6 @@ class StackHealthReport {
         this.timestamp = timestamp;
         this.metadata = metadata;
     }
-
-    // ========================================
-    // Resource Queries
-    // ========================================
 
     /**
      * Get all orphaned resources (exist in cloud but not in stack)
@@ -156,10 +149,6 @@ class StackHealthReport {
         return this.getDriftedResources().length;
     }
 
-    // ========================================
-    // Issue Queries
-    // ========================================
-
     /**
      * Get all critical issues
      * @returns {Issue[]}
@@ -224,10 +213,6 @@ class StackHealthReport {
         return this.getCriticalIssueCount() > 0;
     }
 
-    // ========================================
-    // Health Assessment
-    // ========================================
-
     /**
      * Check if stack is healthy (score >= 80)
      * @returns {boolean}
@@ -243,10 +228,6 @@ class StackHealthReport {
     getQualitativeAssessment() {
         return this.healthScore.qualitativeAssessment();
     }
-
-    // ========================================
-    // Summary
-    // ========================================
 
     /**
      * Get summary statistics for the health report
@@ -269,10 +250,6 @@ class StackHealthReport {
             timestamp: this.timestamp.toISOString(),
         };
     }
-
-    // ========================================
-    // Serialization
-    // ========================================
 
     /**
      * Get string representation

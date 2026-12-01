@@ -256,16 +256,13 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should use discovered VPC
             expect(result.vpcId).toBe('vpc-discovered');
 
-            // Should reuse stack-managed subnets (not create new ones)
             expect(result.vpcConfig.subnetIds).toEqual([
                 'subnet-stack-private-1',
                 'subnet-stack-private-2',
             ]);
 
-            // Should NOT create new subnet resources
             expect(result.resources.FriggPrivateSubnet1).toBeUndefined();
             expect(result.resources.FriggPrivateSubnet2).toBeUndefined();
         });
@@ -280,21 +277,17 @@ describe('VpcBuilder', () => {
 
             const discoveredResources = {
                 defaultVpcId: 'vpc-discovered',
-                // No stack-managed subnets, so create new ones for stage isolation
                 defaultSecurityGroupId: 'sg-discovered',
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should create new stage-specific subnets for isolation (prevent route table conflicts)
             expect(result.vpcConfig.subnetIds).toEqual([
                 { Ref: 'FriggPrivateSubnet1' },
                 { Ref: 'FriggPrivateSubnet2' },
             ]);
             expect(result.resources.FriggPrivateSubnet1).toBeDefined();
             expect(result.resources.FriggPrivateSubnet2).toBeDefined();
-            // In discover mode with no stack-managed Lambda SG, the resolver reuses
-            // the discovered default security group instead of creating one (37a354e8)
             expect(result.vpcConfig.securityGroupIds).toEqual(['sg-discovered']);
             expect(result.resources.FriggLambdaSecurityGroup).toBeUndefined();
         });
@@ -318,7 +311,6 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // OLD BEHAVIOR: When explicitly set to 'discover', reuse discovered subnets
             expect(result.vpcConfig.subnetIds).toEqual(['subnet-shared-1', 'subnet-shared-2']);
             expect(result.resources.FriggPrivateSubnet1).toBeUndefined();
         });
@@ -330,7 +322,6 @@ describe('VpcBuilder', () => {
                     management: 'discover',
                     selfHeal: true,
                 },
-                // The DynamoDB gateway endpoint is opt-in since 37a354e8
                 database: { dynamodb: { enable: true } },
             };
 
@@ -339,12 +330,10 @@ describe('VpcBuilder', () => {
                 privateSubnetId1: 'subnet-private1',
                 privateSubnetId2: 'subnet-private2',
                 existingNatGatewayId: 'nat-123',
-                // No VPC endpoints discovered
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // With selfHeal enabled and no VPC endpoints found, they should be created
             expect(result.resources.FriggS3VPCEndpoint).toBeDefined();
             expect(result.resources.FriggDynamoDBVPCEndpoint).toBeDefined();
             expect(result.resources.FriggLambdaRouteTable).toBeDefined();
@@ -364,14 +353,12 @@ describe('VpcBuilder', () => {
                 privateSubnetId1: 'subnet-private1',
                 privateSubnetId2: 'subnet-private2',
                 existingNatGatewayId: 'nat-123',
-                // VPC endpoints already exist
                 s3VpcEndpointId: 'vpce-s3-123',
                 dynamodbVpcEndpointId: 'vpce-dynamodb-456',
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // With existing VPC endpoints discovered, they should NOT be recreated
             expect(result.resources.FriggS3VPCEndpoint).toBeUndefined();
             expect(result.resources.FriggDynamoDBVPCEndpoint).toBeUndefined();
         });
@@ -390,7 +377,6 @@ describe('VpcBuilder', () => {
                 privateSubnetId1: 'subnet-1',
                 privateSubnetId2: 'subnet-2',
                 defaultSecurityGroupId: 'sg-123',
-                // No VPC endpoints discovered - selfHeal should create them
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
@@ -417,13 +403,11 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // CRITICAL: Must RE-ADD stack-managed SG to template or CloudFormation will DELETE it
             expect(result.resources.FriggLambdaSecurityGroup).toBeDefined();
             expect(result.resources.FriggLambdaSecurityGroup.Type).toBe('AWS::EC2::SecurityGroup');
             expect(result.resources.FriggLambdaSecurityGroup.Properties.VpcId).toBe('vpc-123');
             expect(result.resources.FriggLambdaSecurityGroup.Properties.GroupDescription).toBeDefined();
             
-            // Should use Ref in Lambda config (not recreating)
             expect(result.vpcConfig.securityGroupIds).toContainEqual({ Ref: 'FriggLambdaSecurityGroup' });
         });
 
@@ -437,14 +421,12 @@ describe('VpcBuilder', () => {
                 stackName: 'test-stack',
                 existingLogicalIds: ['FriggPrivateSubnet1', 'FriggPrivateSubnet2'],
                 defaultVpcId: 'vpc-123',
-                // Subnets exist in stack with specific IDs
                 privateSubnetId1: 'subnet-existing-1',
                 privateSubnetId2: 'subnet-existing-2',
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // CRITICAL: Must RE-ADD stack-managed subnets to template or CloudFormation will DELETE them
             expect(result.resources.FriggPrivateSubnet1).toBeDefined();
             expect(result.resources.FriggPrivateSubnet1.Type).toBe('AWS::EC2::Subnet');
             expect(result.resources.FriggPrivateSubnet1.Properties.VpcId).toBe('vpc-123');
@@ -453,7 +435,6 @@ describe('VpcBuilder', () => {
             expect(result.resources.FriggPrivateSubnet2.Type).toBe('AWS::EC2::Subnet');
             expect(result.resources.FriggPrivateSubnet2.Properties.VpcId).toBe('vpc-123');
             
-            // Should use Refs (not external IDs)
             expect(result.vpcConfig.subnetIds).toEqual([
                 { Ref: 'FriggPrivateSubnet1' },
                 { Ref: 'FriggPrivateSubnet2' }
@@ -464,11 +445,9 @@ describe('VpcBuilder', () => {
             const appDefinition = {
                 vpc: { enable: true },
                 encryption: { fieldLevelEncryptionMethod: 'kms' },
-                // The DynamoDB gateway endpoint is opt-in since 37a354e8
                 database: { dynamodb: { enable: true } },
             };
             
-            // Structured discovery from CloudFormation
             const discoveredResources = {
                 fromCloudFormationStack: true,
                 stackName: 'test-stack',
@@ -486,7 +465,6 @@ describe('VpcBuilder', () => {
                 privateSubnetId2: 'subnet-2',
                 routeTableId: 'rtb-123',
                 lambdaSecurityGroupId: 'sg-123',
-                // VPC endpoints discovered in stack
                 s3VpcEndpointId: 'vpce-s3-stack',
                 dynamodbVpcEndpointId: 'vpce-ddb-stack',
                 kmsVpcEndpointId: 'vpce-kms-stack',
@@ -496,7 +474,6 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // CRITICAL: Must RE-ADD stack-managed endpoints to template or CloudFormation will DELETE them
             expect(result.resources.FriggS3VPCEndpoint).toBeDefined();
             expect(result.resources.FriggS3VPCEndpoint.Type).toBe('AWS::EC2::VPCEndpoint');
             expect(result.resources.FriggS3VPCEndpoint.Properties.VpcEndpointType).toBe('Gateway');
@@ -517,7 +494,6 @@ describe('VpcBuilder', () => {
             expect(result.resources.FriggSQSVPCEndpoint.Type).toBe('AWS::EC2::VPCEndpoint');
             expect(result.resources.FriggSQSVPCEndpoint.Properties.VpcEndpointType).toBe('Interface');
 
-            // Should create VPC Endpoint Security Group for interface endpoints
             expect(result.resources.FriggVPCEndpointSecurityGroup).toBeDefined();
             expect(result.resources.FriggVPCEndpointSecurityGroup.Type).toBe('AWS::EC2::SecurityGroup');
         });
@@ -526,20 +502,16 @@ describe('VpcBuilder', () => {
             const appDefinition = {
                 vpc: { enable: true, enableVPCEndpoints: true, selfHeal: true },
                 encryption: { fieldLevelEncryptionMethod: 'kms' },
-                // The DynamoDB gateway endpoint is opt-in since 37a354e8
                 database: { dynamodb: { enable: true } },
             };
             const discoveredResources = {
                 defaultVpcId: 'vpc-123',
                 privateSubnetId1: 'subnet-1',
                 privateSubnetId2: 'subnet-2',
-                // No VPC endpoints in stack (would be strings)
-                // existingEndpoints will be passed as empty
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should create CloudFormation resources (not in stack)
             expect(result.resources.FriggS3VPCEndpoint).toBeDefined();
             expect(result.resources.FriggDynamoDBVPCEndpoint).toBeDefined();
             expect(result.resources.FriggKMSVPCEndpoint).toBeDefined();
@@ -575,16 +547,13 @@ describe('VpcBuilder', () => {
                 defaultVpcId: 'vpc-123',
                 privateSubnetId1: 'subnet-1',
                 privateSubnetId2: 'subnet-2',
-                // No NAT Gateway, so associations won't be created by NAT Gateway routing
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Route table should be created for VPC endpoints
             expect(result.resources.FriggLambdaRouteTable).toBeDefined();
             expect(result.resources.FriggLambdaRouteTable.Type).toBe('AWS::EC2::RouteTable');
 
-            // Subnet associations should be created (healing)
             expect(result.resources.FriggPrivateSubnet1RouteTableAssociation).toBeDefined();
             expect(result.resources.FriggPrivateSubnet1RouteTableAssociation.Type).toBe('AWS::EC2::SubnetRouteTableAssociation');
             expect(result.resources.FriggPrivateSubnet1RouteTableAssociation.Properties.SubnetId).toBe('subnet-1');
@@ -790,15 +759,12 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Verify route table is created
             expect(result.resources.FriggLambdaRouteTable).toBeDefined();
             expect(result.resources.FriggLambdaRouteTable.Type).toBe('AWS::EC2::RouteTable');
 
-            // Verify route to NAT Gateway
             expect(result.resources.FriggPrivateRoute).toBeDefined();
             expect(result.resources.FriggPrivateRoute.Properties.NatGatewayId).toEqual({ Ref: 'FriggNATGateway' });
 
-            // Verify subnet route table associations
             expect(result.resources.FriggPrivateSubnet1RouteTableAssociation).toBeDefined();
             expect(result.resources.FriggPrivateSubnet1RouteTableAssociation.Type).toBe('AWS::EC2::SubnetRouteTableAssociation');
             expect(result.resources.FriggPrivateSubnet1RouteTableAssociation.Properties.SubnetId).toEqual({ Ref: 'FriggPrivateSubnet1' });
@@ -810,11 +776,6 @@ describe('VpcBuilder', () => {
             expect(result.resources.FriggPrivateSubnet2RouteTableAssociation.Properties.RouteTableId).toEqual({ Ref: 'FriggLambdaRouteTable' });
         });
 
-        // SKIPPED: whether existing stacks keep FriggSubnetNRouteAssociation or move
-        // to FriggPrivateSubnetNRouteTableAssociation is unresolved. Since 37a354e8
-        // the source always uses the new IDs; this test (same commit) expects the old
-        // ones. Moving could hit Resource.AlreadyAssociated on upgrade.
-        // Tracked in https://github.com/friggframework/frigg/issues/714
         it.skip('should add UpdateReplacePolicy to force association recreation on updates', async () => {
             const appDefinition = {
                 vpc: {
@@ -826,8 +787,6 @@ describe('VpcBuilder', () => {
             };
 
             const discoveredResources = {
-                // Discovery reports the VPC as defaultVpcId (e6fc7c76); with no VPC
-                // the resolver refuses to create one implicitly (37a354e8).
                 defaultVpcId: 'vpc-123',
                 privateSubnetId1: 'subnet-existing-1',
                 privateSubnetId2: 'subnet-existing-2',
@@ -838,12 +797,8 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Verify associations have UpdateReplacePolicy to force recreation
             expect(result.resources.FriggSubnet1RouteAssociation.UpdateReplacePolicy).toBe('Delete');
             expect(result.resources.FriggSubnet2RouteAssociation.UpdateReplacePolicy).toBe('Delete');
-            
-            // This forces CloudFormation to delete old associations and create new ones
-            // instead of trying to update them in-place (which doesn't work)
         });
 
         it('should not create NAT when existing NAT is properly placed', async () => {
@@ -914,7 +869,6 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should create new NAT Gateway instead of using the misplaced one
             expect(result.resources.FriggNATGateway).toBeDefined();
             expect(result.resources.FriggNATGateway.Type).toBe('AWS::EC2::NatGateway');
         });
@@ -939,7 +893,6 @@ describe('VpcBuilder', () => {
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
             if (result.resources.FriggNATGateway) {
-                // When reusing existing EIP, it should be a CloudFormation reference
                 expect(result.resources.FriggNATGateway.Properties.AllocationId).toEqual(
                     { 'Fn::GetAtt': ['FriggNATGatewayEIP', 'AllocationId'] }
                 );
@@ -1099,7 +1052,6 @@ describe('VpcBuilder', () => {
                 },
             };
 
-            // CloudFormation stack has VPC (from previous deployment of this stage)
             const discoveredResources = {
                 defaultVpcId: 'vpc-stack-dev',  // CloudFormation discovery sets this
                 privateSubnetId1: 'subnet-private-1',
@@ -1112,23 +1064,18 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should warn about ignored options
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("managementMode='managed' ignoring")
             );
 
-            // Should log reusing stack VPC
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("stack has VPC, reusing")
             );
 
-            // Should keep VPC definition in template (CloudFormation idempotency)
-            // Even though VPC exists, we include the definition - CF won't recreate it
             expect(result.vpcId).toEqual({ Ref: 'FriggVPC' });
             expect(result.resources.FriggVPC).toBeDefined();
             expect(result.resources.FriggVPC.Type).toBe('AWS::EC2::VPC');
 
-            // Should keep subnet definitions in template and use Refs
             expect(result.vpcConfig.subnetIds).toEqual([
                 { Ref: 'FriggPrivateSubnet1' },
                 { Ref: 'FriggPrivateSubnet2' }
@@ -1149,31 +1096,24 @@ describe('VpcBuilder', () => {
                 },
             };
 
-            // No VPC in CloudFormation stack (fresh deployment)
-            // Default VPC might exist in AWS, but not stack-managed
             const discoveredResources = {
-                // No defaultVpcId means no VPC in CloudFormation stack
             };
 
             const consoleLogSpy = jest.spyOn(console, 'log').mockImplementation();
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should warn about ignored options
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("managementMode='managed' ignoring")
             );
 
-            // Should log creating new VPC
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("no stack VPC, creating new")
             );
 
-            // Should create new isolated VPC
             expect(result.vpcId).toEqual({ Ref: 'FriggVPC' });
             expect(result.resources.FriggVPC).toBeDefined();
 
-            // Subnets should use CloudFormation Fn::Cidr
             expect(result.resources.FriggPrivateSubnet1.Properties.CidrBlock).toEqual({
                 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', 4, 8] }]
             });
@@ -1199,16 +1139,13 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should warn about ignored options
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("ignoring")
             );
 
-            // Should discover existing VPC
             expect(result.vpcId).toBe('vpc-existing');
             expect(result.resources.FriggVPC).toBeUndefined();
 
-            // Should create new stage-specific subnets
             expect(result.resources.FriggPrivateSubnet1).toBeDefined();
 
             consoleLogSpy.mockRestore();
@@ -1216,7 +1153,6 @@ describe('VpcBuilder', () => {
 
         it('should default to discover mode for backwards compatibility', async () => {
             const appDefinition = {
-                // No managementMode specified
                 vpc: {
                     enable: true,
                     management: 'create-new',  // Should be RESPECTED
@@ -1225,7 +1161,6 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, {});
 
-            // Should respect legacy vpc.management
             expect(result.vpcId).toEqual({ Ref: 'FriggVPC' });
             expect(result.resources.FriggVPC).toBeDefined();
         });
@@ -1247,15 +1182,12 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should use discovered VPC (not create new one)
             expect(result.vpcId).toBe('vpc-shared');
             expect(result.resources.FriggVPC).toBeUndefined();
 
-            // Should create stage-specific subnets for isolation
             expect(result.resources.FriggPrivateSubnet1).toBeDefined();
             expect(result.resources.FriggPrivateSubnet2).toBeDefined();
 
-            // Should reuse discovered NAT Gateway
             expect(result.resources.FriggNATGateway).toBeUndefined();
         });
 
@@ -1274,16 +1206,13 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should create new VPC (ignore discovered resources)
             expect(result.vpcId).toEqual({ Ref: 'FriggVPC' });
             expect(result.resources.FriggVPC).toBeDefined();
             expect(result.resources.FriggVPC.Properties.CidrBlock).toBe('10.0.0.0/16');
 
-            // Should create stage-specific subnets with Fn::Cidr (dynamic from VPC CIDR)
             expect(result.resources.FriggPrivateSubnet1).toBeDefined();
             expect(result.resources.FriggPrivateSubnet2).toBeDefined();
 
-            // Subnets should use CloudFormation Fn::Cidr, NOT hardcoded 172.31.x.x
             expect(result.resources.FriggPrivateSubnet1.Properties.CidrBlock).toEqual({
                 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', 4, 8] }]
             });
@@ -1291,7 +1220,6 @@ describe('VpcBuilder', () => {
                 'Fn::Select': [1, { 'Fn::Cidr': ['10.0.0.0/16', 4, 8] }]
             });
 
-            // Should create new NAT Gateway
             expect(result.resources.FriggNATGateway).toBeDefined();
         });
 
@@ -1299,7 +1227,6 @@ describe('VpcBuilder', () => {
             const appDefinition = {
                 vpc: {
                     enable: true,
-                    // shareAcrossStages not specified - should default to true
                 },
             };
 
@@ -1309,7 +1236,6 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Should use discovered VPC by default (backwards compatibility)
             expect(result.vpcId).toBe('vpc-discovered');
             expect(result.resources.FriggVPC).toBeUndefined();
         });
@@ -1358,7 +1284,6 @@ describe('VpcBuilder', () => {
 
             const cidrs = vpcBuilder.generateSubnetCidrs('discover', discoveredResources);
 
-            // Should skip 240 and 241 (already taken), use 242-243 for private, 250-251 for public
             expect(cidrs.private1).toBe('172.31.242.0/24');
             expect(cidrs.private2).toBe('172.31.243.0/24');
             expect(cidrs.public1).toBe('172.31.250.0/24');  // Public range starts at 250
@@ -1376,7 +1301,6 @@ describe('VpcBuilder', () => {
 
             const cidrs = vpcBuilder.generateSubnetCidrs('discover', discoveredResources);
 
-            // Should use 241, 243 for private (filling gaps), 250, 251 for public
             expect(cidrs.private1).toBe('172.31.241.0/24');
             expect(cidrs.private2).toBe('172.31.243.0/24');
             expect(cidrs.public1).toBe('172.31.250.0/24');   // Public range starts at 250
@@ -1386,7 +1310,6 @@ describe('VpcBuilder', () => {
         it('should handle missing discoveredResources gracefully', () => {
             const cidrs = vpcBuilder.generateSubnetCidrs('discover', null);
 
-            // Should fallback to default CIDRs
             expect(cidrs.private1).toBe('172.31.240.0/24');
             expect(cidrs.private2).toBe('172.31.241.0/24');
         });
@@ -1396,7 +1319,6 @@ describe('VpcBuilder', () => {
 
             const cidrs = vpcBuilder.generateSubnetCidrs('discover', discoveredResources);
 
-            // Should fallback to default CIDRs
             expect(cidrs.private1).toBe('172.31.240.0/24');
             expect(cidrs.private2).toBe('172.31.241.0/24');
         });
@@ -1433,9 +1355,6 @@ describe('VpcBuilder', () => {
 
     describe('External VPC with stack-managed routing infrastructure pattern', () => {
         it('should correctly handle external VPC with NEW logical IDs (FriggPrivateRoute pattern)', async () => {
-            // This pattern occurs when VPC/subnets/NAT are external but routing (route tables,
-            // VPC endpoints, security groups) are managed by CloudFormation stack
-            // This tests the NEWER naming convention
             const appDefinition = {
                 vpc: { enable: true },
                 encryption: { fieldLevelEncryptionMethod: 'kms' },
@@ -1444,7 +1363,6 @@ describe('VpcBuilder', () => {
                 }
             };
             
-            // Discovery results from real-world production scenario (newer stack)
             const discoveredResources = {
                 fromCloudFormationStack: true,
                 stackName: 'test-production-stack',
@@ -1458,13 +1376,11 @@ describe('VpcBuilder', () => {
                     'FriggDynamoDBVPCEndpoint',  // NEW naming
                     'FriggKMSVPCEndpoint'  // NEW naming
                 ],
-                // Stack resources (from CloudFormation)
                 lambdaSecurityGroupId: 'sg-01002240c6a446202',
                 routeTableId: 'rtb-08af43bbf0775602d',
                 s3VpcEndpointId: 'vpce-0d1ecb2c53ce9b4b8',
                 dynamodbVpcEndpointId: 'vpce-0fb749b207f1020b0',
                 kmsVpcEndpointId: 'vpce-0e38c25155b86de22',
-                // External resources (discovered via queries)
                 defaultVpcId: 'vpc-0cd17c0e06cb28b28',
                 privateSubnetId1: 'subnet-034f6562dbbc16348',
                 privateSubnetId2: 'subnet-0b8be2b82aeb5cdec',
@@ -1473,18 +1389,13 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // === ASSERTIONS: Template Structure ===
-            
-            // 1. VPC should be external (not in template)
             expect(result.resources.FriggVPC).toBeUndefined();
             expect(result.vpcId).toBe('vpc-0cd17c0e06cb28b28');
             
-            // 2. Security Group MUST be in template (stack-managed)
             expect(result.resources.FriggLambdaSecurityGroup).toBeDefined();
             expect(result.resources.FriggLambdaSecurityGroup.Type).toBe('AWS::EC2::SecurityGroup');
             expect(result.vpcConfig.securityGroupIds).toEqual([{ Ref: 'FriggLambdaSecurityGroup' }]);
             
-            // 3. Subnets should be external (use hardcoded IDs, not in template)
             expect(result.resources.FriggPrivateSubnet1).toBeUndefined();
             expect(result.resources.FriggPrivateSubnet2).toBeUndefined();
             expect(result.vpcConfig.subnetIds).toEqual([
@@ -1492,20 +1403,16 @@ describe('VpcBuilder', () => {
                 'subnet-0b8be2b82aeb5cdec'
             ]);
             
-            // 4. NAT Gateway should be external (not in template)
             expect(result.resources.FriggNATGateway).toBeUndefined();
             expect(result.resources.FriggNATGatewayEIP).toBeUndefined();
             expect(result.natGatewayId).toBe('nat-022660c36a47e2d79');
             
-            // 5. Route table MUST be in template (stack-managed)
             expect(result.resources.FriggLambdaRouteTable).toBeDefined();
             expect(result.resources.FriggLambdaRouteTable.Type).toBe('AWS::EC2::RouteTable');
             
-            // 6. Route table associations MUST be in template
             expect(result.resources.FriggPrivateSubnet1RouteTableAssociation).toBeDefined();
             expect(result.resources.FriggPrivateSubnet2RouteTableAssociation).toBeDefined();
             
-            // 7. VPC Endpoints MUST be in template (stack-managed, prevents deletion)
             expect(result.resources.FriggS3VPCEndpoint).toBeDefined();
             expect(result.resources.FriggS3VPCEndpoint.Properties.VpcEndpointType).toBe('Gateway');
             
@@ -1515,15 +1422,11 @@ describe('VpcBuilder', () => {
             expect(result.resources.FriggKMSVPCEndpoint).toBeDefined();
             expect(result.resources.FriggKMSVPCEndpoint.Properties.VpcEndpointType).toBe('Interface');
             
-            // 8. VPC Endpoint Security Group needed for interface endpoints
             expect(result.resources.FriggVPCEndpointSecurityGroup).toBeDefined();
             
-            // === ASSERTIONS: Resource Count ===
             const resourceKeys = Object.keys(result.resources);
             const friggResources = resourceKeys.filter(k => k.startsWith('Frigg') || k.startsWith('VPC'));
             
-            // Should have routing infrastructure + endpoints + security groups
-            // NOT full VPC (no FriggVPC, FriggPrivateSubnet1/2, FriggNATGateway)
             expect(friggResources).toContain('FriggLambdaSecurityGroup');
             expect(friggResources).toContain('FriggLambdaRouteTable');
             expect(friggResources).toContain('FriggS3VPCEndpoint');
@@ -1535,9 +1438,6 @@ describe('VpcBuilder', () => {
         });
 
         it('should use OLD logical IDs for backwards compatibility (FriggNATRoute, VPCEndpointS3 pattern)', async () => {
-            // CRITICAL TEST: A real production stack uses OLD naming convention
-            // Stack currently has: FriggNATRoute, VPCEndpointS3, VPCEndpointDynamoDB
-            // We MUST use these same logical IDs to avoid AlreadyExists errors
             const appDefinition = {
                 vpc: { 
                     enable: true,
@@ -1554,7 +1454,6 @@ describe('VpcBuilder', () => {
                 }
             };
             
-            // Discovery results matching an actual production stack
             const discoveredResources = {
                 fromCloudFormationStack: true,
                 stackName: 'create-frigg-app-production',
@@ -1566,7 +1465,6 @@ describe('VpcBuilder', () => {
                     'VPCEndpointS3',  // OLD naming
                     'VPCEndpointDynamoDB'  // OLD naming
                 ],
-                // Structured discovery (what resolver needs)
                 _structured: {
                     stackManaged: [
                         { logicalId: 'FriggLambdaRouteTable', physicalId: 'rtb-08af43bbf0775602d', resourceType: 'AWS::EC2::RouteTable' },
@@ -1582,12 +1480,10 @@ describe('VpcBuilder', () => {
                         { physicalId: 'nat-05a536cbe7056325f', resourceType: 'AWS::EC2::NatGateway' }
                     ]
                 },
-                // Flat discovery (for backwards compatibility)
                 routeTableId: 'rtb-08af43bbf0775602d',
                 natRoute: 'rtb-08af43bbf0775602d|0.0.0.0/0',
                 s3VpcEndpointId: 'vpce-0352ceac2124c14be',
                 dynamodbVpcEndpointId: 'vpce-0b06c4f631199ea68',
-                // External resources
                 defaultVpcId: 'vpc-01cd124575c683a17',
                 defaultSecurityGroupId: 'sg-0c5e0d0e4a2f5efcf',
                 privateSubnetId1: 'subnet-0bbca02e9981df72c',
@@ -1597,14 +1493,9 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // CRITICAL: Must use OLD logical IDs to match existing stack
             expect(result.resources.FriggNATRoute).toBeDefined();
             expect(result.resources.FriggNATRoute.Type).toBe('AWS::EC2::Route');
             expect(result.resources.FriggPrivateRoute).toBeUndefined();  // Should NOT create new ID
-
-            // Subnet route-table association IDs are deliberately not asserted
-            // here: which IDs an existing stack should keep is unresolved (#714,
-            // see the skipped UpdateReplacePolicy test above).
 
             expect(result.resources.VPCEndpointS3).toBeDefined();
             expect(result.resources.VPCEndpointS3.Type).toBe('AWS::EC2::VPCEndpoint');
@@ -1614,12 +1505,10 @@ describe('VpcBuilder', () => {
             expect(result.resources.VPCEndpointDynamoDB.Type).toBe('AWS::EC2::VPCEndpoint');
             expect(result.resources.FriggDynamoDBVPCEndpoint).toBeUndefined();  // Should NOT create new ID
 
-            // Route table should still be created
             expect(result.resources.FriggLambdaRouteTable).toBeDefined();
         });
 
         it('should convert OLD logical IDs to structured discovery stackManaged array', () => {
-            // TDD test: Verify that VPCEndpointS3 in existingLogicalIds gets added to stackManaged
             const flatDiscovery = {
                 fromCloudFormationStack: true,
                 stackName: 'create-frigg-app-production',
@@ -1635,7 +1524,6 @@ describe('VpcBuilder', () => {
 
             const structured = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // CRITICAL: Old logical IDs should be in stackManaged array
             expect(structured.stackManaged).toContainEqual(
                 expect.objectContaining({
                     logicalId: 'VPCEndpointS3',
@@ -1674,7 +1562,6 @@ describe('VpcBuilder', () => {
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // Direct properties should be copied for resolver access
             expect(result.defaultVpcId).toBe('vpc-123');
             expect(result.defaultSecurityGroupId).toBe('sg-default-456');
             expect(result.lambdaSecurityGroupId).toBe('sg-lambda-789');
@@ -1711,15 +1598,12 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // VPC Endpoint SG should be created
             expect(result.resources.FriggVPCEndpointSecurityGroup).toBeDefined();
             
-            // CRITICAL: Should use external Lambda SG ID directly, NOT a CloudFormation Ref
             const ingressRule = result.resources.FriggVPCEndpointSecurityGroup.Properties.SecurityGroupIngress[0];
             expect(ingressRule.SourceSecurityGroupId).toBe('sg-default-456'); // Direct ID, not { Ref: 'FriggLambdaSecurityGroup' }
             expect(typeof ingressRule.SourceSecurityGroupId).toBe('string');
             
-            // Verify FriggLambdaSecurityGroup is NOT in the template
             expect(result.resources.FriggLambdaSecurityGroup).toBeUndefined();
         });
 
@@ -1742,14 +1626,11 @@ describe('VpcBuilder', () => {
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // VPC Endpoint SG should be created
             expect(result.resources.FriggVPCEndpointSecurityGroup).toBeDefined();
             
-            // Should use CloudFormation Ref when Lambda SG is in stack
             const ingressRule = result.resources.FriggVPCEndpointSecurityGroup.Properties.SecurityGroupIngress[0];
             expect(ingressRule.SourceSecurityGroupId).toEqual({ Ref: 'FriggLambdaSecurityGroup' });
             
-            // Verify FriggLambdaSecurityGroup IS in the template
             expect(result.resources.FriggLambdaSecurityGroup).toBeDefined();
         });
     });
@@ -1771,7 +1652,6 @@ describe('VpcBuilder', () => {
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // VPC endpoints should be in stackManaged (not external)
             expect(result.stackManaged).toContainEqual(
                 expect.objectContaining({
                     logicalId: 'FriggS3VPCEndpoint',
@@ -1794,7 +1674,6 @@ describe('VpcBuilder', () => {
                 })
             );
 
-            // Should NOT be in external array
             expect(result.external.some(r => r.physicalId === 'vpce-s3-stack')).toBe(false);
             expect(result.external.some(r => r.physicalId === 'vpce-ddb-stack')).toBe(false);
             expect(result.external.some(r => r.physicalId === 'vpce-kms-stack')).toBe(false);
@@ -1809,7 +1688,6 @@ describe('VpcBuilder', () => {
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // Should be in external (AWS discovery)
             expect(result.external).toContainEqual(
                 expect.objectContaining({
                     physicalId: 'vpce-s3-external',
@@ -1818,7 +1696,6 @@ describe('VpcBuilder', () => {
                 })
             );
 
-            // Should NOT be in stackManaged
             expect(result.stackManaged.some(r => r.physicalId === 'vpce-s3-external')).toBe(false);
         });
 
@@ -1826,7 +1703,6 @@ describe('VpcBuilder', () => {
             const appDefinition = {
                 vpc: { enable: true },
                 encryption: { fieldLevelEncryptionMethod: 'kms' },
-                // The DynamoDB gateway endpoint is opt-in since 37a354e8
                 database: { dynamodb: { enable: true } },
             };
             
@@ -1837,23 +1713,19 @@ describe('VpcBuilder', () => {
                     'FriggS3VPCEndpoint',      // In stack
                     'FriggDynamoDBVPCEndpoint', // In stack
                     'FriggKMSVPCEndpoint'       // In stack
-                    // SecretsManager and SQS NOT in stack (were deleted)
                 ],
                 defaultVpcId: 'vpc-123',
                 privateSubnetId1: 'subnet-1',
                 privateSubnetId2: 'subnet-2',
                 lambdaSecurityGroupId: 'sg-123',
                 routeTableId: 'rtb-123',
-                // Endpoints in stack
                 s3VpcEndpointId: 'vpce-s3-existing',
                 dynamodbVpcEndpointId: 'vpce-ddb-existing',
                 kmsVpcEndpointId: 'vpce-kms-existing'
-                // secretsManagerVpcEndpointId and sqsVpcEndpointId NOT present
             };
 
             const result = await vpcBuilder.build(appDefinition, discoveredResources);
 
-            // Existing endpoints MUST be in template (re-added)
             expect(result.resources.FriggS3VPCEndpoint).toBeDefined();
             expect(result.resources.FriggS3VPCEndpoint.Properties.VpcId).toBe('vpc-123');
             
@@ -1863,11 +1735,9 @@ describe('VpcBuilder', () => {
             expect(result.resources.FriggKMSVPCEndpoint).toBeDefined();
             expect(result.resources.FriggKMSVPCEndpoint.Properties.VpcId).toBe('vpc-123');
 
-            // Missing endpoints should also be created
             expect(result.resources.FriggSecretsManagerVPCEndpoint).toBeDefined();
             expect(result.resources.FriggSQSVPCEndpoint).toBeDefined();
             
-            // VPC Endpoint Security Group should be created
             expect(result.resources.FriggVPCEndpointSecurityGroup).toBeDefined();
         });
     });
@@ -1878,7 +1748,6 @@ describe('VpcBuilder', () => {
                 fromCloudFormationStack: true,
                 stackName: 'test-stack',
                 existingLogicalIds: ['FriggLambdaRouteTable', 'FriggLambdaSecurityGroup'],
-                // VPC ID was extracted from security group query (NOT a stack resource)
                 defaultVpcId: 'vpc-extracted-from-sg',
                 lambdaSecurityGroupId: 'sg-123',
                 routeTableId: 'rtb-123'
@@ -1886,13 +1755,11 @@ describe('VpcBuilder', () => {
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // VPC should be in external array (discovered via query, not in stack)
             const vpcExternal = result.external.find(r => r.resourceType === 'AWS::EC2::VPC');
             expect(vpcExternal).toBeDefined();
             expect(vpcExternal.physicalId).toBe('vpc-extracted-from-sg');
             expect(vpcExternal.source).toBe('cloudformation-query');
 
-            // Security group SHOULD be in stackManaged (is in stack)
             const sgStack = result.stackManaged.find(r => r.logicalId === 'FriggLambdaSecurityGroup');
             expect(sgStack).toBeDefined();
             expect(sgStack.physicalId).toBe('sg-123');
@@ -1904,14 +1771,12 @@ describe('VpcBuilder', () => {
                 stackName: 'test-stack',
                 existingLogicalIds: ['FriggLambdaRouteTable'],
                 routeTableId: 'rtb-123',
-                // Subnets extracted from route table associations (NOT stack resources)
                 privateSubnetId1: 'subnet-1',
                 privateSubnetId2: 'subnet-2'
             };
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // Subnets should be in external array
             const subnet1 = result.external.find(r => r.physicalId === 'subnet-1');
             const subnet2 = result.external.find(r => r.physicalId === 'subnet-2');
             
@@ -1930,13 +1795,11 @@ describe('VpcBuilder', () => {
                 stackName: 'test-stack',
                 existingLogicalIds: ['FriggLambdaRouteTable', 'FriggPrivateRoute'],
                 routeTableId: 'rtb-123',
-                // NAT Gateway extracted from route table routes (NOT a stack resource)
                 existingNatGatewayId: 'nat-extracted'
             };
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // NAT should be in external array
             const natExternal = result.external.find(r => r.resourceType === 'AWS::EC2::NatGateway');
             expect(natExternal).toBeDefined();
             expect(natExternal.physicalId).toBe('nat-extracted');
@@ -1948,18 +1811,15 @@ describe('VpcBuilder', () => {
                 fromCloudFormationStack: true,
                 stackName: 'test-stack',
                 existingLogicalIds: ['FriggVPC', 'FriggPrivateSubnet1'],
-                // These ARE in the stack
                 defaultVpcId: 'vpc-in-stack',
                 privateSubnetId1: 'subnet-in-stack'
             };
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // Should be in stackManaged, NOT external
             expect(result.stackManaged.some(r => r.logicalId === 'FriggVPC')).toBe(true);
             expect(result.stackManaged.some(r => r.logicalId === 'FriggPrivateSubnet1')).toBe(true);
             
-            // Should NOT be in external
             expect(result.external.some(r => r.physicalId === 'vpc-in-stack')).toBe(false);
             expect(result.external.some(r => r.physicalId === 'subnet-in-stack')).toBe(false);
         });
@@ -1978,11 +1838,9 @@ describe('VpcBuilder', () => {
                     'FriggDynamoDBVPCEndpoint',
                     'FriggKMSVPCEndpoint'
                 ],
-                // Stack resources
                 lambdaSecurityGroupId: 'sg-stack-123',
                 routeTableId: 'rtb-stack-456',
                 s3VpcEndpointId: 'vpce-s3-stack',
-                // External resources (discovered via queries)
                 defaultVpcId: 'vpc-external-123',
                 privateSubnetId1: 'subnet-external-1',
                 privateSubnetId2: 'subnet-external-2',
@@ -1991,7 +1849,6 @@ describe('VpcBuilder', () => {
 
             const result = vpcBuilder.convertFlatDiscoveryToStructured(flatDiscovery);
 
-            // Stack resources should be in stackManaged
             expect(result.stackManaged).toEqual(
                 expect.arrayContaining([
                     expect.objectContaining({ logicalId: 'FriggLambdaSecurityGroup', physicalId: 'sg-stack-123' }),
@@ -2000,7 +1857,6 @@ describe('VpcBuilder', () => {
                 ])
             );
 
-            // External resources should be in external array
             expect(result.external).toEqual(
                 expect.arrayContaining([
                     expect.objectContaining({ physicalId: 'vpc-external-123', resourceType: 'AWS::EC2::VPC', source: 'cloudformation-query' }),

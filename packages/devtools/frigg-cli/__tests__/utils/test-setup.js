@@ -3,14 +3,12 @@
  * This file is executed before each test file
  */
 
-// Store original environment
 const originalEnv = process.env;
 const originalConsole = { ...console };
 // Store original process methods (not entire object due to read-only properties)
 const originalProcessExit = process.exit;
 const originalProcessCwd = process.cwd;
 
-// Mock console to prevent noisy output during tests
 global.console = {
   ...console,
   log: jest.fn(),
@@ -20,7 +18,6 @@ global.console = {
   debug: jest.fn()
 };
 
-// Set up test environment variables
 process.env = {
   ...originalEnv,
   NODE_ENV: 'test',
@@ -29,24 +26,17 @@ process.env = {
   CI: 'true'
 };
 
-// Global setup before each test
 beforeEach(() => {
-  // Clear all mocks
   jest.clearAllMocks();
   
-  // Reset timers
   jest.clearAllTimers();
   
-  // Reset modules
   jest.resetModules();
 
-  // Mock process.exit to prevent actual exit
   process.exit = jest.fn();
 
-  // Mock process.cwd to return predictable path
   process.cwd = jest.fn().mockReturnValue('/mock/cwd');
   
-  // Reset console mocks
   global.console.log.mockClear();
   global.console.info.mockClear();
   global.console.warn.mockClear();
@@ -54,36 +44,26 @@ beforeEach(() => {
   global.console.debug.mockClear();
 });
 
-// Global cleanup after each test
 afterEach(() => {
-  // Restore environment
   process.env = { ...originalEnv };
 
-  // Restore process methods
   process.exit = originalProcessExit;
   process.cwd = originalProcessCwd;
 
-  // Clear any remaining timers
   jest.clearAllTimers();
 
-  // Unmock all modules
   jest.restoreAllMocks();
 });
 
-// Global teardown after all tests
 afterAll(() => {
-  // Restore original environment completely
   process.env = originalEnv;
 
-  // Restore original console
   global.console = originalConsole;
 
-  // Restore original process methods
   process.exit = originalProcessExit;
   process.cwd = originalProcessCwd;
 });
 
-// Custom matchers for CLI testing
 expect.extend({
   toBeValidExitCode(received) {
     const validCodes = [0, 1, 2];
@@ -161,7 +141,6 @@ expect.extend({
   }
 });
 
-// Helper functions available in all tests
 global.TestHelpers = {
   /**
    * Create a temporary directory for tests
@@ -269,19 +248,15 @@ global.TestHelpers = {
   }
 };
 
-// Global timeout for all tests
 jest.setTimeout(30000);
 
-// Suppress specific warnings during tests
 // Note: console.warn is already mocked above, so we keep the mock
 // and just suppress certain warnings in the implementation
 const originalWarnMock = global.console.warn;
 global.console.warn = jest.fn((...args) => {
-  // Suppress specific warnings that are expected during testing
   const message = args.join(' ');
   if (message.includes('ExperimentalWarning') ||
       message.includes('DeprecationWarning')) {
     return;
   }
-  // Still track the call in the mock
 });

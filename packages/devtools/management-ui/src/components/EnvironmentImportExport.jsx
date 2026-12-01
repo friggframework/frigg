@@ -3,11 +3,11 @@ import api from '../services/api'
 
 const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) => {
   const [importData, setImportData] = useState('')
-  const [importFormat, setImportFormat] = useState('env') // env, json
+  const [importFormat, setImportFormat] = useState('env')
   const [importPreview, setImportPreview] = useState(null)
   const [importErrors, setImportErrors] = useState([])
   const [exportOptions, setExportOptions] = useState({
-    format: 'env', // env, json
+    format: 'env',
     excludeSecrets: false,
     includeDescriptions: true
   })
@@ -15,14 +15,12 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
   const [dragActive, setDragActive] = useState(false)
   const fileInputRef = useRef(null)
 
-  // Parse import data
   const parseImportData = (data, format) => {
     const errors = []
     const variables = []
 
     try {
       if (format === 'json') {
-        // Parse JSON format
         const parsed = typeof data === 'string' ? JSON.parse(data) : data
         
         if (typeof parsed !== 'object') {
@@ -43,35 +41,29 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
           })
         })
       } else {
-        // Parse .env format
         const lines = data.split('\n')
         let currentDescription = ''
 
         lines.forEach((line, index) => {
           const trimmed = line.trim()
 
-          // Skip empty lines
           if (!trimmed) return
 
-          // Handle comments
           if (trimmed.startsWith('#')) {
             currentDescription = trimmed.substring(1).trim()
             return
           }
 
-          // Parse variable
           const equalIndex = trimmed.indexOf('=')
           if (equalIndex > 0) {
             const key = trimmed.substring(0, equalIndex).trim()
             let value = trimmed.substring(equalIndex + 1).trim()
 
-            // Remove quotes if present
             if ((value.startsWith('"') && value.endsWith('"')) || 
                 (value.startsWith("'") && value.endsWith("'"))) {
               value = value.slice(1, -1)
             }
 
-            // Validate key format
             if (!/^[A-Z_][A-Z0-9_]*$/i.test(key)) {
               errors.push({
                 line: index + 1,
@@ -104,13 +96,11 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
     return { variables, errors }
   }
 
-  // Check if variable is sensitive
   const isSecretVariable = (key) => {
     const patterns = ['PASSWORD', 'SECRET', 'KEY', 'TOKEN', 'PRIVATE', 'CREDENTIAL']
     return patterns.some(pattern => key.toUpperCase().includes(pattern))
   }
 
-  // Handle file drop
   const handleDrop = (e) => {
     e.preventDefault()
     e.stopPropagation()
@@ -122,7 +112,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
     }
   }
 
-  // Handle file select
   const handleFileSelect = (file) => {
     const reader = new FileReader()
     
@@ -130,11 +119,9 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
       const content = e.target.result
       setImportData(content)
       
-      // Auto-detect format
       const detectedFormat = file.name.endsWith('.json') ? 'json' : 'env'
       setImportFormat(detectedFormat)
       
-      // Generate preview
       const { variables, errors } = parseImportData(content, detectedFormat)
       setImportPreview(variables)
       setImportErrors(errors)
@@ -143,7 +130,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
     reader.readAsText(file)
   }
 
-  // Handle manual input change
   const handleImportDataChange = (e) => {
     const data = e.target.value
     setImportData(data)
@@ -158,7 +144,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
     }
   }
 
-  // Perform import
   const handleImport = async () => {
     if (!importPreview || importPreview.length === 0) return
 
@@ -177,7 +162,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
         })
       }
 
-      // Reset form
       setImportData('')
       setImportPreview(null)
       setImportErrors([])
@@ -189,7 +173,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
     }
   }
 
-  // Perform export
   const handleExport = async () => {
     try {
       const params = new URLSearchParams({
@@ -202,7 +185,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
         { responseType: 'blob' }
       )
 
-      // Create download link
       const url = window.URL.createObjectURL(new Blob([response.data]))
       const link = document.createElement('a')
       link.href = url
@@ -236,7 +218,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
         </div>
 
         <div className="p-4">
-          {/* Format Selection */}
           <div className="mb-4">
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Import Format
@@ -265,7 +246,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
             </div>
           </div>
 
-          {/* File Drop Zone */}
           <div
             onDrop={handleDrop}
             onDragOver={(e) => { e.preventDefault(); setDragActive(true) }}
@@ -298,7 +278,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
             />
           </div>
 
-          {/* Manual Input */}
           <div className="mb-4">
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Or paste content directly:
@@ -314,7 +293,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
             />
           </div>
 
-          {/* Import Errors */}
           {importErrors.length > 0 && (
             <div className="mb-4 bg-red-50 border border-red-200 rounded p-3">
               <h4 className="text-sm font-medium text-red-800 mb-2">Import Errors:</h4>
@@ -328,7 +306,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
             </div>
           )}
 
-          {/* Import Preview */}
           {importPreview && importPreview.length > 0 && (
             <div className="mb-4">
               <h4 className="text-sm font-medium text-gray-700 mb-2">
@@ -357,7 +334,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
             </div>
           )}
 
-          {/* Import Button */}
           <button
             onClick={handleImport}
             disabled={!importPreview || importPreview.length === 0 || importErrors.length > 0 || isImporting}
@@ -372,7 +348,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
         </div>
       </div>
 
-      {/* Export Section */}
       <div className="bg-white rounded-lg shadow">
         <div className="p-4 border-b border-gray-200">
           <h3 className="text-lg font-medium text-gray-900">Export Variables</h3>
@@ -382,7 +357,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
         </div>
 
         <div className="p-4">
-          {/* Export Options */}
           <div className="space-y-4 mb-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -435,7 +409,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
             )}
           </div>
 
-          {/* Export Info */}
           <div className="bg-blue-50 border border-blue-200 rounded p-3 mb-4">
             <div className="flex">
               <svg className="h-5 w-5 text-blue-400 mr-2" fill="currentColor" viewBox="0 0 20 20">
@@ -453,7 +426,6 @@ const EnvironmentImportExport = ({ environment = 'local', onImport, onExport }) 
             </div>
           </div>
 
-          {/* Export Button */}
           <button
             onClick={handleExport}
             className="w-full py-2 px-4 bg-green-600 text-white rounded font-medium hover:bg-green-700"

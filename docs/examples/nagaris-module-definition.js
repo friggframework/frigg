@@ -44,7 +44,6 @@ class NagarisDefinition extends IntegrationBase {
      */
     static async getAuthRequirementsForStep(step = 1) {
         if (step === 1) {
-            // Step 1: Email input
             return {
                 type: 'email',
                 data: {
@@ -74,7 +73,6 @@ class NagarisDefinition extends IntegrationBase {
         }
 
         if (step === 2) {
-            // Step 2: OTP verification
             return {
                 type: 'otp',
                 data: {
@@ -129,19 +127,15 @@ class NagarisDefinition extends IntegrationBase {
      */
     static async processAuthorizationStep(api, step, stepData, sessionData = {}) {
         if (step === 1) {
-            // Step 1: Request OTP via email
             const { email } = stepData;
 
-            // Validate email format
             if (!email || !email.includes('@')) {
                 throw new Error('Valid email address is required');
             }
 
             try {
-                // Call Nagaris API to send OTP
                 await api.requestEmailLogin(email);
 
-                // Return data for next step
                 return {
                     nextStep: 2,
                     stepData: { email }, // Store email for step 2
@@ -153,19 +147,15 @@ class NagarisDefinition extends IntegrationBase {
         }
 
         if (step === 2) {
-            // Step 2: Verify OTP and complete authentication
             const { email, otp } = stepData;
 
-            // Validate OTP format
             if (!otp || !/^\d{6}$/.test(otp)) {
                 throw new Error('Verification code must be exactly 6 digits');
             }
 
             try {
-                // Verify OTP with Nagaris API
                 const authResponse = await api.verifyOtp(email, otp);
 
-                // Validate response structure
                 if (!authResponse.access || !authResponse.user) {
                     throw new Error('Invalid authentication response from Nagaris');
                 }
@@ -182,7 +172,6 @@ class NagarisDefinition extends IntegrationBase {
                     }
                 };
             } catch (error) {
-                // Provide user-friendly error messages
                 if (error.message.includes('invalid') || error.message.includes('expired')) {
                     throw new Error('Invalid or expired verification code. Please try again.');
                 }
@@ -205,7 +194,6 @@ class NagarisDefinition extends IntegrationBase {
         });
 
         try {
-            // Test by fetching current user
             const user = await api.getCurrentUser();
             return !!user.id;
         } catch (error) {
@@ -248,7 +236,6 @@ class NagarisDefinition extends IntegrationBase {
      * @returns {Promise<Object>}
      */
     static async getAuthorizationRequirements() {
-        // Fallback to step 1 requirements
         return this.getAuthRequirementsForStep(1);
     }
 }

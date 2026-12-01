@@ -27,10 +27,6 @@ function generateIAMCloudFormation(options = {}) {
 
     const deploymentUserName = userPrefix;
 
-    // Features are already analyzed by caller (use getFeatureSummary to extract features from appDefinition)
-    // Expected features: { vpc, kms, ssm, websockets }
-
-    // Build the CloudFormation template
     const template = {
         AWSTemplateFormatVersion: '2010-09-09',
         Description: `IAM roles and policies for ${appName} application deployment pipeline`,
@@ -109,7 +105,6 @@ function generateIAMCloudFormation(options = {}) {
         Resources: {},
     };
 
-    // Add IAM User
     template.Resources.FriggDeploymentUser = {
         Type: 'AWS::IAM::User',
         Properties: {
@@ -121,7 +116,6 @@ function generateIAMCloudFormation(options = {}) {
         },
     };
 
-    // Conditionally add feature-specific policies
     if (features.vpc) {
         template.Resources.FriggDeploymentUser.Properties.ManagedPolicyArns.push(
             {
@@ -156,7 +150,6 @@ function generateIAMCloudFormation(options = {}) {
         );
     }
 
-    // Add Access Key
     template.Resources.FriggDeploymentAccessKey = {
         Type: 'AWS::IAM::AccessKey',
         Properties: {
@@ -164,7 +157,6 @@ function generateIAMCloudFormation(options = {}) {
         },
     };
 
-    // Add Discovery Policy (always needed)
     template.Resources.FriggDiscoveryPolicy = {
         Type: 'AWS::IAM::ManagedPolicy',
         Properties: {
@@ -195,9 +187,7 @@ function generateIAMCloudFormation(options = {}) {
         },
     };
 
-    // Add Core Deployment Policy (always needed)
     const coreActions = [
-        // CloudFormation permissions
         'cloudformation:CreateStack',
         'cloudformation:UpdateStack',
         'cloudformation:DeleteStack',
@@ -213,7 +203,6 @@ function generateIAMCloudFormation(options = {}) {
         'cloudformation:ExecuteChangeSet',
         'cloudformation:ValidateTemplate',
 
-        // Lambda permissions
         'lambda:CreateFunction',
         'lambda:UpdateFunctionCode',
         'lambda:UpdateFunctionConfiguration',
@@ -236,7 +225,6 @@ function generateIAMCloudFormation(options = {}) {
         'lambda:UntagResource',
         'lambda:ListVersionsByFunction',
 
-        // IAM permissions
         'iam:CreateRole',
         'iam:DeleteRole',
         'iam:GetRole',
@@ -250,7 +238,6 @@ function generateIAMCloudFormation(options = {}) {
         'iam:UntagRole',
         'iam:ListPolicyVersions',
 
-        // S3 permissions
         's3:CreateBucket',
         's3:PutObject',
         's3:GetObject',
@@ -261,7 +248,6 @@ function generateIAMCloudFormation(options = {}) {
         's3:GetBucketLocation',
         's3:ListBucket',
 
-        // SQS permissions
         'sqs:CreateQueue',
         'sqs:DeleteQueue',
         'sqs:GetQueueAttributes',
@@ -270,7 +256,6 @@ function generateIAMCloudFormation(options = {}) {
         'sqs:TagQueue',
         'sqs:UntagQueue',
 
-        // SNS permissions
         'sns:CreateTopic',
         'sns:DeleteTopic',
         'sns:GetTopicAttributes',
@@ -281,7 +266,6 @@ function generateIAMCloudFormation(options = {}) {
         'sns:TagResource',
         'sns:UntagResource',
 
-        // CloudWatch and Logs permissions
         'cloudwatch:PutMetricAlarm',
         'cloudwatch:DeleteAlarms',
         'cloudwatch:DescribeAlarms',
@@ -294,7 +278,6 @@ function generateIAMCloudFormation(options = {}) {
         'logs:PutLogEvents',
         'logs:PutRetentionPolicy',
 
-        // API Gateway permissions
         'apigateway:POST',
         'apigateway:PUT',
         'apigateway:DELETE',
@@ -588,7 +571,6 @@ function generateIAMCloudFormation(options = {}) {
         },
     };
 
-    // Add feature-specific policies only if needed
     if (features.vpc) {
         template.Resources.FriggVPCPolicy = {
             Type: 'AWS::IAM::ManagedPolicy',
@@ -737,8 +719,6 @@ function generateIAMCloudFormation(options = {}) {
                             ],
                         },
                         {
-                            // SecureString offload: SSM performs the KMS encrypt/decrypt
-                            // on the caller's behalf, so the grant is scoped to ViaService ssm.*
                             Sid: 'FriggSSMParameterKMSEncryption',
                             Effect: 'Allow',
                             Action: [
@@ -755,9 +735,6 @@ function generateIAMCloudFormation(options = {}) {
                                       },
                                   ],
                             Condition: {
-                                // StringLike: kms:ViaService is regional
-                                // (ssm.us-east-1.amazonaws.com), so the wildcard
-                                // must be matched, not compared literally.
                                 StringLike: {
                                     'kms:ViaService': [
                                         'ssm.*.amazonaws.com',
@@ -771,7 +748,6 @@ function generateIAMCloudFormation(options = {}) {
         };
     }
 
-    // Add Secrets Manager for credentials
     template.Resources.FriggDeploymentCredentials = {
         Type: 'AWS::SecretsManager::Secret',
         Properties: {
@@ -787,7 +763,6 @@ function generateIAMCloudFormation(options = {}) {
         },
     };
 
-    // Add Outputs
     template.Outputs = {
         DeploymentUserArn: {
             Description: 'ARN of the Frigg deployment user',
@@ -821,7 +796,6 @@ function generateIAMCloudFormation(options = {}) {
 
     expandResourceNamePatterns(template, serviceName);
 
-    // Convert to YAML
     return convertToYAML(template);
 }
 
@@ -894,7 +868,7 @@ function convertToYAML(obj) {
  */
 function getFeatureSummary(appDefinition) {
     const features = {
-        core: true, // Always enabled
+        core: true,
         vpc: appDefinition.vpc?.enable === true,
         kms: appDefinition.encryption?.fieldLevelEncryptionMethod === 'kms',
         ssm: appDefinition.ssm?.enable === true,

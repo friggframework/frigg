@@ -30,7 +30,6 @@ describe('FieldEncryptionService', () => {
             }),
         };
 
-        // Mock Schema Registry
         mockSchema = {
             getEncryptedFields: jest.fn().mockImplementation((modelName) => {
                 const schemas = {
@@ -194,7 +193,7 @@ describe('FieldEncryptionService', () => {
             expect(result.data.refresh_token).toBe(
                 encValue('refresh456')
             );
-            expect(result.data.other).toBe('public'); // Not encrypted
+            expect(result.data.other).toBe('public');
         });
 
         it('should encrypt top-level fields', async () => {
@@ -209,7 +208,7 @@ describe('FieldEncryptionService', () => {
             expect(result.hashword).toBe(
                 encValue('password_hash')
             );
-            expect(result.id).toBe('123'); // Not encrypted
+            expect(result.id).toBe('123');
         });
 
         it('should handle models without encrypted fields', async () => {
@@ -289,8 +288,6 @@ describe('FieldEncryptionService', () => {
         });
 
         it('should properly encrypt object/JSON values (IntegrationMapping.mapping)', async () => {
-            // This test demonstrates the bug: objects are converted to "[object Object]"
-            // Expected behavior: object should be JSON.stringify'd before encryption
             const mappingObject = {
                 action: 'upload',
                 formData: {
@@ -311,20 +308,16 @@ describe('FieldEncryptionService', () => {
 
             const encrypted = await service.encryptFields('IntegrationMapping', document);
 
-            // The cryptor should receive JSON string, not "[object Object]"
             expect(mockCryptor.encrypt).toHaveBeenCalledWith(
                 JSON.stringify(mappingObject)
             );
 
-            // The encrypted value should be the JSON string encrypted
             expect(encrypted.mapping).toBe(
                 encValue(mappingObject)
             );
 
-            // Now decrypt and verify object is restored
             const decrypted = await service.decryptFields('IntegrationMapping', encrypted);
 
-            // After decryption, the object should be fully restored
             expect(decrypted.mapping).toEqual(mappingObject);
             expect(decrypted.mapping.action).toBe('upload');
             expect(decrypted.mapping.formData.attachments).toEqual(['att-1', 'att-2']);
@@ -380,7 +373,7 @@ describe('FieldEncryptionService', () => {
             );
             expect(result.data.access_token).toBe('secret123');
             expect(result.data.refresh_token).toBe('refresh456');
-            expect(result.data.other).toBe('public'); // Not decrypted
+            expect(result.data.other).toBe('public');
         });
 
         it('should decrypt top-level fields', async () => {
@@ -574,8 +567,8 @@ describe('FieldEncryptionService', () => {
         });
 
         it('should handle null/undefined gracefully', () => {
-            service._setNestedValue(null, 'path', 'value'); // Should not throw
-            service._setNestedValue({}, null, 'value'); // Should not throw
+            service._setNestedValue(null, 'path', 'value');
+            service._setNestedValue({}, null, 'value');
         });
     });
 

@@ -27,300 +27,237 @@ const PropertyMutability = require('../value-objects/property-mutability');
  * - Nested: 'VpcConfig.SubnetIds'
  */
 const PROPERTY_MUTABILITY_CONFIG = {
-    //
-    // AWS::EC2::* Resources
-    //
-
     'AWS::EC2::VPC': {
-        // Immutable properties
-        'CidrBlock': PropertyMutability.IMMUTABLE, // Replacement required
-        'InstanceTenancy': PropertyMutability.IMMUTABLE, // Replacement required
+        'CidrBlock': PropertyMutability.IMMUTABLE,
+        'InstanceTenancy': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'EnableDnsSupport': PropertyMutability.MUTABLE, // No interruption
-        'EnableDnsHostnames': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'EnableDnsSupport': PropertyMutability.MUTABLE,
+        'EnableDnsHostnames': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
     },
 
     'AWS::EC2::Subnet': {
-        // Immutable properties
-        'VpcId': PropertyMutability.IMMUTABLE, // Replacement required
-        'CidrBlock': PropertyMutability.IMMUTABLE, // Replacement required
-        'AvailabilityZone': PropertyMutability.IMMUTABLE, // Replacement required
-        'AvailabilityZoneId': PropertyMutability.IMMUTABLE, // Replacement required
-        'Ipv4IpamPoolId': PropertyMutability.IMMUTABLE, // Replacement required
-        'Ipv4NetmaskLength': PropertyMutability.IMMUTABLE, // Replacement required
-        'Ipv6IpamPoolId': PropertyMutability.IMMUTABLE, // Replacement required
-        'Ipv6Native': PropertyMutability.IMMUTABLE, // Replacement required
-        'Ipv6NetmaskLength': PropertyMutability.IMMUTABLE, // Replacement required
-        'OutpostArn': PropertyMutability.IMMUTABLE, // Replacement required
+        'VpcId': PropertyMutability.IMMUTABLE,
+        'CidrBlock': PropertyMutability.IMMUTABLE,
+        'AvailabilityZone': PropertyMutability.IMMUTABLE,
+        'AvailabilityZoneId': PropertyMutability.IMMUTABLE,
+        'Ipv4IpamPoolId': PropertyMutability.IMMUTABLE,
+        'Ipv4NetmaskLength': PropertyMutability.IMMUTABLE,
+        'Ipv6IpamPoolId': PropertyMutability.IMMUTABLE,
+        'Ipv6Native': PropertyMutability.IMMUTABLE,
+        'Ipv6NetmaskLength': PropertyMutability.IMMUTABLE,
+        'OutpostArn': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'AssignIpv6AddressOnCreation': PropertyMutability.MUTABLE, // No interruption
-        'EnableDns64': PropertyMutability.MUTABLE, // No interruption
-        'EnableLniAtDeviceIndex': PropertyMutability.MUTABLE, // No interruption
+        'AssignIpv6AddressOnCreation': PropertyMutability.MUTABLE,
+        'EnableDns64': PropertyMutability.MUTABLE,
+        'EnableLniAtDeviceIndex': PropertyMutability.MUTABLE,
         'Ipv6CidrBlock': PropertyMutability.MUTABLE, // Some interruptions
-        'MapPublicIpOnLaunch': PropertyMutability.MUTABLE, // No interruption
-        'PrivateDnsNameOptionsOnLaunch': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'MapPublicIpOnLaunch': PropertyMutability.MUTABLE,
+        'PrivateDnsNameOptionsOnLaunch': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
     },
 
     'AWS::EC2::SecurityGroup': {
-        // Immutable properties
-        'VpcId': PropertyMutability.IMMUTABLE, // Replacement required
-        'GroupName': PropertyMutability.IMMUTABLE, // Replacement required
+        'VpcId': PropertyMutability.IMMUTABLE,
+        'GroupName': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'GroupDescription': PropertyMutability.MUTABLE, // No interruption
-        'SecurityGroupIngress': PropertyMutability.MUTABLE, // No interruption
-        'SecurityGroupEgress': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'GroupDescription': PropertyMutability.MUTABLE,
+        'SecurityGroupIngress': PropertyMutability.MUTABLE,
+        'SecurityGroupEgress': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
     },
 
     'AWS::EC2::RouteTable': {
-        // Immutable properties
-        'VpcId': PropertyMutability.IMMUTABLE, // Replacement required
+        'VpcId': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'Tags': PropertyMutability.MUTABLE,
     },
 
     'AWS::EC2::Instance': {
-        // Immutable properties
-        'ImageId': PropertyMutability.IMMUTABLE, // Replacement required
-        'InstanceType': PropertyMutability.IMMUTABLE, // Replacement required
-        'KeyName': PropertyMutability.IMMUTABLE, // Replacement required
-        'AvailabilityZone': PropertyMutability.IMMUTABLE, // Replacement required
-        'PlacementGroupName': PropertyMutability.IMMUTABLE, // Replacement required
-        'PrivateIpAddress': PropertyMutability.IMMUTABLE, // Replacement required
-        'SubnetId': PropertyMutability.IMMUTABLE, // Replacement required
+        'ImageId': PropertyMutability.IMMUTABLE,
+        'InstanceType': PropertyMutability.IMMUTABLE,
+        'KeyName': PropertyMutability.IMMUTABLE,
+        'AvailabilityZone': PropertyMutability.IMMUTABLE,
+        'PlacementGroupName': PropertyMutability.IMMUTABLE,
+        'PrivateIpAddress': PropertyMutability.IMMUTABLE,
+        'SubnetId': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
         'SecurityGroupIds': PropertyMutability.MUTABLE, // No interruption (VPC instances)
-        'SecurityGroups': PropertyMutability.MUTABLE, // No interruption
+        'SecurityGroups': PropertyMutability.MUTABLE,
         'UserData': PropertyMutability.MUTABLE, // Some interruptions
-        'IamInstanceProfile': PropertyMutability.MUTABLE, // No interruption
-        'Monitoring': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
-        'DisableApiTermination': PropertyMutability.MUTABLE, // No interruption
+        'IamInstanceProfile': PropertyMutability.MUTABLE,
+        'Monitoring': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
+        'DisableApiTermination': PropertyMutability.MUTABLE,
         'EbsOptimized': PropertyMutability.MUTABLE, // Some interruptions
     },
 
-    //
-    // AWS::Lambda::* Resources
-    //
-
     'AWS::Lambda::Function': {
-        // Immutable properties
-        'FunctionName': PropertyMutability.IMMUTABLE, // Replacement required
+        'FunctionName': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'Code': PropertyMutability.MUTABLE, // No interruption
-        'Runtime': PropertyMutability.MUTABLE, // No interruption
-        'Handler': PropertyMutability.MUTABLE, // No interruption
-        'Role': PropertyMutability.MUTABLE, // No interruption
-        'Description': PropertyMutability.MUTABLE, // No interruption
-        'Timeout': PropertyMutability.MUTABLE, // No interruption
-        'MemorySize': PropertyMutability.MUTABLE, // No interruption
-        'Environment': PropertyMutability.MUTABLE, // No interruption
-        'Environment.Variables': PropertyMutability.MUTABLE, // No interruption
-        'VpcConfig': PropertyMutability.MUTABLE, // No interruption
-        'VpcConfig.SubnetIds': PropertyMutability.MUTABLE, // No interruption
-        'VpcConfig.SecurityGroupIds': PropertyMutability.MUTABLE, // No interruption
-        'VpcConfig.Ipv6AllowedForDualStack': PropertyMutability.MUTABLE, // No interruption
-        'DeadLetterConfig': PropertyMutability.MUTABLE, // No interruption
-        'TracingConfig': PropertyMutability.MUTABLE, // No interruption
-        'KMSKeyArn': PropertyMutability.MUTABLE, // No interruption
-        'Layers': PropertyMutability.MUTABLE, // No interruption
-        'ReservedConcurrentExecutions': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
-        'FileSystemConfigs': PropertyMutability.MUTABLE, // No interruption
-        'Architectures': PropertyMutability.MUTABLE, // No interruption
-        'EphemeralStorage': PropertyMutability.MUTABLE, // No interruption
-        'SnapStart': PropertyMutability.MUTABLE, // No interruption
-        'RuntimeManagementConfig': PropertyMutability.MUTABLE, // No interruption
-        'LoggingConfig': PropertyMutability.MUTABLE, // No interruption
+        'Code': PropertyMutability.MUTABLE,
+        'Runtime': PropertyMutability.MUTABLE,
+        'Handler': PropertyMutability.MUTABLE,
+        'Role': PropertyMutability.MUTABLE,
+        'Description': PropertyMutability.MUTABLE,
+        'Timeout': PropertyMutability.MUTABLE,
+        'MemorySize': PropertyMutability.MUTABLE,
+        'Environment': PropertyMutability.MUTABLE,
+        'Environment.Variables': PropertyMutability.MUTABLE,
+        'VpcConfig': PropertyMutability.MUTABLE,
+        'VpcConfig.SubnetIds': PropertyMutability.MUTABLE,
+        'VpcConfig.SecurityGroupIds': PropertyMutability.MUTABLE,
+        'VpcConfig.Ipv6AllowedForDualStack': PropertyMutability.MUTABLE,
+        'DeadLetterConfig': PropertyMutability.MUTABLE,
+        'TracingConfig': PropertyMutability.MUTABLE,
+        'KMSKeyArn': PropertyMutability.MUTABLE,
+        'Layers': PropertyMutability.MUTABLE,
+        'ReservedConcurrentExecutions': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
+        'FileSystemConfigs': PropertyMutability.MUTABLE,
+        'Architectures': PropertyMutability.MUTABLE,
+        'EphemeralStorage': PropertyMutability.MUTABLE,
+        'SnapStart': PropertyMutability.MUTABLE,
+        'RuntimeManagementConfig': PropertyMutability.MUTABLE,
+        'LoggingConfig': PropertyMutability.MUTABLE,
     },
 
-    //
-    // AWS::RDS::* Resources
-    //
-
     'AWS::RDS::DBInstance': {
-        // Immutable properties
-        'DBInstanceIdentifier': PropertyMutability.IMMUTABLE, // Replacement required
-        'Engine': PropertyMutability.IMMUTABLE, // Replacement required
+        'DBInstanceIdentifier': PropertyMutability.IMMUTABLE,
+        'Engine': PropertyMutability.IMMUTABLE,
         'DBName': PropertyMutability.IMMUTABLE, // Replacement required (for some engines)
-        'AvailabilityZone': PropertyMutability.IMMUTABLE, // Replacement required
+        'AvailabilityZone': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'AllocatedStorage': PropertyMutability.MUTABLE, // No interruption
+        'AllocatedStorage': PropertyMutability.MUTABLE,
         'DBInstanceClass': PropertyMutability.MUTABLE, // Some interruptions
         'EngineVersion': PropertyMutability.MUTABLE, // Some interruptions
-        'MasterUsername': PropertyMutability.MUTABLE, // No interruption (can't actually change)
-        'MasterUserPassword': PropertyMutability.MUTABLE, // No interruption
-        'BackupRetentionPeriod': PropertyMutability.MUTABLE, // No interruption
-        'DBSecurityGroups': PropertyMutability.MUTABLE, // No interruption
-        'VPCSecurityGroups': PropertyMutability.MUTABLE, // No interruption
-        'MultiAZ': PropertyMutability.MUTABLE, // No interruption
-        'PubliclyAccessible': PropertyMutability.MUTABLE, // No interruption
+        'MasterUsername': PropertyMutability.MUTABLE,
+        'MasterUserPassword': PropertyMutability.MUTABLE,
+        'BackupRetentionPeriod': PropertyMutability.MUTABLE,
+        'DBSecurityGroups': PropertyMutability.MUTABLE,
+        'VPCSecurityGroups': PropertyMutability.MUTABLE,
+        'MultiAZ': PropertyMutability.MUTABLE,
+        'PubliclyAccessible': PropertyMutability.MUTABLE,
         'StorageEncrypted': PropertyMutability.MUTABLE, // Some interruptions
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'Tags': PropertyMutability.MUTABLE,
     },
 
     'AWS::RDS::DBCluster': {
-        // Immutable properties
-        'DBClusterIdentifier': PropertyMutability.IMMUTABLE, // Replacement required
-        'Engine': PropertyMutability.IMMUTABLE, // Replacement required
-        'DatabaseName': PropertyMutability.IMMUTABLE, // Replacement required
+        'DBClusterIdentifier': PropertyMutability.IMMUTABLE,
+        'Engine': PropertyMutability.IMMUTABLE,
+        'DatabaseName': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'EngineVersion': PropertyMutability.MUTABLE, // No interruption
-        'MasterUsername': PropertyMutability.MUTABLE, // No interruption (can't actually change)
-        'MasterUserPassword': PropertyMutability.MUTABLE, // No interruption
-        'BackupRetentionPeriod': PropertyMutability.MUTABLE, // No interruption
-        'PreferredBackupWindow': PropertyMutability.MUTABLE, // No interruption
-        'PreferredMaintenanceWindow': PropertyMutability.MUTABLE, // No interruption
-        'VpcSecurityGroupIds': PropertyMutability.MUTABLE, // No interruption
+        'EngineVersion': PropertyMutability.MUTABLE,
+        'MasterUsername': PropertyMutability.MUTABLE,
+        'MasterUserPassword': PropertyMutability.MUTABLE,
+        'BackupRetentionPeriod': PropertyMutability.MUTABLE,
+        'PreferredBackupWindow': PropertyMutability.MUTABLE,
+        'PreferredMaintenanceWindow': PropertyMutability.MUTABLE,
+        'VpcSecurityGroupIds': PropertyMutability.MUTABLE,
         'DBSubnetGroupName': PropertyMutability.MUTABLE, // Some interruptions
         'StorageEncrypted': PropertyMutability.MUTABLE, // Some interruptions
         'KmsKeyId': PropertyMutability.MUTABLE, // Some interruptions
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'Tags': PropertyMutability.MUTABLE,
     },
-
-    //
-    // AWS::S3::* Resources
-    //
 
     'AWS::S3::Bucket': {
-        // Immutable properties
-        'BucketName': PropertyMutability.IMMUTABLE, // Replacement required
+        'BucketName': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'AccelerateConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'AccessControl': PropertyMutability.MUTABLE, // No interruption
-        'AnalyticsConfigurations': PropertyMutability.MUTABLE, // No interruption
-        'BucketEncryption': PropertyMutability.MUTABLE, // No interruption
-        'CorsConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'IntelligentTieringConfigurations': PropertyMutability.MUTABLE, // No interruption
-        'InventoryConfigurations': PropertyMutability.MUTABLE, // No interruption
-        'LifecycleConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'LoggingConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'MetricsConfigurations': PropertyMutability.MUTABLE, // No interruption
-        'NotificationConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'ObjectLockConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'ObjectLockEnabled': PropertyMutability.MUTABLE, // No interruption
-        'OwnershipControls': PropertyMutability.MUTABLE, // No interruption
-        'PublicAccessBlockConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'ReplicationConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
-        'VersioningConfiguration': PropertyMutability.MUTABLE, // No interruption
-        'WebsiteConfiguration': PropertyMutability.MUTABLE, // No interruption
+        'AccelerateConfiguration': PropertyMutability.MUTABLE,
+        'AccessControl': PropertyMutability.MUTABLE,
+        'AnalyticsConfigurations': PropertyMutability.MUTABLE,
+        'BucketEncryption': PropertyMutability.MUTABLE,
+        'CorsConfiguration': PropertyMutability.MUTABLE,
+        'IntelligentTieringConfigurations': PropertyMutability.MUTABLE,
+        'InventoryConfigurations': PropertyMutability.MUTABLE,
+        'LifecycleConfiguration': PropertyMutability.MUTABLE,
+        'LoggingConfiguration': PropertyMutability.MUTABLE,
+        'MetricsConfigurations': PropertyMutability.MUTABLE,
+        'NotificationConfiguration': PropertyMutability.MUTABLE,
+        'ObjectLockConfiguration': PropertyMutability.MUTABLE,
+        'ObjectLockEnabled': PropertyMutability.MUTABLE,
+        'OwnershipControls': PropertyMutability.MUTABLE,
+        'PublicAccessBlockConfiguration': PropertyMutability.MUTABLE,
+        'ReplicationConfiguration': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
+        'VersioningConfiguration': PropertyMutability.MUTABLE,
+        'WebsiteConfiguration': PropertyMutability.MUTABLE,
     },
-
-    //
-    // AWS::KMS::* Resources
-    //
 
     'AWS::KMS::Key': {
-        // All KMS key properties are mutable (updates don't require replacement)
-        'Description': PropertyMutability.MUTABLE, // No interruption
-        'Enabled': PropertyMutability.MUTABLE, // No interruption
-        'EnableKeyRotation': PropertyMutability.MUTABLE, // No interruption
-        'KeyPolicy': PropertyMutability.MUTABLE, // No interruption
-        'KeyUsage': PropertyMutability.MUTABLE, // No interruption
-        'MultiRegion': PropertyMutability.MUTABLE, // No interruption
-        'PendingWindowInDays': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'Description': PropertyMutability.MUTABLE,
+        'Enabled': PropertyMutability.MUTABLE,
+        'EnableKeyRotation': PropertyMutability.MUTABLE,
+        'KeyPolicy': PropertyMutability.MUTABLE,
+        'KeyUsage': PropertyMutability.MUTABLE,
+        'MultiRegion': PropertyMutability.MUTABLE,
+        'PendingWindowInDays': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
     },
-
-    //
-    // AWS::DynamoDB::* Resources
-    //
 
     'AWS::DynamoDB::Table': {
-        // Immutable properties
-        'TableName': PropertyMutability.IMMUTABLE, // Replacement required
-        'KeySchema': PropertyMutability.IMMUTABLE, // Replacement required
+        'TableName': PropertyMutability.IMMUTABLE,
+        'KeySchema': PropertyMutability.IMMUTABLE,
         'AttributeDefinitions': PropertyMutability.CONDITIONAL, // Some changes require replacement
 
-        // Mutable properties
-        'BillingMode': PropertyMutability.MUTABLE, // No interruption
-        'ProvisionedThroughput': PropertyMutability.MUTABLE, // No interruption
-        'GlobalSecondaryIndexes': PropertyMutability.MUTABLE, // No interruption
-        'LocalSecondaryIndexes': PropertyMutability.IMMUTABLE, // Replacement required
-        'StreamSpecification': PropertyMutability.MUTABLE, // No interruption
-        'SSESpecification': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
-        'TimeToLiveSpecification': PropertyMutability.MUTABLE, // No interruption
-        'PointInTimeRecoverySpecification': PropertyMutability.MUTABLE, // No interruption
-        'ContributorInsightsSpecification': PropertyMutability.MUTABLE, // No interruption
-        'KinesisStreamSpecification': PropertyMutability.MUTABLE, // No interruption
+        'BillingMode': PropertyMutability.MUTABLE,
+        'ProvisionedThroughput': PropertyMutability.MUTABLE,
+        'GlobalSecondaryIndexes': PropertyMutability.MUTABLE,
+        'LocalSecondaryIndexes': PropertyMutability.IMMUTABLE,
+        'StreamSpecification': PropertyMutability.MUTABLE,
+        'SSESpecification': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
+        'TimeToLiveSpecification': PropertyMutability.MUTABLE,
+        'PointInTimeRecoverySpecification': PropertyMutability.MUTABLE,
+        'ContributorInsightsSpecification': PropertyMutability.MUTABLE,
+        'KinesisStreamSpecification': PropertyMutability.MUTABLE,
     },
-
-    //
-    // AWS::SQS::* Resources
-    //
 
     'AWS::SQS::Queue': {
-        // Immutable properties
-        'QueueName': PropertyMutability.IMMUTABLE, // Replacement required
-        'FifoQueue': PropertyMutability.IMMUTABLE, // Replacement required
+        'QueueName': PropertyMutability.IMMUTABLE,
+        'FifoQueue': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'ContentBasedDeduplication': PropertyMutability.MUTABLE, // No interruption
-        'DeduplicationScope': PropertyMutability.MUTABLE, // No interruption
-        'DelaySeconds': PropertyMutability.MUTABLE, // No interruption
-        'FifoThroughputLimit': PropertyMutability.MUTABLE, // No interruption
-        'KmsMasterKeyId': PropertyMutability.MUTABLE, // No interruption
-        'KmsDataKeyReusePeriodSeconds': PropertyMutability.MUTABLE, // No interruption
-        'MaximumMessageSize': PropertyMutability.MUTABLE, // No interruption
-        'MessageRetentionPeriod': PropertyMutability.MUTABLE, // No interruption
-        'ReceiveMessageWaitTimeSeconds': PropertyMutability.MUTABLE, // No interruption
-        'RedrivePolicy': PropertyMutability.MUTABLE, // No interruption
-        'RedriveAllowPolicy': PropertyMutability.MUTABLE, // No interruption
-        'SqsManagedSseEnabled': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
-        'VisibilityTimeout': PropertyMutability.MUTABLE, // No interruption
+        'ContentBasedDeduplication': PropertyMutability.MUTABLE,
+        'DeduplicationScope': PropertyMutability.MUTABLE,
+        'DelaySeconds': PropertyMutability.MUTABLE,
+        'FifoThroughputLimit': PropertyMutability.MUTABLE,
+        'KmsMasterKeyId': PropertyMutability.MUTABLE,
+        'KmsDataKeyReusePeriodSeconds': PropertyMutability.MUTABLE,
+        'MaximumMessageSize': PropertyMutability.MUTABLE,
+        'MessageRetentionPeriod': PropertyMutability.MUTABLE,
+        'ReceiveMessageWaitTimeSeconds': PropertyMutability.MUTABLE,
+        'RedrivePolicy': PropertyMutability.MUTABLE,
+        'RedriveAllowPolicy': PropertyMutability.MUTABLE,
+        'SqsManagedSseEnabled': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
+        'VisibilityTimeout': PropertyMutability.MUTABLE,
     },
-
-    //
-    // AWS::SNS::* Resources
-    //
 
     'AWS::SNS::Topic': {
-        // Immutable properties
-        'TopicName': PropertyMutability.IMMUTABLE, // Replacement required
-        'FifoTopic': PropertyMutability.IMMUTABLE, // Replacement required
+        'TopicName': PropertyMutability.IMMUTABLE,
+        'FifoTopic': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'ContentBasedDeduplication': PropertyMutability.MUTABLE, // No interruption
-        'DataProtectionPolicy': PropertyMutability.MUTABLE, // No interruption
-        'DisplayName': PropertyMutability.MUTABLE, // No interruption
-        'KmsMasterKeyId': PropertyMutability.MUTABLE, // No interruption
-        'SignatureVersion': PropertyMutability.MUTABLE, // No interruption
-        'Subscription': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
-        'TracingConfig': PropertyMutability.MUTABLE, // No interruption
+        'ContentBasedDeduplication': PropertyMutability.MUTABLE,
+        'DataProtectionPolicy': PropertyMutability.MUTABLE,
+        'DisplayName': PropertyMutability.MUTABLE,
+        'KmsMasterKeyId': PropertyMutability.MUTABLE,
+        'SignatureVersion': PropertyMutability.MUTABLE,
+        'Subscription': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
+        'TracingConfig': PropertyMutability.MUTABLE,
     },
 
-    //
-    // AWS::IAM::* Resources
-    //
-
     'AWS::IAM::Role': {
-        // Immutable properties
-        'RoleName': PropertyMutability.IMMUTABLE, // Replacement required
+        'RoleName': PropertyMutability.IMMUTABLE,
 
-        // Mutable properties
-        'AssumeRolePolicyDocument': PropertyMutability.MUTABLE, // No interruption
-        'Description': PropertyMutability.MUTABLE, // No interruption
-        'ManagedPolicyArns': PropertyMutability.MUTABLE, // No interruption
-        'MaxSessionDuration': PropertyMutability.MUTABLE, // No interruption
-        'Path': PropertyMutability.MUTABLE, // No interruption
-        'PermissionsBoundary': PropertyMutability.MUTABLE, // No interruption
-        'Policies': PropertyMutability.MUTABLE, // No interruption
-        'Tags': PropertyMutability.MUTABLE, // No interruption
+        'AssumeRolePolicyDocument': PropertyMutability.MUTABLE,
+        'Description': PropertyMutability.MUTABLE,
+        'ManagedPolicyArns': PropertyMutability.MUTABLE,
+        'MaxSessionDuration': PropertyMutability.MUTABLE,
+        'Path': PropertyMutability.MUTABLE,
+        'PermissionsBoundary': PropertyMutability.MUTABLE,
+        'Policies': PropertyMutability.MUTABLE,
+        'Tags': PropertyMutability.MUTABLE,
     },
 };
 
@@ -332,26 +269,21 @@ const PROPERTY_MUTABILITY_CONFIG = {
  * @returns {PropertyMutability} Property mutability (defaults to MUTABLE if not found)
  */
 function getPropertyMutability(resourceType, propertyPath) {
-    // Check if resource type has configuration
     if (!PROPERTY_MUTABILITY_CONFIG[resourceType]) {
-        // Unknown resource type - default to MUTABLE (safe, allows reconciliation attempt)
         return PropertyMutability.MUTABLE;
     }
 
     const resourceConfig = PROPERTY_MUTABILITY_CONFIG[resourceType];
 
-    // Check exact property path match
     if (resourceConfig[propertyPath]) {
         return resourceConfig[propertyPath];
     }
 
-    // Check parent property for nested paths (e.g., 'VpcConfig' for 'VpcConfig.SubnetIds')
     const parentPath = propertyPath.split('.')[0];
     if (resourceConfig[parentPath]) {
         return resourceConfig[parentPath];
     }
 
-    // Property not found in config - default to MUTABLE
     return PropertyMutability.MUTABLE;
 }
 

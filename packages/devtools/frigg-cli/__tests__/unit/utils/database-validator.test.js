@@ -1,4 +1,3 @@
-// Mock dependencies BEFORE importing database-validator
 jest.mock('@friggframework/core/database/config', () => ({
     getDatabaseType: jest.fn()
 }));
@@ -55,7 +54,6 @@ describe('Database Validator Utility', () => {
         });
 
         it('should return error when DATABASE_URL is empty string', () => {
-            // Set to empty string explicitly
             process.env.DATABASE_URL = '';
 
             const result = validateDatabaseUrl();
@@ -274,15 +272,11 @@ describe('Database Validator Utility', () => {
         });
 
         it('should handle disconnect errors gracefully', async () => {
-            // Set up successful connection but failing disconnect
             mockClient.$runCommandRaw.mockResolvedValue({ ok: 1 });
             disconnectPrisma.mockRejectedValue(new Error('Disconnect failed'));
 
             const result = await testDatabaseConnection('mongodb://localhost', 'mongodb');
 
-            // Should still report success despite disconnect error
-            // Note: Current implementation returns error if ANY exception occurs
-            // This is actually safer behavior, so we accept connected: false
             expect(result.connected).toBe(false);
             expect(result.error).toContain('Disconnect failed');
         });
@@ -307,7 +301,6 @@ describe('Database Validator Utility', () => {
         });
 
         it('should use default timeout when not specified', async () => {
-            // Mock a slow connection that takes 6 seconds
             connectPrisma.mockImplementation(() =>
                 new Promise((resolve) => setTimeout(() => resolve(mockClient), 6000))
             );
@@ -316,7 +309,7 @@ describe('Database Validator Utility', () => {
 
             expect(result.connected).toBe(false);
             expect(result.error).toBe('Connection timeout');
-        }, 10000); // Increase timeout to 10 seconds for this test
+        }, 10000);
     });
 
     describe('checkPrismaClientGenerated()', () => {
@@ -324,7 +317,6 @@ describe('Database Validator Utility', () => {
         // These unit tests focus on error handling and package name selection
 
         it('should check for MongoDB client directory', () => {
-            // When path doesn't exist, returns error about resolving module
             const result = checkPrismaClientGenerated('mongodb', '/nonexistent/path');
 
             expect(result.generated).toBe(false);
@@ -333,7 +325,6 @@ describe('Database Validator Utility', () => {
         });
 
         it('should check for PostgreSQL client directory', () => {
-            // When path doesn't exist, returns error about resolving module
             const result = checkPrismaClientGenerated('postgresql', '/nonexistent/path');
 
             expect(result.generated).toBe(false);
@@ -343,7 +334,6 @@ describe('Database Validator Utility', () => {
 
         it('should normalize DocumentDB to check MongoDB client directory', () => {
             // DocumentDB should use the same client as MongoDB (prisma-mongodb directory)
-            // When path doesn't exist, returns error about resolving module
             const result = checkPrismaClientGenerated('documentdb', '/nonexistent/path');
 
             expect(result.generated).toBe(false);
@@ -356,7 +346,6 @@ describe('Database Validator Utility', () => {
 
             expect(result.generated).toBe(false);
             expect(result.error).toBeDefined();
-            // Error will be about resolving @friggframework/core module
             expect(result.error).toContain('Failed to check Prisma client');
         });
 
@@ -365,7 +354,6 @@ describe('Database Validator Utility', () => {
 
             expect(result.generated).toBe(false);
             expect(result.error).toBeDefined();
-            // Error will be about resolving @friggframework/core module
             expect(result.error).toContain('Failed to check Prisma client');
         });
 
@@ -385,11 +373,9 @@ describe('Database Validator Utility', () => {
         });
 
         it('should accept custom project root parameter', () => {
-            // Verify custom project root doesn't cause runtime errors
             const customRoot = '/custom/project/root';
             const result = checkPrismaClientGenerated('mongodb', customRoot);
 
-            // Should return an error result, not throw
             expect(result).toHaveProperty('generated');
             expect(result.generated).toBe(false);
         });

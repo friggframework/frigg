@@ -26,11 +26,9 @@ class VpcResourceResolver extends BaseResourceResolver {
         const userIntent = appDefinition.vpc?.ownership?.vpc || 'auto';
         const vpcManagement = appDefinition.vpc?.management; // Legacy config
 
-        // Explicit external
         if (userIntent === 'external') {
             const externalVpcId = appDefinition.vpc?.external?.vpcId;
             
-            // If hardcoded ID provided, use it
             if (externalVpcId) {
                 return this.createExternalDecision(
                     externalVpcId,
@@ -38,7 +36,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // No hardcoded ID - try discovery
             const discoveredVpcId = discovery.defaultVpcId;
             
             if (discoveredVpcId) {
@@ -48,7 +45,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // Discovery found nothing - error
             throw new Error(
                 "ownership='external' for VPC requires either:\n" +
                 "  1. Hardcoded external.vpcId, OR\n" +
@@ -56,7 +52,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Explicit stack
         if (userIntent === 'stack') {
             const inStack = this.findInStack('FriggVPC', discovery);
             return this.createStackDecision(
@@ -65,7 +60,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Auto-decide
         const decision = this.resolveResourceOwnership(
             'auto',
             'FriggVPC',
@@ -73,8 +67,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             discovery
         );
 
-        // CRITICAL: If auto-resolution wants to create a VPC but management mode is 'discover' (or undefined),
-        // throw an error instead. Creating a VPC is expensive and should be explicit.
         if (decision.ownership === ResourceOwnership.STACK && 
             !decision.physicalId && 
             vpcManagement !== 'create-new' &&
@@ -103,11 +95,9 @@ class VpcResourceResolver extends BaseResourceResolver {
     resolveSecurityGroup(appDefinition, discovery) {
         const userIntent = appDefinition.vpc?.ownership?.securityGroup || 'auto';
 
-        // Explicit external
         if (userIntent === 'external') {
             const externalIds = appDefinition.vpc?.external?.securityGroupIds;
             
-            // If hardcoded IDs provided, use those
             if (externalIds && externalIds.length > 0) {
                 return this.createExternalDecision(
                     externalIds,
@@ -115,14 +105,11 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // No hardcoded IDs - try discovery
             const structured = discovery._structured || discovery;
             
-            // When ownership='external', use ONLY the default SG, not the stack-managed lambda SG
             const lambdaSgId = structured.lambdaSecurityGroupId || discovery.lambdaSecurityGroupId;
             const defaultSgId = structured.defaultSecurityGroupId || discovery.defaultSecurityGroupId;
             
-            // If we have a default SG AND it's different from the lambda SG, use the default
             if (defaultSgId && defaultSgId !== lambdaSgId) {
                 return this.createExternalDecision(
                     [defaultSgId],
@@ -130,7 +117,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // If only defaultSgId exists (no lambdaSgId), use it
             if (defaultSgId && !lambdaSgId) {
                 return this.createExternalDecision(
                     [defaultSgId],
@@ -138,7 +124,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // Discovery found nothing - error
             throw new Error(
                 "ownership='external' for securityGroup requires either:\n" +
                 "  1. Hardcoded external.securityGroupIds array, OR\n" +
@@ -146,7 +131,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Explicit stack - always create FriggLambdaSecurityGroup
         if (userIntent === 'stack') {
             const inStack = this.findInStack('FriggLambdaSecurityGroup', discovery);
             return this.createStackDecision(
@@ -157,7 +141,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Auto mode: Check stack first, then check for discovered default SG
         const inStack = this.findInStack('FriggLambdaSecurityGroup', discovery);
 
         if (inStack) {
@@ -167,7 +150,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Also check flat discovery for lambdaSecurityGroupId (from CloudFormation extraction)
         const structured = discovery._structured || discovery;
         const lambdaSgId = structured.lambdaSecurityGroupId || discovery.lambdaSecurityGroupId;
         
@@ -178,7 +160,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Check for discovered default security group (from external VPC pattern)
         const defaultSgId = structured.defaultSecurityGroupId || discovery.defaultSecurityGroupId;
         
         if (defaultSgId) {
@@ -188,7 +169,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // No SG found anywhere - create new FriggLambdaSecurityGroup
         return this.createStackDecision(
             null,
             'No security group found - will create FriggLambdaSecurityGroup in stack'
@@ -204,11 +184,9 @@ class VpcResourceResolver extends BaseResourceResolver {
     resolveSubnets(appDefinition, discovery) {
         const userIntent = appDefinition.vpc?.ownership?.subnets || 'auto';
 
-        // Explicit external
         if (userIntent === 'external') {
             const externalSubnetIds = appDefinition.vpc?.external?.subnetIds;
             
-            // If hardcoded IDs provided, use those
             if (externalSubnetIds && externalSubnetIds.length >= 2) {
                 return this.createExternalDecision(
                     externalSubnetIds,
@@ -216,7 +194,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // No hardcoded IDs - try discovery
             const discoveredSubnet1 = discovery.privateSubnetId1;
             const discoveredSubnet2 = discovery.privateSubnetId2;
             
@@ -227,7 +204,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // Discovery found nothing - error
             throw new Error(
                 "ownership='external' for subnets requires either:\n" +
                 "  1. Hardcoded external.subnetIds array (minimum 2), OR\n" +
@@ -235,9 +211,7 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Explicit stack
         if (userIntent === 'stack') {
-            // Check if we have subnets in stack
             const subnet1 = this.findInStack('FriggPrivateSubnet1', discovery);
             const subnet2 = this.findInStack('FriggPrivateSubnet2', discovery);
 
@@ -259,7 +233,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Auto-decide
         const subnet1InStack = this.isInStack('FriggPrivateSubnet1', discovery);
         const subnet2InStack = this.isInStack('FriggPrivateSubnet2', discovery);
 
@@ -278,7 +251,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             };
         }
 
-        // Check for external subnets
         const externalSubnets = this.findAllExternalResources(discovery, 'AWS::EC2::Subnet');
         if (externalSubnets.length >= 2) {
             return {
@@ -291,7 +263,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             };
         }
 
-        // Create new
         return this.createStackDecision(
             null,
             'No existing subnets found - will create in stack'
@@ -308,7 +279,6 @@ class VpcResourceResolver extends BaseResourceResolver {
         const userIntent = appDefinition.vpc?.ownership?.natGateway || 'auto';
         const natEnabled = appDefinition.vpc?.config?.natGateway?.enable !== false;
 
-        // If NAT is disabled, return null decision
         if (!natEnabled) {
             return {
                 ownership: null,
@@ -317,11 +287,9 @@ class VpcResourceResolver extends BaseResourceResolver {
             };
         }
 
-        // Explicit external
         if (userIntent === 'external') {
             const externalNatId = appDefinition.vpc?.external?.natGatewayId;
             
-            // If hardcoded ID provided, use it
             if (externalNatId) {
                 return this.createExternalDecision(
                     externalNatId,
@@ -329,7 +297,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // No hardcoded ID - try discovery
             const discoveredNatId = discovery.natGatewayId;
             
             if (discoveredNatId) {
@@ -339,7 +306,6 @@ class VpcResourceResolver extends BaseResourceResolver {
                 );
             }
             
-            // Discovery found nothing - error
             throw new Error(
                 "ownership='external' for NAT gateway requires either:\n" +
                 "  1. Hardcoded external.natGatewayId, OR\n" +
@@ -347,7 +313,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Explicit stack
         if (userIntent === 'stack') {
             const inStack = this.findInStack('FriggNatGateway', discovery);
             return this.createStackDecision(
@@ -356,7 +321,6 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Auto-decide
         return this.resolveResourceOwnership(
             'auto',
             'FriggNatGateway',
@@ -375,7 +339,6 @@ class VpcResourceResolver extends BaseResourceResolver {
         const userIntent = appDefinition.vpc?.ownership?.vpcEndpoints || 'auto';
         const endpointsEnabled = appDefinition.vpc?.config?.enableVpcEndpoints !== false;
 
-        // If endpoints disabled, return null decision
         if (!endpointsEnabled) {
             return {
                 s3: { ownership: null, reason: 'VPC Endpoints disabled' },
@@ -387,16 +350,11 @@ class VpcResourceResolver extends BaseResourceResolver {
             };
         }
 
-        // KMS endpoint only needed if encryption method is KMS
         const encryptionMethod = appDefinition.encryption?.fieldLevelEncryptionMethod;
         const needsKms = encryptionMethod === 'kms';
 
-        // SSM endpoint only needed when parameter offload is active
         const needsSsm = isSsmOffloadActive(appDefinition);
 
-        // DynamoDB endpoint only needed if using DynamoDB (not MongoDB or PostgreSQL)
-        // Currently framework only supports MongoDB (via Prisma) and PostgreSQL (via Aurora)
-        // If not using DynamoDB, skip the endpoint (CloudFormation will delete if it exists)
         const usesDynamoDB = appDefinition.database?.dynamodb?.enable === true;
 
         const endpoints = {
@@ -423,7 +381,6 @@ class VpcResourceResolver extends BaseResourceResolver {
      * @private
      */
     _resolveEndpoint(logicalId, endpointType, userIntent, appDefinition, discovery) {
-        // Map of old logical IDs (for backwards compatibility with stacks created before naming standardization)
         const oldLogicalIdMap = {
             'FriggS3VPCEndpoint': 'VPCEndpointS3',
             'FriggDynamoDBVPCEndpoint': 'VPCEndpointDynamoDB',
@@ -434,7 +391,6 @@ class VpcResourceResolver extends BaseResourceResolver {
         };
         const oldLogicalId = oldLogicalIdMap[logicalId];
 
-        // Explicit external
         if (userIntent === 'external') {
             const externalId = appDefinition.vpc?.external?.vpcEndpointIds?.[endpointType];
             if (externalId) {
@@ -443,11 +399,9 @@ class VpcResourceResolver extends BaseResourceResolver {
                     `User specified ownership=external for ${endpointType} endpoint`
                 );
             }
-            // User said external but didn't provide ID - skip this endpoint
             return { ownership: null, reason: `External ${endpointType} endpoint ID not provided` };
         }
 
-        // Explicit stack - check both old and new logical IDs
         if (userIntent === 'stack') {
             let inStack = this.findInStack(logicalId, discovery);
             if (!inStack && oldLogicalId) {
@@ -459,28 +413,25 @@ class VpcResourceResolver extends BaseResourceResolver {
             );
         }
 
-        // Auto-decide - check if in stack first (try both old and new logical IDs)
         let inStack = this.isInStack(logicalId, discovery);
         let stackResource = inStack ? this.findInStack(logicalId, discovery) : null;
-        let actualLogicalId = logicalId;  // Track which ID we found
+        let actualLogicalId = logicalId;
         
-        // If not found with new ID, try old ID pattern
         if (!inStack && oldLogicalId) {
             inStack = this.isInStack(oldLogicalId, discovery);
             stackResource = inStack ? this.findInStack(oldLogicalId, discovery) : null;
             if (inStack) {
-                actualLogicalId = oldLogicalId;  // Found with old ID - use that for resolution
+                actualLogicalId = oldLogicalId;
             }
         }
         
         const decision = this.resolveResourceOwnership(
             'auto',
-            actualLogicalId,  // Use the actual ID we found (old or new)
+            actualLogicalId,
             'AWS::EC2::VPCEndpoint',
             discovery
         );
         
-        // Override reason with more detailed explanation
         if (decision.ownership === 'stack' && decision.physicalId) {
             decision.reason = `Found in CloudFormation stack (must keep in template to avoid deletion)`;
         } else if (decision.ownership === 'stack' && !decision.physicalId) {

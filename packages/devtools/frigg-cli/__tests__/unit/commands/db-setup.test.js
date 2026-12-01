@@ -1,4 +1,3 @@
-// Mock all dependencies BEFORE importing dbSetupCommand
 const mockValidator = {
     validateDatabaseUrl: jest.fn(),
     getDatabaseType: jest.fn(),
@@ -44,11 +43,9 @@ describe('DB Setup Command', () => {
     let mockProcessExit;
 
     beforeEach(() => {
-        // Set up default mock return values using the factory utilities
         const defaultValidator = createMockDatabaseValidator();
         const defaultRunner = createMockPrismaRunner();
 
-        // Apply default implementations
         mockValidator.validateDatabaseUrl.mockImplementation(
             defaultValidator.validateDatabaseUrl
         );
@@ -78,15 +75,12 @@ describe('DB Setup Command', () => {
             defaultRunner.getMigrationCommand
         );
 
-        // Mock dotenv
         dotenv.config = jest.fn();
 
-        // Mock console and process.exit
         mockConsoleLog = jest.spyOn(console, 'log').mockImplementation();
         mockConsoleError = jest.spyOn(console, 'error').mockImplementation();
         mockProcessExit = jest.spyOn(process, 'exit').mockImplementation();
 
-        // Mock error message functions with default return values
         mockErrorMessages.getDatabaseUrlMissingError.mockReturnValue(
             'DATABASE_URL missing error'
         );
@@ -115,7 +109,7 @@ describe('DB Setup Command', () => {
                 dbType: 'mongodb',
             });
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will generate
+                generated: false,
             });
             mockRunner.checkDatabaseState.mockResolvedValue({
                 upToDate: false,
@@ -167,7 +161,7 @@ describe('DB Setup Command', () => {
                 dbType: 'postgresql',
             });
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will generate
+                generated: false,
             });
             mockRunner.checkDatabaseState.mockResolvedValue({
                 upToDate: false,
@@ -243,7 +237,7 @@ describe('DB Setup Command', () => {
 
         it('should respect --verbose flag', async () => {
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will generate
+                generated: false,
             });
 
             await dbSetupCommand({ verbose: true, stage: 'development' });
@@ -267,7 +261,6 @@ describe('DB Setup Command', () => {
 
     describe('Conditional Client Generation', () => {
         it('should skip generation when client already exists', async () => {
-            // Client exists
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
                 generated: true,
                 path: '/path/to/client',
@@ -275,17 +268,14 @@ describe('DB Setup Command', () => {
 
             await dbSetupCommand({ verbose: false, stage: 'development' });
 
-            // Should check if client exists
             expect(
                 mockValidator.checkPrismaClientGenerated
             ).toHaveBeenCalledWith('mongodb');
-            // Should NOT call generate
             expect(mockRunner.runPrismaGenerate).not.toHaveBeenCalled();
             expect(mockProcessExit).not.toHaveBeenCalled();
         });
 
         it('should generate client when it does not exist', async () => {
-            // Client does NOT exist
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
                 generated: false,
                 error: 'Client not found',
@@ -293,21 +283,17 @@ describe('DB Setup Command', () => {
 
             await dbSetupCommand({ verbose: false, stage: 'development' });
 
-            // Should check if client exists
             expect(
                 mockValidator.checkPrismaClientGenerated
             ).toHaveBeenCalledWith('mongodb');
-            // Should call generate
             expect(mockRunner.runPrismaGenerate).toHaveBeenCalledWith(
                 'mongodb',
                 false
             );
-            // Should complete setup
             expect(mockProcessExit).not.toHaveBeenCalled();
         });
 
         it('should regenerate client when --force flag is provided', async () => {
-            // Client exists
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
                 generated: true,
                 path: '/path/to/client',
@@ -319,16 +305,13 @@ describe('DB Setup Command', () => {
                 force: true,
             });
 
-            // Should check if client exists
             expect(
                 mockValidator.checkPrismaClientGenerated
             ).toHaveBeenCalledWith('mongodb');
-            // Should STILL call generate because of --force
             expect(mockRunner.runPrismaGenerate).toHaveBeenCalledWith(
                 'mongodb',
                 false
             );
-            // Should complete setup
             expect(mockProcessExit).not.toHaveBeenCalled();
         });
 
@@ -340,7 +323,6 @@ describe('DB Setup Command', () => {
 
             await dbSetupCommand({ verbose: true, stage: 'development' });
 
-            // Should log the client path
             expect(mockConsoleLog).toHaveBeenCalledWith(
                 expect.stringContaining('/path/to/prisma/client')
             );
@@ -348,7 +330,6 @@ describe('DB Setup Command', () => {
         });
 
         it('should generate for different database types', async () => {
-            // Test PostgreSQL
             mockValidator.getDatabaseType.mockReturnValue({
                 dbType: 'postgresql',
             });
@@ -425,7 +406,7 @@ describe('DB Setup Command', () => {
     describe('Failure Cases - Prisma Operations', () => {
         it('should fail when prisma generate fails', async () => {
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will attempt generation
+                generated: false,
             });
             mockRunner.runPrismaGenerate.mockResolvedValue({
                 success: false,
@@ -495,7 +476,7 @@ describe('DB Setup Command', () => {
 
         it('should fail when schema file missing', async () => {
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will attempt generation
+                generated: false,
             });
             mockRunner.runPrismaGenerate.mockResolvedValue({
                 success: false,
@@ -524,7 +505,7 @@ describe('DB Setup Command', () => {
 
         it('should display helpful error for Prisma failures', async () => {
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will attempt generation
+                generated: false,
             });
             mockRunner.runPrismaGenerate.mockResolvedValue({
                 success: false,
@@ -570,13 +551,12 @@ describe('DB Setup Command', () => {
         it('should show verbose output when flag enabled', async () => {
             await dbSetupCommand({ verbose: true });
 
-            // Verbose calls should show console output
             expect(mockConsoleLog).toHaveBeenCalled();
         });
 
         it('should pass verbose flag to Prisma commands', async () => {
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will generate
+                generated: false,
             });
 
             await dbSetupCommand({ verbose: true });
@@ -590,7 +570,7 @@ describe('DB Setup Command', () => {
 
         it('should not show verbose output when flag disabled', async () => {
             mockValidator.checkPrismaClientGenerated.mockReturnValue({
-                generated: false, // Client doesn't exist, will generate
+                generated: false,
             });
 
             await dbSetupCommand({ verbose: false });

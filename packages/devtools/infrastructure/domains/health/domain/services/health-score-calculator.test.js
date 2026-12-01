@@ -53,7 +53,6 @@ describe('HealthScoreCalculator', () => {
 
     describe('critical issues (orphaned, missing)', () => {
         it('should penalize based on percentage of resources that are orphaned', () => {
-            // 10 resources, 1 orphaned = 10% critical impact
             const resources = Array.from({ length: 10 }, (_, i) =>
                 new Resource({
                     logicalId: `Resource${i}`,
@@ -78,7 +77,6 @@ describe('HealthScoreCalculator', () => {
         });
 
         it('should penalize based on percentage of resources that are missing', () => {
-            // 10 resources, 2 missing = 20% critical impact
             const resources = Array.from({ length: 10 }, (_, i) =>
                 new Resource({
                     logicalId: `Resource${i}`,
@@ -108,7 +106,6 @@ describe('HealthScoreCalculator', () => {
         });
 
         it('should apply higher penalties for larger percentages of orphaned resources', () => {
-            // 10 resources, 4 orphaned = 40% critical impact
             const resources = Array.from({ length: 10 }, (_, i) =>
                 new Resource({
                     logicalId: `Resource${i}`,
@@ -135,7 +132,6 @@ describe('HealthScoreCalculator', () => {
 
     describe('functional drift (critical resources)', () => {
         it('should penalize drift on Lambda functions', () => {
-            // 10 Lambda, 10 VPC; 1 Lambda drifted = 10% functional drift
             const resources = [
                 ...Array.from({ length: 10 }, (_, i) =>
                     new Resource({
@@ -177,7 +173,6 @@ describe('HealthScoreCalculator', () => {
         });
 
         it('should count unique drifted resources when multiple properties drifted', () => {
-            // 10 Lambda; 1 Lambda with 2 property mismatches = 10% functional drift (not 20%)
             const resources = Array.from({ length: 10 }, (_, i) =>
                 new Resource({
                     logicalId: `Lambda${i}`,
@@ -223,7 +218,6 @@ describe('HealthScoreCalculator', () => {
 
     describe('infrastructure drift (non-critical resources)', () => {
         it('should penalize drift on VPC/networking resources with lower weight', () => {
-            // 10 VPC, 10 Lambda; 5 VPC drifted = 50% infrastructure drift
             const resources = [
                 ...Array.from({ length: 10 }, (_, i) =>
                     new Resource({
@@ -267,8 +261,6 @@ describe('HealthScoreCalculator', () => {
 
     describe('mixed issues', () => {
         it('should correctly combine penalties from different categories', () => {
-            // 20 resources: 10 Lambda, 10 VPC
-            // 1 orphaned, 2 Lambda drifted, 5 VPC drifted
             const resources = [
                 ...Array.from({ length: 10 }, (_, i) =>
                     new Resource({
@@ -338,7 +330,6 @@ describe('HealthScoreCalculator', () => {
 
     describe('minimum score (0)', () => {
         it('should not go below 0', () => {
-            // 2 resources, 10 critical issues = 500% critical impact (capped at 100%)
             const resources = [
                 new Resource({
                     logicalId: 'Resource1',
@@ -382,7 +373,6 @@ describe('HealthScoreCalculator', () => {
                 },
             });
 
-            // 10 resources, 5 orphaned = 50% critical impact
             const resources = Array.from({ length: 10 }, (_, i) =>
                 new Resource({
                     logicalId: `Resource${i}`,
@@ -409,8 +399,6 @@ describe('HealthScoreCalculator', () => {
 
     describe('explainScore', () => {
         it('should explain score with percentage-based breakdown', () => {
-            // 20 resources: 10 Lambda, 10 VPC
-            // 1 orphaned, 2 Lambda drifted, 5 VPC drifted
             const resources = [
                 ...Array.from({ length: 10 }, (_, i) =>
                     new Resource({

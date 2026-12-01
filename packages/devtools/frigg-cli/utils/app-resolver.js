@@ -15,7 +15,6 @@ class AppResolver {
 
         let resolvedPath;
 
-        // Priority 1: Explicit flags (--app-path, --config, --app)
         if (options.appPath || options.config || options.app) {
             const explicitPath = options.appPath || options.config || options.app;
             resolvedPath = await this.validateAndResolvePath(explicitPath);
@@ -26,7 +25,6 @@ class AppResolver {
             throw new Error(`Invalid app path specified: ${explicitPath}`);
         }
 
-        // Priority 2: Environment variable
         if (process.env.FRIGG_APP_PATH) {
             resolvedPath = await this.validateAndResolvePath(process.env.FRIGG_APP_PATH);
             if (resolvedPath) {
@@ -36,14 +34,12 @@ class AppResolver {
             console.warn(`Warning: FRIGG_APP_PATH environment variable points to invalid path: ${process.env.FRIGG_APP_PATH}`);
         }
 
-        // Priority 3: Current directory auto-detection (backward compatibility)
         resolvedPath = await this.autoDetectFriggApp();
         if (resolvedPath) {
             this.cache.set(cacheKey, resolvedPath);
             return resolvedPath;
         }
 
-        // Priority 4: Search common development directories
         resolvedPath = await this.searchCommonDirectories();
         if (resolvedPath) {
             this.cache.set(cacheKey, resolvedPath);
@@ -56,7 +52,6 @@ class AppResolver {
     async validateAndResolvePath(inputPath) {
         if (!inputPath) return null;
 
-        // Handle different path formats
         let resolvedPath;
         if (inputPath.startsWith('~/')) {
             resolvedPath = path.join(os.homedir(), inputPath.slice(2));
@@ -69,7 +64,6 @@ class AppResolver {
         try {
             const stats = await fs.stat(resolvedPath);
             if (!stats.isDirectory()) {
-                // If it's a file, check if it's a config file and use its directory
                 if (await this.isConfigFile(resolvedPath)) {
                     resolvedPath = path.dirname(resolvedPath);
                 } else {
@@ -77,12 +71,10 @@ class AppResolver {
                 }
             }
 
-            // Validate that this is a Frigg application
             if (await this.isFriggApplication(resolvedPath)) {
                 return resolvedPath;
             }
         } catch (error) {
-            // Path doesn't exist or is not accessible
             return null;
         }
 
@@ -105,13 +97,11 @@ class AppResolver {
 
     async isFriggApplication(dirPath) {
         try {
-            // Check for package.json with Frigg dependencies
             const packageJsonPath = path.join(dirPath, 'package.json');
             try {
                 const packageJsonContent = await fs.readFile(packageJsonPath, 'utf8');
                 const packageJson = JSON.parse(packageJsonContent);
                 
-                // Check for @friggframework dependencies
                 const deps = {
                     ...packageJson.dependencies,
                     ...packageJson.devDependencies,
@@ -122,7 +112,6 @@ class AppResolver {
                     return true;
                 }
 
-                // Check for frigg scripts
                 if (packageJson.scripts) {
                     const scriptNames = Object.keys(packageJson.scripts);
                     if (scriptNames.some(script => script.includes('frigg'))) {
@@ -133,7 +122,6 @@ class AppResolver {
                 // package.json doesn't exist or is invalid, continue checking other indicators
             }
 
-            // Check for Frigg configuration files
             const configFiles = [
                 'frigg.config.js',
                 'frigg.config.json',
@@ -151,7 +139,6 @@ class AppResolver {
                 }
             }
 
-            // Check for Frigg-specific directories
             const friggDirectories = [
                 '.frigg',
                 'frigg-modules',
@@ -169,7 +156,6 @@ class AppResolver {
                 }
             }
 
-            // Check for serverless.yml with Frigg references
             try {
                 const serverlessPath = path.join(dirPath, 'serverless.yml');
                 const serverlessContent = await fs.readFile(serverlessPath, 'utf8');
@@ -180,7 +166,6 @@ class AppResolver {
                 // serverless.yml doesn't exist or can't be read
             }
 
-            // Check for infrastructure.js (common in Frigg apps)
             try {
                 await fs.access(path.join(dirPath, 'infrastructure.js'));
                 return true;
@@ -195,7 +180,6 @@ class AppResolver {
     }
 
     async autoDetectFriggApp() {
-        // Start from current directory and search up to 3 levels
         let currentDir = process.cwd();
         
         for (let i = 0; i < 3; i++) {
@@ -205,7 +189,6 @@ class AppResolver {
             
             const parentDir = path.dirname(currentDir);
             if (parentDir === currentDir) {
-                // Reached filesystem root
                 break;
             }
             currentDir = parentDir;
@@ -243,16 +226,13 @@ class AppResolver {
         try {
             const entries = await fs.readdir(dirPath, { withFileTypes: true });
             
-            // First check if current directory is a Frigg app
             if (await this.isFriggApplication(dirPath)) {
                 return dirPath;
             }
 
-            // Then search subdirectories
             for (const entry of entries) {
                 if (!entry.isDirectory()) continue;
                 
-                // Skip common directories that shouldn't contain Frigg apps
                 const skipDirs = ['node_modules', '.git', 'dist', 'build', '.next', 'coverage'];
                 if (skipDirs.includes(entry.name)) continue;
 
@@ -295,7 +275,6 @@ class AppResolver {
             }
         }
 
-        // Fallback to package.json frigg configuration
         try {
             const packageJsonPath = path.join(appPath, 'package.json');
             const packageJsonContent = await fs.readFile(packageJsonPath, 'utf8');

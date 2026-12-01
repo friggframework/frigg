@@ -7,7 +7,6 @@
 const { UpdateProgressMonitor } = require('../update-progress-monitor');
 const StackIdentifier = require('../../../domain/value-objects/stack-identifier');
 
-// Mock timers for testing delays and timeouts
 jest.useFakeTimers();
 
 describe('UpdateProgressMonitor', () => {
@@ -16,21 +15,17 @@ describe('UpdateProgressMonitor', () => {
     let onProgressCallback;
 
     beforeEach(() => {
-        // Reset mock CloudFormation repository
         mockCFRepo = {
             getStackEvents: jest.fn(),
             getStackStatus: jest.fn(),
         };
 
-        // Reset progress callback
         onProgressCallback = jest.fn();
 
-        // Create monitor instance
         monitor = new UpdateProgressMonitor({
             cloudFormationRepository: mockCFRepo,
         });
 
-        // Clear all timers
         jest.clearAllTimers();
     });
 
@@ -62,7 +57,6 @@ describe('UpdateProgressMonitor', () => {
 
             const resourceLogicalIds = ['AttioLambdaFunction'];
 
-            // Mock stack events sequence
             mockCFRepo.getStackEvents
                 // First poll: UPDATE_IN_PROGRESS
                 .mockResolvedValueOnce([
@@ -86,31 +80,24 @@ describe('UpdateProgressMonitor', () => {
                     },
                 ]);
 
-            // Mock stack status
             mockCFRepo.getStackStatus.mockResolvedValue('UPDATE_COMPLETE');
 
-            // Start monitoring in background
             const monitorPromise = monitor.monitorUpdate({
                 stackIdentifier,
                 resourceLogicalIds,
                 onProgress: onProgressCallback,
             });
 
-            // Advance timers to trigger first poll (2 seconds)
             await jest.advanceTimersByTimeAsync(2000);
 
-            // Advance timers to trigger second poll (2 more seconds)
             await jest.advanceTimersByTimeAsync(2000);
 
-            // Wait for monitoring to complete
             const result = await monitorPromise;
 
-            // Verify result
             expect(result.success).toBe(true);
             expect(result.updatedCount).toBe(1);
             expect(result.failedCount).toBe(0);
 
-            // Verify progress callbacks
             expect(onProgressCallback).toHaveBeenCalledWith({
                 logicalId: 'AttioLambdaFunction',
                 status: 'IN_PROGRESS',
@@ -135,7 +122,6 @@ describe('UpdateProgressMonitor', () => {
                 'ZohoCrmLambdaFunction',
             ];
 
-            // Mock stack events - all resources update together
             mockCFRepo.getStackEvents
                 // First poll: All IN_PROGRESS
                 .mockResolvedValueOnce([
@@ -205,7 +191,6 @@ describe('UpdateProgressMonitor', () => {
                 onProgress: onProgressCallback,
             });
 
-            // Advance through polling intervals
             await jest.advanceTimersByTimeAsync(2000);
             await jest.advanceTimersByTimeAsync(2000);
             await jest.advanceTimersByTimeAsync(2000);
@@ -269,7 +254,6 @@ describe('UpdateProgressMonitor', () => {
             expect(result.failedResources[0].logicalId).toBe('AttioLambdaFunction');
             expect(result.failedResources[0].reason).toBe('Subnet does not exist: subnet-invalid');
 
-            // Verify FAILED callback was triggered
             expect(onProgressCallback).toHaveBeenCalledWith({
                 logicalId: 'AttioLambdaFunction',
                 status: 'FAILED',
@@ -293,7 +277,6 @@ describe('UpdateProgressMonitor', () => {
                 },
             ]);
 
-            // Stack status shows rollback in progress
             mockCFRepo.getStackStatus.mockResolvedValue('UPDATE_ROLLBACK_IN_PROGRESS');
 
             const monitorPromise = monitor.monitorUpdate({
@@ -302,9 +285,6 @@ describe('UpdateProgressMonitor', () => {
                 onProgress: onProgressCallback,
             });
 
-            // Attach the rejection handler before advancing the fake clock: the
-            // monitor rejects while the timers run, and an unobserved rejection
-            // fails the test under Jest 30.
             const assertion = expect(monitorPromise).rejects.toThrow('Update operation failed and rolled back');
 
             await jest.advanceTimersByTimeAsync(2000);
@@ -322,7 +302,6 @@ describe('UpdateProgressMonitor', () => {
 
             const resourceLogicalIds = ['AttioLambdaFunction'];
 
-            // Mock events that never complete
             mockCFRepo.getStackEvents.mockResolvedValue([
                 {
                     LogicalResourceId: 'AttioLambdaFunction',
@@ -339,12 +318,8 @@ describe('UpdateProgressMonitor', () => {
                 onProgress: onProgressCallback,
             });
 
-            // Attach the rejection handler before advancing the fake clock: the
-            // monitor rejects while the timers run, and an unobserved rejection
-            // fails the test under Jest 30.
             const assertion = expect(monitorPromise).rejects.toThrow('Update operation timed out');
 
-            // Advance past 5 minute timeout (300000ms)
             await jest.advanceTimersByTimeAsync(300000 + 2000);
 
             await assertion;
@@ -397,7 +372,6 @@ describe('UpdateProgressMonitor', () => {
 
             await monitorPromise;
 
-            // IN_PROGRESS callback should only be called once (not twice for duplicate)
             const inProgressCalls = onProgressCallback.mock.calls.filter(
                 (call) => call[0].status === 'IN_PROGRESS'
             );
@@ -422,7 +396,6 @@ describe('UpdateProgressMonitor', () => {
             expect(result.updatedCount).toBe(0);
             expect(result.failedCount).toBe(0);
 
-            // Should not have polled CloudFormation
             expect(mockCFRepo.getStackEvents).not.toHaveBeenCalled();
         });
     });

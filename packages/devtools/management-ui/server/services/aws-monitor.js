@@ -15,13 +15,11 @@ export class AWSMonitoringService extends EventEmitter {
         this.stage = config.stage || process.env.STAGE || 'production'
         this.serviceName = config.serviceName || process.env.SERVICE_NAME || 'frigg'
         
-        // Initialize AWS clients
         this.cloudWatchClient = new CloudWatchClient({ region: this.region })
         this.lambdaClient = new LambdaClient({ region: this.region })
         this.apiGatewayClient = new APIGatewayClient({ region: this.region })
         this.sqsClient = new SQSClient({ region: this.region })
         
-        // Metrics collection interval (default 60 seconds)
         this.collectionInterval = config.collectionInterval || 60000
         this.metricsCache = new Map()
         this.isMonitoring = false
@@ -39,10 +37,8 @@ export class AWSMonitoringService extends EventEmitter {
         this.isMonitoring = true
         console.log(`Starting AWS monitoring for ${this.serviceName}-${this.stage}`)
         
-        // Initial collection
         await this.collectAllMetrics()
         
-        // Set up periodic collection
         this.monitoringInterval = setInterval(async () => {
             try {
                 await this.collectAllMetrics()
@@ -89,10 +85,8 @@ export class AWSMonitoringService extends EventEmitter {
                 collectionDuration: Date.now() - startTime
             }
 
-            // Update cache
             this.metricsCache.set('latest', allMetrics)
             
-            // Emit metrics for real-time updates
             this.emit('metrics', allMetrics)
             
             return allMetrics
@@ -107,17 +101,14 @@ export class AWSMonitoringService extends EventEmitter {
      */
     async collectLambdaMetrics() {
         try {
-            // List all functions for this service
             const listCommand = new ListFunctionsCommand({})
             const { Functions } = await this.lambdaClient.send(listCommand)
             
-            // Filter functions by service name and stage
             const serviceFunctions = Functions.filter(fn => 
                 fn.FunctionName.includes(this.serviceName) && 
                 fn.FunctionName.includes(this.stage)
             )
 
-            // Collect metrics for each function
             const functionMetrics = await Promise.all(
                 serviceFunctions.map(async (fn) => {
                     const metrics = await this.getLambdaMetrics(fn.FunctionName)
@@ -147,7 +138,7 @@ export class AWSMonitoringService extends EventEmitter {
      */
     async getLambdaMetrics(functionName) {
         const endTime = new Date()
-        const startTime = new Date(endTime.getTime() - 3600000) // Last hour
+        const startTime = new Date(endTime.getTime() - 3600000)
         
         const metricQueries = [
             { metricName: 'Invocations', stat: 'Sum' },
@@ -172,13 +163,12 @@ export class AWSMonitoringService extends EventEmitter {
                     ],
                     StartTime: startTime,
                     EndTime: endTime,
-                    Period: 300, // 5 minutes
+                    Period: 300,
                     Statistics: [query.stat]
                 })
                 
                 const { Datapoints } = await this.cloudWatchClient.send(command)
                 
-                // Get the most recent datapoint
                 const latestDatapoint = Datapoints.sort((a, b) => 
                     new Date(b.Timestamp) - new Date(a.Timestamp)
                 )[0]
@@ -200,16 +190,13 @@ export class AWSMonitoringService extends EventEmitter {
      */
     async collectAPIGatewayMetrics() {
         try {
-            // Get REST APIs
             const { items } = await this.apiGatewayClient.send(new GetRestApisCommand({}))
             
-            // Filter APIs by service name
             const serviceApis = items.filter(api => 
                 api.name.includes(this.serviceName) && 
                 api.name.includes(this.stage)
             )
 
-            // Collect metrics for each API
             const apiMetrics = await Promise.all(
                 serviceApis.map(async (api) => {
                     const metrics = await this.getAPIGatewayMetrics(api.name)
@@ -238,7 +225,7 @@ export class AWSMonitoringService extends EventEmitter {
      */
     async getAPIGatewayMetrics(apiName) {
         const endTime = new Date()
-        const startTime = new Date(endTime.getTime() - 3600000) // Last hour
+        const startTime = new Date(endTime.getTime() - 3600000)
         
         const metricQueries = [
             { metricName: 'Count', stat: 'Sum' },
@@ -263,13 +250,12 @@ export class AWSMonitoringService extends EventEmitter {
                     ],
                     StartTime: startTime,
                     EndTime: endTime,
-                    Period: 300, // 5 minutes
+                    Period: 300,
                     Statistics: [query.stat]
                 })
                 
                 const { Datapoints } = await this.cloudWatchClient.send(command)
                 
-                // Get the most recent datapoint
                 const latestDatapoint = Datapoints.sort((a, b) => 
                     new Date(b.Timestamp) - new Date(a.Timestamp)
                 )[0]
@@ -283,7 +269,6 @@ export class AWSMonitoringService extends EventEmitter {
             }
         }
         
-        // Calculate error rate
         if (metrics.count > 0) {
             metrics.errorRate = ((metrics['4xxerror'] + metrics['5xxerror']) / metrics.count) * 100
         } else {
@@ -298,16 +283,13 @@ export class AWSMonitoringService extends EventEmitter {
      */
     async collectSQSMetrics() {
         try {
-            // List all queues
             const { QueueUrls } = await this.sqsClient.send(new ListQueuesCommand({}))
             
-            // Filter queues by service name
             const serviceQueues = QueueUrls.filter(url => 
                 url.includes(this.serviceName) && 
                 url.includes(this.stage)
             )
 
-            // Get attributes for each queue
             const queueMetrics = await Promise.all(
                 serviceQueues.map(async (queueUrl) => {
                     const queueName = queueUrl.split('/').pop()
@@ -361,8 +343,6 @@ export class AWSMonitoringService extends EventEmitter {
      * Get historical metrics (last N collections)
      */
     getHistoricalMetrics(limit = 10) {
-        // This would typically query from a time-series database
-        // For now, we'll just return the latest metrics
         const latest = this.getLatestMetrics()
         return latest ? [latest] : []
     }
@@ -400,7 +380,6 @@ export class AWSMonitoringService extends EventEmitter {
     }
 }
 
-// Create singleton instance
 let monitoringService = null
 
 export function getMonitoringService(config = {}) {

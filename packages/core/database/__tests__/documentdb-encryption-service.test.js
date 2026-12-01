@@ -24,7 +24,6 @@ describe('DocumentDBEncryptionService', () => {
     let mockCryptor;
 
     beforeEach(() => {
-        // Create mock cryptor with predictable behavior
         mockCryptor = {
             encrypt: jest.fn(async (val) => {
                 const stringVal =
@@ -44,7 +43,6 @@ describe('DocumentDBEncryptionService', () => {
         // appDefinition.encryption.schema, which these tests rely on.
         registerCustomSchema({ User: { fields: ['username'] } });
 
-        // Create service with mock cryptor
         service = new DocumentDBEncryptionService({ cryptor: mockCryptor });
     });
 
@@ -130,7 +128,6 @@ describe('DocumentDBEncryptionService', () => {
 
             await service.encryptFields('User', doc);
 
-            // Original should be unchanged
             expect(doc.username).toBe(originalUsername);
         });
 
@@ -155,11 +152,9 @@ describe('DocumentDBEncryptionService', () => {
 
             const encrypted = await service.encryptFields('User', doc);
 
-            // Already encrypted field should not be re-encrypted
             expect(encrypted.username).toBe(
                 'YWVzLWtleS0x:TXlJVkhlcmU=:QWN0dWFsQ2lwaGVy:RW5jcnlwdGVk'
             );
-            // Plain field should be encrypted
             expect(encrypted.hashword).toBe(enc('plain_text'));
         });
     });
@@ -349,11 +344,8 @@ describe('DocumentDBEncryptionService', () => {
                 },
             };
 
-            // Note: Current implementation only handles 'data.access_token', not deeper nesting
-            // This test documents current behavior
             const encrypted = await service.encryptFields('Credential', doc);
 
-            // Should not encrypt deeply nested (not in schema)
             expect(encrypted.data.level1.level2.access_token).toBe('secret');
         });
 

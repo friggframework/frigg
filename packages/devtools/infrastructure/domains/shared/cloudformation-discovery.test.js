@@ -455,17 +455,14 @@ describe('CloudFormationDiscovery', () => {
                 .fn()
                 .mockReturnValue(mockEC2Client);
 
-            // Mock security group query for VPC ID
             mockEC2Client.send.mockResolvedValueOnce({
                 SecurityGroups: [{ VpcId: 'vpc-123' }],
             });
 
-            // Mock the VPC's default security group lookup (added in 37a354e8)
             mockEC2Client.send.mockResolvedValueOnce({
                 SecurityGroups: [{ GroupId: 'sg-default-123' }],
             });
 
-            // Mock subnet query
             mockEC2Client.send.mockResolvedValueOnce({
                 Subnets: [
                     {
@@ -526,12 +523,10 @@ describe('CloudFormationDiscovery', () => {
                 .fn()
                 .mockReturnValue(mockEC2Client);
 
-            // Mock security group query for VPC ID
             mockEC2Client.send.mockResolvedValueOnce({
                 SecurityGroups: [{ VpcId: 'vpc-123' }],
             });
 
-            // Mock subnet query failure
             mockEC2Client.send.mockRejectedValueOnce(
                 new Error('EC2 API Error')
             );
@@ -590,7 +585,6 @@ describe('CloudFormationDiscovery', () => {
                 Arn: 'arn:aws:kms:us-east-1:123456789:key/abc-123',
             });
 
-            // Pass serviceName and stage to discover alias
             cfDiscovery.serviceName = 'test-service';
             cfDiscovery.stage = 'dev';
 
@@ -652,7 +646,6 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Should use the key from stack resources, not query for alias
             expect(result.defaultKmsKeyId).toBe(
                 'arn:aws:kms:us-east-1:123456789:key/xyz-789'
             );
@@ -753,7 +746,6 @@ describe('CloudFormationDiscovery', () => {
                 'create-frigg-app-production'
             );
 
-            // Verify routing infrastructure was discovered
             expect(result.routeTableId).toBe('rtb-0b83aca77ccde20a6');
             expect(result.privateRouteTableId).toBe('rtb-0b83aca77ccde20a6');
             expect(result.natRoute).toBe('rtb-0b83aca77ccde20a6|0.0.0.0/0');
@@ -762,14 +754,12 @@ describe('CloudFormationDiscovery', () => {
                 'rtbassoc-0806f9783c4ea181f',
             ]);
 
-            // Verify VPC endpoints were discovered (both naming conventions)
             expect(result.vpcEndpoints).toBeDefined();
             expect(result.vpcEndpoints.s3).toBe('vpce-0352ceac2124c14be');
             expect(result.vpcEndpoints.dynamodb).toBe('vpce-0b06c4f631199ea68');
             expect(result.s3VpcEndpointId).toBe('vpce-0352ceac2124c14be');
             expect(result.dynamodbVpcEndpointId).toBe('vpce-0b06c4f631199ea68');
 
-            // Verify NO VPC/KMS resources (they're external)
             expect(result.defaultVpcId).toBeUndefined();
             expect(result.defaultKmsKeyId).toBeUndefined();
         });
@@ -800,7 +790,6 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Both naming conventions should work
             expect(result.vpcEndpoints.s3).toBe('vpce-legacy-s3');
             expect(result.vpcEndpoints.dynamodb).toBe('vpce-legacy-ddb');
             expect(result.s3VpcEndpointId).toBe('vpce-legacy-s3');
@@ -833,7 +822,6 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Lambda security group should be extracted
             expect(result.lambdaSecurityGroupId).toBe('sg-01002240c6a446202');
             // The Lambda SG must not masquerade as the VPC's default SG
             // (defaultSecurityGroupId is only ever the VPC default; see 37a354e8).
@@ -869,7 +857,6 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Both FriggNATRoute and FriggPrivateRoute should be recognized
             expect(result.natRoute).toBe('rtb-123|0.0.0.0/0');
             expect(result.routeTableId).toBe('rtb-123');
         });
@@ -892,7 +879,6 @@ describe('CloudFormationDiscovery', () => {
             mockProvider.describeStack.mockResolvedValue(mockStack);
             mockProvider.listStackResources.mockResolvedValue(mockResources);
 
-            // Mock EC2 DescribeRouteTables to return route table with VPC info
             mockProvider.getEC2Client = jest.fn().mockReturnValue({
                 send: jest.fn().mockResolvedValue({
                     RouteTables: [
@@ -916,13 +902,11 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Should extract VPC, NAT, and subnets from route table
             expect(result.defaultVpcId).toBe('vpc-extracted');
             expect(result.existingNatGatewayId).toBe('nat-extracted');
             expect(result.privateSubnetId1).toBe('subnet-1');
             expect(result.privateSubnetId2).toBe('subnet-2');
 
-            // Should NOT throw 'stackName is not defined' error
             expect(result).toBeDefined();
         });
     });
@@ -987,7 +971,6 @@ describe('CloudFormationDiscovery', () => {
             expect(result.existingLogicalIds).toContain('VPCEndpointS3'); // OLD naming
             expect(result.existingLogicalIds).toContain('VPCEndpointDynamoDB'); // OLD naming
 
-            // Should also have the flat discovery properties
             expect(result.routeTableId).toBe('rtb-123');
             expect(result.natRoute).toBe('rtb-123|0.0.0.0/0');
             expect(result.s3VpcEndpointId).toBe('vpce-s3-123');
@@ -1033,7 +1016,6 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Should track NEW naming pattern in existingLogicalIds
             expect(result.existingLogicalIds).toContain('FriggPrivateRoute');
             expect(result.existingLogicalIds).toContain('FriggS3VPCEndpoint');
             expect(result.existingLogicalIds).toContain(
@@ -1041,7 +1023,6 @@ describe('CloudFormationDiscovery', () => {
             );
             expect(result.existingLogicalIds).toContain('FriggKMSVPCEndpoint');
 
-            // Should NOT contain old naming patterns
             expect(result.existingLogicalIds).not.toContain('FriggNATRoute');
             expect(result.existingLogicalIds).not.toContain('VPCEndpointS3');
         });
@@ -1139,7 +1120,6 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Should have extracted subnets using VPC query approach
             expect(result.privateSubnetId1).toBe('subnet-aaa');
             expect(result.privateSubnetId2).toBe('subnet-bbb');
         });
@@ -1246,15 +1226,12 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Should select ONLY the 2 private subnets
             expect(result.privateSubnetId1).toBe('subnet-priv-1');
             expect(result.privateSubnetId2).toBe('subnet-priv-2');
 
-            // Should NOT select the public subnet
             expect(result.privateSubnetId1).not.toBe('subnet-public');
             expect(result.privateSubnetId2).not.toBe('subnet-public');
 
-            // Should record 0 associations for self-heal to detect
             expect(result.routeTableAssociationCount).toBe(0);
 
             // Verify the test actually exercised the fallback path:
@@ -1342,7 +1319,6 @@ describe('CloudFormationDiscovery', () => {
 
             const result = await cfDiscovery.discoverFromStack('test-stack');
 
-            // Should use first from route table, second from fallback
             expect(result.privateSubnetId1).toBe('subnet-aaa');
             expect(result.privateSubnetId2).toBe('subnet-bbb');
         });

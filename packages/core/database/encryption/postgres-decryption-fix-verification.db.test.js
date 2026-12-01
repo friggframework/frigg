@@ -9,14 +9,12 @@
  * - No encrypted tokens should leak through to the application layer
  */
 
-// Set up test environment for PostgreSQL with encryption
 process.env.DB_TYPE = 'postgresql';
 process.env.DATABASE_URL = process.env.FRIGG_TEST_POSTGRES_URL || 'postgresql://postgres:postgres@localhost:5432/frigg?schema=public';
 process.env.STAGE = 'integration-test';
 process.env.AES_KEY_ID = 'test-key-id';
 process.env.AES_KEY = 'test-aes-key-32-characters-long!';
 
-// Mock config to return postgresql
 jest.mock('../config', () => ({
     DB_TYPE: 'postgresql',
     getDatabaseType: jest.fn(() => 'postgresql'),
@@ -41,7 +39,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
     });
 
     afterAll(async () => {
-        // Cleanup test data
         if (testEntityId) {
             await prisma.entity.deleteMany({
                 where: { id: parseInt(testEntityId, 10) }
@@ -62,7 +59,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
     });
 
     afterEach(async () => {
-        // Clean up after each test
         if (testEntityId) {
             await prisma.entity.deleteMany({
                 where: { id: parseInt(testEntityId, 10) }
@@ -84,7 +80,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
     });
 
     test('✅ FIX VERIFICATION: findEntityById returns decrypted credential', async () => {
-        // Setup: Create user, credential, and entity
         const user = await prisma.user.create({
             data: {
                 type: 'INDIVIDUAL',
@@ -116,24 +111,20 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
         });
         testEntityId = entity.id.toString();
 
-        // Test: Fetch via repository
         const result = await repository.findEntityById(testEntityId);
 
-        // Verify: Credential is decrypted
         expect(result).toBeDefined();
         expect(result.credential).toBeDefined();
         expect(result.credential.data.access_token).toBe(TEST_TOKEN);
         expect(result.credential.data.refresh_token).toBe(TEST_REFRESH_TOKEN);
         expect(result.credential.data.domain).toBe(TEST_DOMAIN);
 
-        // Verify: No encrypted format (shouldn't contain ':' pattern)
         expect(result.credential.data.access_token).not.toContain(':');
 
         console.log('✅ findEntityById: Credential successfully decrypted!');
     });
 
     test('✅ FIX VERIFICATION: findEntitiesByUserId returns decrypted credentials', async () => {
-        // Setup
         const user = await prisma.user.create({
             data: {
                 type: 'INDIVIDUAL',
@@ -164,10 +155,8 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
         });
         testEntityId = entity.id.toString();
 
-        // Test
         const results = await repository.findEntitiesByUserId(testUserId.toString());
 
-        // Verify
         expect(results).toBeDefined();
         expect(results.length).toBeGreaterThan(0);
         const firstEntity = results[0];
@@ -179,7 +168,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
     });
 
     test('✅ FIX VERIFICATION: findEntitiesByIds returns decrypted credentials', async () => {
-        // Setup
         const user = await prisma.user.create({
             data: {
                 type: 'INDIVIDUAL',
@@ -210,10 +198,8 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
         });
         testEntityId = entity.id.toString();
 
-        // Test
         const results = await repository.findEntitiesByIds([testEntityId]);
 
-        // Verify
         expect(results).toBeDefined();
         expect(results.length).toBe(1);
         expect(results[0].credential).toBeDefined();
@@ -224,7 +210,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
     });
 
     test('✅ FIX VERIFICATION: createEntity returns decrypted credential', async () => {
-        // Setup
         const user = await prisma.user.create({
             data: {
                 type: 'INDIVIDUAL',
@@ -245,7 +230,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
         });
         testCredentialId = credential.id;
 
-        // Test: Create entity via repository
         const entity = await repository.createEntity({
             userId: testUserId.toString(),
             credentialId: testCredentialId.toString(),
@@ -255,7 +239,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
 
         testEntityId = entity.id;
 
-        // Verify
         expect(entity).toBeDefined();
         expect(entity.credential).toBeDefined();
         expect(entity.credential.data.access_token).toBe(TEST_TOKEN);
@@ -265,7 +248,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
     });
 
     test('✅ FIX VERIFICATION: updateEntity returns decrypted credential', async () => {
-        // Setup
         const user = await prisma.user.create({
             data: {
                 type: 'INDIVIDUAL',
@@ -296,12 +278,10 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
         });
         testEntityId = entity.id.toString();
 
-        // Test: Update entity via repository
         const updated = await repository.updateEntity(testEntityId, {
             name: 'Updated Name',
         });
 
-        // Verify
         expect(updated).toBeDefined();
         expect(updated.name).toBe('Updated Name');
         expect(updated.credential).toBeDefined();
@@ -312,7 +292,6 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
     });
 
     test('📊 COMPARISON: Verify tokens are encrypted in database but decrypted in repository', async () => {
-        // Setup
         const user = await prisma.user.create({
             data: {
                 type: 'INDIVIDUAL',
@@ -343,13 +322,11 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
         });
         testEntityId = entity.id.toString();
 
-        // 1. Check raw database (should be encrypted)
         const rawCred = await prisma.$queryRaw`
             SELECT data FROM "Credential" WHERE id = ${testCredentialId}
         `;
         const rawToken = rawCred[0].data.access_token;
 
-        // 2. Check via repository (should be decrypted)
         const repoEntity = await repository.findEntityById(testEntityId);
         const repoToken = repoEntity.credential.data.access_token;
 
@@ -357,11 +334,9 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
         console.log('Raw DB token (encrypted):', rawToken.substring(0, 50) + '...');
         console.log('Repository token (decrypted):', repoToken);
 
-        // Verify database has encrypted version
         expect(rawToken).toContain(':');
         expect(rawToken.split(':')).toHaveLength(4);
 
-        // Verify repository returns decrypted version
         expect(repoToken).toBe(TEST_TOKEN);
         expect(repoToken).not.toContain(':');
 

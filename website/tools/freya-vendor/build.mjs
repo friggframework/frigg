@@ -25,8 +25,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const websiteRoot = path.resolve(here, '..', '..'); // website/
-const repoRoot = path.resolve(websiteRoot, '..'); // frigg/
+const websiteRoot = path.resolve(here, '..', '..');
+const repoRoot = path.resolve(websiteRoot, '..');
 
 const FREYA_DIR = process.env.FREYA_DIR || path.resolve(repoRoot, '..', 'freya');
 const freyaModules = path.join(FREYA_DIR, 'node_modules');
@@ -39,9 +39,6 @@ if (!fs.existsSync(path.join(FREYA_DIR, 'packages', 'runtime', 'dist', 'create-a
     process.exit(1);
 }
 
-// Use the esbuild that ships in the Freya checkout so this needs no extra install.
-// pnpm keeps it in the nested store rather than hoisting it, so resolve it there
-// if a plain top-level require misses.
 const require = createRequire(path.join(freyaModules, 'noop.js'));
 function loadEsbuild() {
     try {
@@ -59,10 +56,6 @@ function loadEsbuild() {
 }
 const esbuild = loadEsbuild();
 
-// pnpm doesn't link the workspace packages into the root node_modules (the root
-// doesn't depend on them), and the packages import each other by bare
-// @freyaframework/* specifier. Materialize a scoped symlink tree so both our
-// imports and the internal cross-package imports resolve via nodePaths.
 const scopeDir = path.join(freyaModules, '@freyaframework');
 fs.mkdirSync(scopeDir, { recursive: true });
 for (const pkg of fs.readdirSync(path.join(FREYA_DIR, 'packages'))) {
@@ -81,7 +74,6 @@ await esbuild.build({
     platform: 'node',
     format: 'esm',
     target: 'node18',
-    // Resolve bare @freyaframework/* specifiers against the Freya checkout.
     nodePaths: [freyaModules],
     // Lazily-imported optional deps the assistant path never touches.
     external: ['@huggingface/transformers', 'pg', 'onnxruntime-node', 'sharp'],

@@ -29,7 +29,6 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { vpc: 'external' }
-                    // No external.vpcId provided
                 }
             };
             const discovery = {
@@ -50,14 +49,12 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { vpc: 'external' }
-                    // No external.vpcId provided
                 }
             };
             const discovery = {
                 stackManaged: [],
                 external: [],
                 fromCloudFormation: false
-                // No defaultVpcId discovered
             };
 
             expect(() => resolver.resolveVpc(appDefinition, discovery)).toThrow(
@@ -126,11 +123,9 @@ describe('VpcResourceResolver', () => {
         it('should throw error when auto mode finds no VPC (changed behavior)', () => {
             const appDefinition = {
                 vpc: { ownership: { vpc: 'auto' } }
-                // No management specified - defaults to discover
             };
             const discovery = { stackManaged: [], external: [], fromCloudFormation: false };
 
-            // NEW BEHAVIOR: Auto mode with no VPC found should throw error (prevent accidental VPC creation)
             expect(() => resolver.resolveVpc(appDefinition, discovery)).toThrow(
                 'VPC discovery failed: No VPC found'
             );
@@ -140,8 +135,6 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     enable: true,
-                    // No management specified - defaults to discover
-                    // No ownership specified - defaults to auto
                 }
             };
             const discovery = { 
@@ -150,7 +143,6 @@ describe('VpcResourceResolver', () => {
                 fromCloudFormation: false 
             };
 
-            // Should throw error instead of trying to create VPC
             expect(() => resolver.resolveVpc(appDefinition, discovery)).toThrow(
                 'VPC discovery failed: No VPC found'
             );
@@ -170,7 +162,6 @@ describe('VpcResourceResolver', () => {
                 fromCloudFormation: false 
             };
 
-            // Should NOT throw - create-new explicitly allows VPC creation
             const decision = resolver.resolveVpc(appDefinition, discovery);
             
             expect(decision.ownership).toBe(ResourceOwnership.STACK);
@@ -199,7 +190,6 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { securityGroup: 'external' }
-                    // No external.securityGroupIds provided
                 }
             };
             const discovery = {
@@ -220,14 +210,12 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { securityGroup: 'external' }
-                    // No external.securityGroupIds provided
                 }
             };
             const discovery = {
                 stackManaged: [],
                 external: [],
                 fromCloudFormation: false
-                // No defaultSecurityGroupId discovered
             };
 
             expect(() => resolver.resolveSecurityGroup(appDefinition, discovery)).toThrow(
@@ -247,13 +235,12 @@ describe('VpcResourceResolver', () => {
                 ],
                 external: [],
                 fromCloudFormation: true,
-                lambdaSecurityGroupId: 'sg-stack-managed', // Stack-managed SG
-                defaultSecurityGroupId: 'sg-default-vpc'   // Default VPC SG
+                lambdaSecurityGroupId: 'sg-stack-managed',
+                defaultSecurityGroupId: 'sg-default-vpc'
             };
 
             const decision = resolver.resolveSecurityGroup(appDefinition, discovery);
 
-            // Should use default SG, NOT the stack-managed one
             expect(decision.ownership).toBe(ResourceOwnership.EXTERNAL);
             expect(decision.physicalIds).toEqual(['sg-default-vpc']);
             expect(decision.reason).toContain('discovered default security group');
@@ -298,7 +285,6 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { subnets: 'external' }
-                    // No external.subnetIds provided
                 }
             };
             const discovery = {
@@ -320,14 +306,12 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { subnets: 'external' }
-                    // No external.subnetIds provided
                 }
             };
             const discovery = {
                 stackManaged: [],
                 external: [],
                 fromCloudFormation: false
-                // No privateSubnetId1/2 discovered
             };
 
             expect(() => resolver.resolveSubnets(appDefinition, discovery)).toThrow(
@@ -369,7 +353,7 @@ describe('VpcResourceResolver', () => {
             const decision = resolver.resolveSubnets(appDefinition, discovery);
 
             expect(decision.ownership).toBe(ResourceOwnership.EXTERNAL);
-            expect(decision.physicalIds).toHaveLength(2); // Takes first 2
+            expect(decision.physicalIds).toHaveLength(2);
             expect(decision.physicalIds).toEqual(['subnet-ext-1', 'subnet-ext-2']);
         });
 
@@ -421,7 +405,6 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { natGateway: 'external' }
-                    // No external.natGatewayId provided
                 }
             };
             const discovery = {
@@ -442,14 +425,12 @@ describe('VpcResourceResolver', () => {
             const appDefinition = {
                 vpc: {
                     ownership: { natGateway: 'external' }
-                    // No external.natGatewayId provided
                 }
             };
             const discovery = {
                 stackManaged: [],
                 external: [],
                 fromCloudFormation: false
-                // No natGatewayId discovered
             };
 
             expect(() => resolver.resolveNatGateway(appDefinition, discovery)).toThrow(
@@ -478,7 +459,7 @@ describe('VpcResourceResolver', () => {
         it('should skip DynamoDB endpoint when application uses MongoDB', () => {
             const appDefinition = {
                 vpc: { ownership: { vpcEndpoints: 'auto' } },
-                database: { mongoDB: { enable: true } }, // Using MongoDB, not DynamoDB
+                database: { mongoDB: { enable: true } },
                 encryption: { fieldLevelEncryptionMethod: 'kms' }
             };
             const discovery = {
@@ -489,18 +470,18 @@ describe('VpcResourceResolver', () => {
 
             const decisions = resolver.resolveVpcEndpoints(appDefinition, discovery);
 
-            expect(decisions.s3.ownership).toBe('stack'); // S3 always needed
-            expect(decisions.dynamodb.ownership).toBeNull(); // DynamoDB NOT needed
+            expect(decisions.s3.ownership).toBe('stack');
+            expect(decisions.dynamodb.ownership).toBeNull();
             expect(decisions.dynamodb.reason).toContain('MongoDB/PostgreSQL');
-            expect(decisions.kms.ownership).toBe('stack'); // KMS needed (encryption enabled)
-            expect(decisions.secretsManager.ownership).toBe('stack'); // SM always needed
-            expect(decisions.sqs.ownership).toBe('stack'); // SQS always needed
+            expect(decisions.kms.ownership).toBe('stack');
+            expect(decisions.secretsManager.ownership).toBe('stack');
+            expect(decisions.sqs.ownership).toBe('stack');
         });
 
         it('should skip DynamoDB endpoint when application uses PostgreSQL', () => {
             const appDefinition = {
                 vpc: { ownership: { vpcEndpoints: 'auto' } },
-                database: { postgres: { enable: true } }, // Using PostgreSQL, not DynamoDB
+                database: { postgres: { enable: true } },
             };
             const discovery = {
                 stackManaged: [],
@@ -517,7 +498,7 @@ describe('VpcResourceResolver', () => {
         it('should create DynamoDB endpoint when explicitly enabled', () => {
             const appDefinition = {
                 vpc: { ownership: { vpcEndpoints: 'auto' } },
-                database: { dynamodb: { enable: true } }, // Explicitly using DynamoDB
+                database: { dynamodb: { enable: true } },
             };
             const discovery = {
                 stackManaged: [],
@@ -527,13 +508,13 @@ describe('VpcResourceResolver', () => {
 
             const decisions = resolver.resolveVpcEndpoints(appDefinition, discovery);
 
-            expect(decisions.dynamodb.ownership).toBe('stack'); // DynamoDB needed
+            expect(decisions.dynamodb.ownership).toBe('stack');
         });
 
         it('should allow deletion of DynamoDB endpoint when not needed', () => {
             const appDefinition = {
                 vpc: { ownership: { vpcEndpoints: 'auto' } },
-                database: { mongoDB: { enable: true } }, // Using MongoDB (DynamoDB not needed)
+                database: { mongoDB: { enable: true } },
             };
             const discovery = {
                 stackManaged: [
@@ -545,7 +526,6 @@ describe('VpcResourceResolver', () => {
 
             const decisions = resolver.resolveVpcEndpoints(appDefinition, discovery);
 
-            // Should return null (allow CloudFormation to delete it since not needed)
             expect(decisions.dynamodb.ownership).toBeNull();
             expect(decisions.dynamodb.reason).toContain('MongoDB/PostgreSQL');
         });
@@ -620,7 +600,7 @@ describe('VpcResourceResolver', () => {
                         }
                     }
                 },
-                database: { dynamodb: { enable: true } } // Enable DynamoDB
+                database: { dynamodb: { enable: true } }
             };
             const discovery = { stackManaged: [], external: [], fromCloudFormation: false };
 
@@ -630,13 +610,13 @@ describe('VpcResourceResolver', () => {
             expect(decisions.s3.physicalId).toBe('vpce-s3-123');
             expect(decisions.dynamodb.ownership).toBe(ResourceOwnership.EXTERNAL);
             expect(decisions.dynamodb.physicalId).toBe('vpce-ddb-456');
-            expect(decisions.kms.ownership).toBeNull(); // Not provided
+            expect(decisions.kms.ownership).toBeNull();
         });
 
         it('should auto-resolve to STACK when endpoints found in stack', () => {
             const appDefinition = {
                 vpc: { ownership: { vpcEndpoints: 'auto' } },
-                database: { dynamodb: { enable: true } } // Enable DynamoDB
+                database: { dynamodb: { enable: true } }
             };
             const discovery = {
                 stackManaged: [
@@ -658,8 +638,8 @@ describe('VpcResourceResolver', () => {
         it('should auto-resolve mixed: some in stack, some new', () => {
             const appDefinition = {
                 vpc: { ownership: { vpcEndpoints: 'auto' } },
-                encryption: { fieldLevelEncryptionMethod: 'kms' },  // Enable KMS endpoint
-                database: { dynamodb: { enable: true } }  // Enable DynamoDB
+                encryption: { fieldLevelEncryptionMethod: 'kms' },
+                database: { dynamodb: { enable: true } }
             };
             const discovery = {
                 stackManaged: [
@@ -674,7 +654,6 @@ describe('VpcResourceResolver', () => {
             expect(decisions.s3.ownership).toBe(ResourceOwnership.STACK);
             expect(decisions.s3.physicalId).toBe('vpce-s3-stack');
 
-            // Others not in stack - should create new
             expect(decisions.dynamodb.ownership).toBe(ResourceOwnership.STACK);
             expect(decisions.dynamodb.physicalId).toBeUndefined();
             expect(decisions.kms.ownership).toBe(ResourceOwnership.STACK);
@@ -749,7 +728,7 @@ describe('VpcResourceResolver', () => {
             expect(decisions.vpc.physicalId).toBe('vpc-shared-production');
             expect(decisions.securityGroup.ownership).toBe(ResourceOwnership.STACK);
             expect(decisions.subnets.ownership).toBe(ResourceOwnership.STACK);
-            expect(decisions.natGateway.ownership).toBe(ResourceOwnership.STACK); // Not found, create new
+            expect(decisions.natGateway.ownership).toBe(ResourceOwnership.STACK);
         });
     });
 
@@ -759,14 +738,13 @@ describe('VpcResourceResolver', () => {
                 vpc: { 
                     enable: true, 
                     ownership: {},
-                    management: 'create-new' // Explicitly allow VPC creation
+                    management: 'create-new'
                 }
             };
             const discovery = { stackManaged: [], external: [], fromCloudFormation: false };
 
             const decisions = resolver.resolveAll(appDefinition, discovery);
 
-            // All should be STACK (create new)
             expect(decisions.vpc.ownership).toBe(ResourceOwnership.STACK);
             expect(decisions.securityGroup.ownership).toBe(ResourceOwnership.STACK);
             expect(decisions.subnets.ownership).toBe(ResourceOwnership.STACK);
@@ -791,7 +769,6 @@ describe('VpcResourceResolver', () => {
 
             const decisions = resolver.resolveAll(appDefinition, discovery);
 
-            // CRITICAL: All resources in stack must get STACK ownership
             expect(decisions.vpc.ownership).toBe(ResourceOwnership.STACK);
             expect(decisions.vpc.physicalId).toBe('vpc-123');
 
@@ -829,11 +806,9 @@ describe('VpcResourceResolver', () => {
 
             const decisions = resolver.resolveAll(appDefinition, discovery);
 
-            // VPC is external
             expect(decisions.vpc.ownership).toBe(ResourceOwnership.EXTERNAL);
             expect(decisions.vpc.physicalId).toBe('vpc-shared-across-stages');
 
-            // But security group and subnets are stack-managed
             expect(decisions.securityGroup.ownership).toBe(ResourceOwnership.STACK);
             expect(decisions.subnets.ownership).toBe(ResourceOwnership.STACK);
         });

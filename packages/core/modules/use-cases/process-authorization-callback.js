@@ -4,10 +4,6 @@ const { getLogger } = require('../../logs');
 
 const log = getLogger('frigg.modules.authorization_callback');
 
-// Statuses considered "broken" for an integration whose credentials have just
-// been successfully re-authorized. Both ERROR (system-driven auth failure) and
-// DISABLED (user paused the integration) are flipped back to ENABLED when the
-// user completes a new authorization flow.
 const STATUSES_RESET_ON_REAUTH = ['ERROR', 'DISABLED'];
 
 class ProcessAuthorizationCallback {
@@ -48,10 +44,6 @@ class ProcessAuthorizationCallback {
             );
         }
 
-        // Bootstrap the Module with the existing entity (if any) so the API
-        // requester is preloaded with prior tokens. This enables a refresh
-        // fallback when callers lack a fresh OAuth code, and lets us match a
-        // re-auth back to the existing credential record by id.
         const existingEntities =
             await this.moduleRepository.findEntitiesByUserIdAndModuleName(
                 userId,
@@ -96,12 +88,6 @@ class ProcessAuthorizationCallback {
                 eventName: `${log.name}.token_exchanged`,
                 tokenKeys: Object.keys(tokenResponse || {}),
             });
-            // Belt-and-suspenders: persist tokens explicitly here rather than
-            // relying solely on the DLGT_TOKEN_UPDATE notification chain
-            // inside setTokens. The notification path remains in place but
-            // has been observed to no-op silently in some prod paths,
-            // leaving newly-issued tokens unsaved while the user-visible
-            // OAuth flow appears to succeed.
             await this.onTokenUpdate(module, moduleDefinition, userId);
         } else {
             log.debug('Setting auth params', {
@@ -164,9 +150,6 @@ class ProcessAuthorizationCallback {
             credentialId: module.credential.id,
         });
 
-        // Best-effort: a hiccup here must not fail a successful re-auth whose
-        // credential + entity are already persisted. Operators can recover
-        // stuck integrations manually.
         try {
             const restoredCount = await this.restoreIntegrationsForEntity(
                 persistedEntity.id
@@ -254,14 +237,6 @@ class ProcessAuthorizationCallback {
         });
 
         if (existingEntity) {
-            // Repoint the entity's credentialId when re-auth produced a
-            // different credential than the one currently linked. This
-            // happens when the user re-authenticates against a different
-            // workspace/account of the same provider — `upsertCredential`
-            // matches/creates a credential keyed by externalId, but
-            // findEntity matches the entity by its own externalId, leaving
-            // the entity still linked to the prior workspace's credential
-            // unless we explicitly update the link.
             const existingCredentialId = existingEntity.credential?.id;
             if (
                 credentialId &&

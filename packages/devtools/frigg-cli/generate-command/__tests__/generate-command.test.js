@@ -21,7 +21,6 @@ const path = require('path');
  * - All callers updated to use getFeatureSummary(appDefinition)
  */
 
-// Mock ONLY external boundaries - let template generators run!
 jest.mock('fs', () => ({
     readFileSync: jest.fn(),
     existsSync: jest.fn(),
@@ -29,26 +28,16 @@ jest.mock('fs', () => ({
     writeFileSync: jest.fn()
 }));
 jest.mock('../../utils/backend-path', () => ({
-    findNearestBackendPackageJson: jest.fn()  // External: file system discovery
+    findNearestBackendPackageJson: jest.fn()
 }));
 jest.mock('@inquirer/prompts', () => ({
-    select: jest.fn()  // External: interactive user input
+    select: jest.fn()
 }));
 
-// DON'T mock these - let them run to test actual template generation:
-// - generateCloudFormationTemplate (tests YAML syntax)
-// - generateTerraformTemplate (tests HCL syntax)
-// - generateAzureARMTemplate (tests JSON syntax)
-// - generateGCPDeploymentManagerTemplate (tests YAML syntax)
-
-// Require after mocks
 const fs = require('fs');
 const { findNearestBackendPackageJson } = require('../../utils/backend-path');
 const { select } = require('@inquirer/prompts');
 const generateCommand = require('../index');
-
-// NOTE: We test via generateCommand() which internally uses the real generators
-// No need to import generators directly - they run when generateCommand() is called
 
 describe('Generate Command', () => {
     const mockBackendDir = '/mock/backend';
@@ -58,26 +47,20 @@ describe('Generate Command', () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
-        // Mock process.exit
         jest.spyOn(process, 'exit').mockImplementation(() => {});
 
-        // Mock console methods
         jest.spyOn(console, 'log').mockImplementation(() => {});
         jest.spyOn(console, 'error').mockImplementation(() => {});
 
-        // Re-setup mocks after clearAllMocks
         findNearestBackendPackageJson.mockResolvedValue(mockPackageJsonPath);
 
-        // Re-setup fs mock implementations
         fs.readFileSync.mockImplementation((filePath, encoding) => {
-            // Normalize path to handle different separators
             const normalizedPath = filePath.toString();
 
             if (normalizedPath === mockPackageJsonPath || normalizedPath.endsWith('backend/package.json')) {
                 return JSON.stringify({ name: 'test-app' });
             }
 
-            // For any other file, throw ENOENT like real fs would
             const error = new Error(`ENOENT: no such file or directory, open '${filePath}'`);
             error.code = 'ENOENT';
             throw error;
@@ -88,7 +71,7 @@ describe('Generate Command', () => {
                 return true;
             }
             if (filePath.includes('backend/infrastructure')) {
-                return false; // Directory doesn't exist, will be created
+                return false;
             }
             return true;
         });
@@ -96,7 +79,6 @@ describe('Generate Command', () => {
         fs.mkdirSync.mockImplementation(() => {});
         fs.writeFileSync.mockImplementation(() => {});
 
-        // Mock the app definition module
         const mockAppDefinition = {
             vpc: { enable: true },
             encryption: { fieldLevelEncryptionMethod: 'kms' },
@@ -104,14 +86,12 @@ describe('Generate Command', () => {
             websockets: { enable: false }
         };
 
-        // Use jest.doMock to mock the dynamic require
         jest.doMock(mockAppDefinitionPath, () => mockAppDefinition, { virtual: true });
     });
     
     afterEach(() => {
         jest.restoreAllMocks();
 
-        // Clean up the mock
         jest.dontMock(mockAppDefinitionPath);
     });
     
@@ -125,13 +105,11 @@ describe('Generate Command', () => {
                 stackName: 'test-stack'
             });
 
-            // Verify file was written with correct path
             expect(fs.writeFileSync).toHaveBeenCalledWith(
                 expect.stringContaining('frigg-deployment-aws-cloudformation.yaml'),
                 expect.any(String)
             );
 
-            // Get the actual generated template content
             const writeCall = fs.writeFileSync.mock.calls.find(call =>
                 call[0].includes('frigg-deployment-aws-cloudformation.yaml')
             );
@@ -139,20 +117,16 @@ describe('Generate Command', () => {
             expect(writeCall).toBeDefined();
             const [filePath, generatedTemplate] = writeCall;
 
-            // Verify template has valid CloudFormation YAML structure
             expect(generatedTemplate).toContain('AWSTemplateFormatVersion: \'2010-09-09\'');
             expect(generatedTemplate).toContain('Description:');
             expect(generatedTemplate).toContain('Resources:');
 
-            // Verify IAM user resource exists
             expect(generatedTemplate).toContain('Type: AWS::IAM::User');
 
-            // Verify feature-based policies are included (uses ManagedPolicy, not Policy)
-            expect(generatedTemplate).toContain('AWS::IAM::ManagedPolicy'); // Managed policies
-            expect(generatedTemplate).toContain('kms:'); // KMS permissions
-            expect(generatedTemplate).toContain('ssm:'); // SSM permissions (via parameters)
+            expect(generatedTemplate).toContain('AWS::IAM::ManagedPolicy');
+            expect(generatedTemplate).toContain('kms:');
+            expect(generatedTemplate).toContain('ssm:');
 
-            // Verify no WebSocket permissions (websockets: false in mock)
             expect(generatedTemplate).not.toContain('execute-api:ManageConnections');
 
             expect(console.log).toHaveBeenCalledWith(expect.stringContaining('✅ Generated cloudformation template for aws'));
@@ -187,13 +161,11 @@ describe('Generate Command', () => {
                 output: 'backend/infrastructure'
             });
 
-            // Verify file was written with correct path
             expect(fs.writeFileSync).toHaveBeenCalledWith(
                 expect.stringContaining('frigg-deployment-aws-terraform.tf'),
                 expect.any(String)
             );
 
-            // Get the actual generated template content
             const writeCall = fs.writeFileSync.mock.calls.find(call =>
                 call[0].includes('frigg-deployment-aws-terraform.tf')
             );
@@ -201,58 +173,45 @@ describe('Generate Command', () => {
             expect(writeCall).toBeDefined();
             const [filePath, generatedTemplate] = writeCall;
 
-            // Verify template has valid Terraform HCL structure
             expect(generatedTemplate).toContain('terraform {');
             expect(generatedTemplate).toContain('required_providers {');
-            expect(generatedTemplate).toContain('source  = "hashicorp/aws"'); // AWS provider config
+            expect(generatedTemplate).toContain('source  = "hashicorp/aws"');
 
-            // Verify IAM user resource exists
             expect(generatedTemplate).toContain('resource "aws_iam_user"');
 
-            // Verify feature variables are defined
             expect(generatedTemplate).toContain('variable "enable_vpc"');
             expect(generatedTemplate).toContain('variable "enable_kms"');
             expect(generatedTemplate).toContain('variable "enable_ssm"');
 
-            // Verify feature-based policies
             expect(generatedTemplate).toContain('resource "aws_iam_policy"');
 
-            // Verify brace matching (valid HCL syntax)
             const openBraces = (generatedTemplate.match(/{/g) || []).length;
             const closeBraces = (generatedTemplate.match(/}/g) || []).length;
             expect(openBraces).toBe(closeBraces);
         });
     });
     
-    // TODO: Update Azure/GCP tests to follow same pattern as CloudFormation/Terraform
-    // Skipping for now to focus on core AWS templates
     describe.skip('Azure Generators', () => {
         it('should generate ARM template for Azure', async () => {
-            // Test disabled - needs update to test actual generator output
         });
 
         it('should generate Terraform template for Azure', async () => {
-            // Test disabled - needs update to test actual generator output
         });
     });
     
     describe.skip('GCP Generators', () => {
         it('should generate Deployment Manager template for GCP', async () => {
-            // Test disabled - needs update to test actual generator output
         });
 
         it('should generate Terraform template for GCP', async () => {
-            // Test disabled - needs update to test actual generator output
         });
     });
     
     describe.skip('Interactive Mode', () => {
         it('should prompt for provider and format when not provided', async () => {
-            // Test disabled - needs update to work with unmocked generators
         });
 
         it('should handle user cancellation gracefully', async () => {
-            // Test disabled - needs update to work with unmocked generators
         });
     });
     

@@ -1,4 +1,3 @@
-// Removed Integration wrapper - using IntegrationBase directly
 const {
     mapIntegrationClassToIntegrationDTO,
 } = require('../utils/map-integration-dto');
@@ -60,8 +59,6 @@ class CreateIntegration {
             `[Frigg] Created integration ${integrationRecord.id} for user ${userId}`
         );
 
-        // A concurrent request may have created a matching row between the
-        // lookup above and this insert; re-check before any side effects run.
         const survivor = await this._findSurvivor(
             userId,
             config?.type,
@@ -91,11 +88,6 @@ class CreateIntegration {
     }
 
     async _reuseExisting(integrationRecord, config) {
-        // The caller may be reconnecting with changed settings. Persist the
-        // requested config onto the reused row as a shallow patch, so new
-        // values take effect while keys added during the original create
-        // (webhook ids, secrets) survive. `type` is re-written to the same
-        // value it dedupe-matched on, which is a harmless no-op.
         if (config && Object.keys(config).length > 0) {
             integrationRecord =
                 await this.integrationRepository.patchIntegrationConfig(
@@ -109,20 +101,11 @@ class CreateIntegration {
         );
 
         if (integrationInstance.status === 'IN_CREATION') {
-            // ON_CREATE never finished for this row (crashed mid-setup or is
-            // still running concurrently). Re-firing ON_CREATE here would
-            // risk re-registering a webhook a partially-completed attempt
-            // already created — unsafe without idempotent setup, which is a
-            // separate, larger change. Surfaced loudly rather than silently
-            // reused as if healthy, so it's diagnosable; testAuth below still
-            // runs and can at least surface bad credentials as ERROR.
             console.warn(
                 `[Frigg] Integration ${integrationInstance.id} is still IN_CREATION on reuse — setup never completed`
             );
         }
 
-        // User is actively trying to reconnect; here if the integration is
-        // disabled, we can enable it again.
         const authPassed = await integrationInstance.testAuth();
         await integrationInstance.reconcileAuthStatus(authPassed);
         if (integrationInstance.status === 'DISABLED') {
@@ -142,14 +125,6 @@ class CreateIntegration {
 
         const live = candidates.filter(
             (integration) =>
-                // An IN_DELETION row is either mid-teardown or a zombie left
-                // behind by a failed deleteIntegrationById call — never a live
-                // integration. Treating it as a duplicate would hand a
-                // reinstall attempt a row nothing will ever move out of
-                // IN_DELETION, silently discarded by the queue worker forever.
-                // Let a fresh create proceed instead; the zombie is cleaned up
-                // out-of-band, matching how teardown failures are already
-                // handled here.
                 integration.status !== 'IN_DELETION' &&
                 integration.config?.type === type
         );
@@ -164,10 +139,6 @@ class CreateIntegration {
             );
         });
 
-        // Entities may have been attached after create (addEntitiesToIntegration),
-        // so a reconnect that sends the original entities must still find the
-        // integration that now holds them, instead of creating a second one
-        // that would share those entities.
         const supersets = live.filter((integration) => {
             const current = entitySet(integration);
             return [...target].every((id) => current.has(id));
@@ -185,17 +156,12 @@ class CreateIntegration {
         return supersets.length ? this._pickOldest(supersets) : null;
     }
 
-    // After an insert the new row is itself an exact match, so the survivor
-    // is the oldest of every exact or superset match (the new row included):
-    // an older integration that already holds these entities always wins.
     async _findSurvivor(userId, type, entityIds) {
         const { exact, supersets } = await this._findMatches(
             userId,
             type,
             entityIds
         );
-        // supersets includes the exact matches; it is empty only for an
-        // empty entity set, where exact matching alone applies.
         const matches = supersets.length ? supersets : exact;
         return matches.length ? this._pickOldest(matches) : null;
     }

@@ -18,7 +18,6 @@ class TemplateEngine {
      * Setup default Handlebars helpers
      */
     setupDefaultHelpers() {
-        // String manipulation helpers
         handlebars.registerHelper('capitalize', (str) => {
             return str.charAt(0).toUpperCase() + str.slice(1);
         });
@@ -43,13 +42,11 @@ class TemplateEngine {
             return str.toUpperCase();
         });
 
-        // Array helpers
         handlebars.registerHelper('each', handlebars.helpers.each);
         handlebars.registerHelper('join', (array, separator) => {
             return Array.isArray(array) ? array.join(separator || ', ') : '';
         });
 
-        // Conditional helpers
         handlebars.registerHelper('if', handlebars.helpers.if);
         handlebars.registerHelper('unless', handlebars.helpers.unless);
         handlebars.registerHelper('eq', (a, b) => a === b);
@@ -57,7 +54,6 @@ class TemplateEngine {
         handlebars.registerHelper('gt', (a, b) => a > b);
         handlebars.registerHelper('lt', (a, b) => a < b);
 
-        // JSON helpers
         handlebars.registerHelper('json', (obj) => {
             return JSON.stringify(obj, null, 2);
         });
@@ -66,7 +62,6 @@ class TemplateEngine {
             return JSON.stringify(obj);
         });
 
-        // Date helpers
         handlebars.registerHelper('now', () => {
             return new Date().toISOString();
         });
@@ -75,7 +70,6 @@ class TemplateEngine {
             return new Date().getFullYear();
         });
 
-        // Code generation specific helpers
         handlebars.registerHelper('indent', (text, spaces = 2) => {
             const indent = ' '.repeat(spaces);
             return text.split('\n').map(line => line.trim() ? indent + line : line).join('\n');
@@ -262,31 +256,26 @@ class TemplateEngine {
 
         const files = [];
 
-        // Generate package.json
         files.push({
             name: 'package.json',
             content: this.generateScaffoldPackageJson(data)
         });
 
-        // Generate main app file
         files.push({
             name: 'app.js',
             content: this.generateAppJs(data)
         });
 
-        // Generate README
         files.push({
             name: 'README.md',
             content: this.generateScaffoldReadme(data)
         });
 
-        // Generate environment files
         files.push({
             name: '.env.example',
             content: this.generateEnvExample(data)
         });
 
-        // Generate serverless.yml if serverless template
         if (template === 'serverless') {
             files.push({
                 name: 'serverless.yml',
@@ -294,7 +283,6 @@ class TemplateEngine {
             });
         }
 
-        // Generate Docker files if enabled
         if (features.docker) {
             files.push({
                 name: 'Dockerfile',
@@ -306,7 +294,6 @@ class TemplateEngine {
             });
         }
 
-        // Generate CI configuration if enabled
         if (features.ci) {
             files.push({
                 name: '.github/workflows/ci.yml',
@@ -382,14 +369,11 @@ class TemplateEngine {
      */
     async generateAndInstallIntegration(config, projectPath) {
         try {
-            // Generate integration files
             const result = this.generateIntegration(config);
             
-            // Create integration directory
             const integrationDir = path.join(projectPath, 'src', 'integrations', config.name);
             const writtenFiles = await this.writeFiles(result.files, integrationDir);
 
-            // Use CLI to install the integration
             await this.executeFriggCommand('install', [config.name], projectPath);
 
             return {
@@ -405,7 +389,6 @@ class TemplateEngine {
         }
     }
 
-    // Helper methods for code generation
     getAuthFields(type) {
         const authFields = {
             api: [
@@ -438,20 +421,15 @@ class TemplateEngine {
         return str.replace(/-([a-z])/g, (g) => g[1].toUpperCase());
     }
 
-    // Code generation methods (implementations would go here)
     generateIntegrationCode(data) {
-        // Implementation for integration code generation
-        // This would use the template patterns from the CLI
         return `// Generated integration code for ${data.name}`;
     }
 
     generateTestCode(data) {
-        // Implementation for test code generation
         return `// Generated test code for ${data.name}`;
     }
 
     generatePackageJson(data) {
-        // Implementation for package.json generation
         return JSON.stringify({
             name: `@friggframework/${data.name}`,
             version: '0.1.0',
@@ -460,22 +438,18 @@ class TemplateEngine {
     }
 
     generateReadme(data) {
-        // Implementation for README generation
         return `# ${data.displayName}\n\n${data.description}`;
     }
 
     generateRouterCode(data) {
-        // Implementation for router code generation
         return `// Generated router code for ${data.name}`;
     }
 
     generateServiceCode(data) {
-        // Implementation for service code generation
         return `// Generated service code for ${data.name}`;
     }
 
     generateOpenAPISpec(data) {
-        // Implementation for OpenAPI spec generation
         return JSON.stringify({
             openapi: '3.0.0',
             info: {
@@ -486,12 +460,10 @@ class TemplateEngine {
     }
 
     generateAPIReadme(data) {
-        // Implementation for API README generation
         return `# ${data.name} API\n\n${data.description}`;
     }
 
     generateScaffoldPackageJson(data) {
-        // Implementation for scaffold package.json generation
         return JSON.stringify({
             name: data.name,
             version: '1.0.0',
@@ -500,37 +472,30 @@ class TemplateEngine {
     }
 
     generateAppJs(data) {
-        // Implementation for app.js generation
         return `// Generated app.js for ${data.name}`;
     }
 
     generateScaffoldReadme(data) {
-        // Implementation for scaffold README generation
         return `# ${data.name}\n\n${data.description}`;
     }
 
     generateEnvExample(data) {
-        // Implementation for .env.example generation
         return `# Environment variables for ${data.name}`;
     }
 
     generateServerlessYml(data) {
-        // Implementation for serverless.yml generation
         return `service: ${data.name}`;
     }
 
     generateDockerfile(data) {
-        // Implementation for Dockerfile generation
         return `FROM node:18-alpine`;
     }
 
     generateDockerCompose(data) {
-        // Implementation for docker-compose.yml generation
         return `version: '3.8'`;
     }
 
     generateCIConfig(data) {
-        // Implementation for CI configuration generation
         return `name: CI`;
     }
 }

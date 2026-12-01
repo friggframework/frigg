@@ -39,7 +39,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         this.emit('workflow:started', workflow);
 
         try {
-            // Step 1: Discover integration details
             await this.executeStep(workflow, 'discover', async () => {
                 const details = await this.discoveryService.getIntegrationDetails(
                     `@friggframework/api-module-${integrationName}`
@@ -48,7 +47,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return details;
             });
 
-            // Step 2: Install integration
             await this.executeStep(workflow, 'install', async () => {
                 const result = await this.installerService.installIntegration({
                     packageName: workflow.integrationDetails.name,
@@ -58,7 +56,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return result;
             });
 
-            // Step 3: Configure integration
             await this.executeStep(workflow, 'configure', async () => {
                 const config = await this.configureIntegration(
                     integrationName,
@@ -69,7 +66,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return config;
             });
 
-            // Step 4: Create test user
             await this.executeStep(workflow, 'create-test-user', async () => {
                 const user = await this.createTestUser({
                     integration: integrationName,
@@ -80,7 +76,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return user;
             });
 
-            // Step 5: Generate credentials
             await this.executeStep(workflow, 'generate-credentials', async () => {
                 const credentials = await this.generateTestCredentials(
                     workflow.testUser.id,
@@ -91,7 +86,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return credentials;
             });
 
-            // Step 6: Create connection
             await this.executeStep(workflow, 'create-connection', async () => {
                 const connection = await this.createConnection({
                     userId: workflow.testUser.id,
@@ -103,14 +97,12 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return connection;
             });
 
-            // Step 7: Test connection
             await this.executeStep(workflow, 'test-connection', async () => {
                 const testResult = await this.testConnection(workflow.connection.id);
                 workflow.testResult = testResult;
                 return testResult;
             });
 
-            // Step 8: Setup environment variables
             await this.executeStep(workflow, 'setup-environment', async () => {
                 const envVars = await this.setupEnvironmentVariables(
                     integrationName,
@@ -162,7 +154,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         this.emit('workflow:started', workflow);
 
         try {
-            // Process integrations in batches for optimal performance
             const batchSize = options.batchSize || 3;
             const batches = this.createBatches(integrations, batchSize);
 
@@ -226,14 +217,12 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         this.emit('workflow:started', workflow);
 
         try {
-            // Step 1: Discover recommended integrations
             await this.executeStep(workflow, 'discover-recommended', async () => {
                 const recommended = await this.getRecommendedIntegrations(options.projectType);
                 workflow.recommendedIntegrations = recommended;
                 return recommended;
             });
 
-            // Step 2: Install core integrations
             const coreIntegrations = options.integrations || workflow.recommendedIntegrations.slice(0, 3);
             await this.executeStep(workflow, 'install-core', async () => {
                 const results = await this.bulkIntegrationSetup(
@@ -243,7 +232,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return results;
             });
 
-            // Step 3: Create test user pool
             await this.executeStep(workflow, 'create-user-pool', async () => {
                 const users = await this.createTestUserPool({
                     count: options.testUserCount || 5,
@@ -253,7 +241,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return users;
             });
 
-            // Step 4: Setup mock data
             await this.executeStep(workflow, 'setup-mock-data', async () => {
                 const mockData = await this.setupMockData({
                     users: workflow.testUsers,
@@ -264,7 +251,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return mockData;
             });
 
-            // Step 5: Configure environment
             await this.executeStep(workflow, 'configure-environment', async () => {
                 const envConfig = await this.configureDevelopmentEnvironment({
                     integrations: coreIntegrations,
@@ -275,7 +261,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return envConfig;
             });
 
-            // Step 6: Validate setup
             await this.executeStep(workflow, 'validate-setup', async () => {
                 const validation = await this.validateDevelopmentSetup(workflow);
                 workflow.validation = validation;
@@ -316,21 +301,18 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         this.emit('workflow:started', workflow);
 
         try {
-            // Step 1: Analyze existing project
             await this.executeStep(workflow, 'analyze-project', async () => {
                 const analysis = await this.analyzeExistingProject(projectPath);
                 workflow.projectAnalysis = analysis;
                 return analysis;
             });
 
-            // Step 2: Backup current state
             await this.executeStep(workflow, 'backup-project', async () => {
                 const backup = await this.backupProject(projectPath);
                 workflow.backupPath = backup.path;
                 return backup;
             });
 
-            // Step 3: Migrate integrations
             await this.executeStep(workflow, 'migrate-integrations', async () => {
                 const migrations = await this.migrateIntegrations(
                     workflow.projectAnalysis.integrations,
@@ -340,7 +322,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return migrations;
             });
 
-            // Step 4: Update configuration
             await this.executeStep(workflow, 'update-configuration', async () => {
                 const config = await this.updateProjectConfiguration({
                     projectPath,
@@ -352,7 +333,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return config;
             });
 
-            // Step 5: Migrate environment variables
             await this.executeStep(workflow, 'migrate-environment', async () => {
                 const envMigration = await this.migrateEnvironmentVariables(
                     projectPath,
@@ -362,7 +342,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
                 return envMigration;
             });
 
-            // Step 6: Test migration
             await this.executeStep(workflow, 'test-migration', async () => {
                 const tests = await this.testMigratedProject(projectPath);
                 workflow.testResults = tests;
@@ -377,7 +356,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             return workflow;
 
         } catch (error) {
-            // Rollback on failure
             if (workflow.backupPath) {
                 await this.rollbackProject(projectPath, workflow.backupPath);
             }
@@ -388,8 +366,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             throw error;
         }
     }
-
-    // Helper methods
 
     async executeStep(workflow, stepName, stepFunction) {
         const step = {
@@ -426,17 +402,14 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     }
 
     async configureIntegration(integrationName, details, userConfig) {
-        // Merge default configuration with user config
         const defaultConfig = this.getDefaultIntegrationConfig(integrationName, details);
         const config = { ...defaultConfig, ...userConfig };
 
-        // Validate configuration
         const validation = await this.validateIntegrationConfig(integrationName, config);
         if (!validation.valid) {
             throw new Error(`Invalid configuration: ${validation.errors.join(', ')}`);
         }
 
-        // Save configuration
         await this.saveIntegrationConfig(integrationName, config);
         return config;
     }
@@ -452,7 +425,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             createdAt: new Date().toISOString()
         };
 
-        // Store user in runtime memory
         await this.storeTestUser(user);
         return user;
     }
@@ -499,16 +471,13 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             entities: []
         };
 
-        // Store connection
         await this.storeConnection(connection);
         return connection;
     }
 
     async testConnection(connectionId) {
-        // Simulate connection test
         const testStart = Date.now();
         
-        // Random delay to simulate API call
         await new Promise(resolve => setTimeout(resolve, Math.random() * 500 + 100));
         
         const testResult = {
@@ -535,7 +504,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     async setupEnvironmentVariables(integrationName, config, environment) {
         const envVars = {};
 
-        // Generate environment-specific variables
         const prefix = integrationName.toUpperCase().replace(/-/g, '_');
         
         Object.entries(config).forEach(([key, value]) => {
@@ -543,17 +511,13 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             envVars[envKey] = value;
         });
 
-        // Add environment-specific settings
         envVars[`${prefix}_ENVIRONMENT`] = environment;
         envVars[`${prefix}_DEBUG`] = environment === 'development' ? 'true' : 'false';
 
-        // Write to .env file
         await this.updateEnvironmentFile(envVars);
         
         return envVars;
     }
-
-    // Utility methods
 
     generateWorkflowId() {
         return `workflow-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -587,7 +551,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     }
 
     getDefaultIntegrationConfig(integrationName, details) {
-        // Return sensible defaults based on integration type
         const configs = {
             slack: {
                 clientId: 'test-client-id',
@@ -618,12 +581,10 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     async validateIntegrationConfig(integrationName, config) {
         const errors = [];
         
-        // Basic validation
         if (!config || typeof config !== 'object') {
             errors.push('Configuration must be an object');
         }
 
-        // Integration-specific validation
         switch (integrationName) {
             case 'slack':
                 if (!config.clientId) errors.push('clientId is required');
@@ -645,24 +606,19 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         };
     }
 
-    // Placeholder methods for data persistence
     async storeTestUser(user) {
-        // In a real implementation, this would store to a database or file
         return user;
     }
 
     async storeConnection(connection) {
-        // In a real implementation, this would store to a database or file
         return connection;
     }
 
     async saveIntegrationConfig(integrationName, config) {
-        // In a real implementation, this would save to a config file
         return config;
     }
 
     async updateEnvironmentFile(envVars) {
-        // In a real implementation, this would update the .env file
         return envVars;
     }
 
@@ -692,7 +648,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     }
 
     async setupMockData(options) {
-        // Generate mock data for testing
         const mockData = {
             users: options.users,
             dataTypes: options.dataTypes,
@@ -743,7 +698,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             LOG_LEVEL: 'debug'
         };
 
-        // Add integration-specific config
         for (const integration of options.integrations) {
             const prefix = integration.toUpperCase().replace(/-/g, '_');
             if (options.apiKeys[integration]) {
@@ -751,7 +705,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             }
         }
 
-        // Add feature flags
         for (const feature of options.features) {
             config[`FEATURE_${feature.toUpperCase().replace(/-/g, '_')}`] = 'true';
         }
@@ -766,7 +719,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
             warnings: []
         };
 
-        // Check integrations
         const integrationCheck = {
             name: 'Integrations',
             passed: workflow.coreIntegrations && workflow.coreIntegrations.summary.successful > 0,
@@ -774,7 +726,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         };
         validation.checks.push(integrationCheck);
 
-        // Check test users
         const userCheck = {
             name: 'Test Users',
             passed: workflow.testUsers && workflow.testUsers.length > 0,
@@ -782,7 +733,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         };
         validation.checks.push(userCheck);
 
-        // Check environment
         const envCheck = {
             name: 'Environment',
             passed: workflow.environmentConfig && Object.keys(workflow.environmentConfig).length > 0,
@@ -790,7 +740,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         };
         validation.checks.push(envCheck);
 
-        // Add warnings for optional features
         if (!workflow.mockData || Object.keys(workflow.mockData.generated).length === 0) {
             validation.warnings.push('No mock data generated - testing may be limited');
         }
@@ -799,15 +748,12 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
         return validation;
     }
 
-    // Project migration methods
     async analyzeExistingProject(projectPath) {
-        // Analyze create-frigg-app project structure
         return {
             version: '0.1.0', // Mock version
             integrations: ['slack', 'hubspot'], // Mock detected integrations
             environment: {
                 NODE_ENV: 'development',
-                // Mock environment variables
             },
             customizations: {
                 // Detect any custom code
@@ -817,7 +763,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
 
     async backupProject(projectPath) {
         const backupPath = `${projectPath}.backup.${Date.now()}`;
-        // In real implementation, would copy project files
         return { path: backupPath, timestamp: new Date().toISOString() };
     }
 
@@ -835,7 +780,6 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     }
 
     async updateProjectConfiguration(options) {
-        // Update project configuration for new structure
         return {
             updated: true,
             files: ['package.json', 'frigg.config.js'],
@@ -848,17 +792,14 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     }
 
     async migrateEnvironmentVariables(projectPath, oldEnv) {
-        // Migrate environment variables to new format
         const migrated = {};
         for (const [key, value] of Object.entries(oldEnv)) {
-            // Apply any necessary transformations
             migrated[key] = value;
         }
         return migrated;
     }
 
     async testMigratedProject(projectPath) {
-        // Run tests on migrated project
         return {
             passed: true,
             tests: [
@@ -871,14 +812,11 @@ export class Phase2IntegrationWorkflows extends EventEmitter {
     }
 
     async rollbackProject(projectPath, backupPath) {
-        // Restore project from backup
         console.log(`Rolling back project from ${backupPath}`);
         return true;
     }
 }
 
-// Export singleton instance for convenience
 export const phase2Workflows = new Phase2IntegrationWorkflows();
 
-// Also export class for testing and custom instances
 export default Phase2IntegrationWorkflows;

@@ -4,15 +4,12 @@ import { wsHandler } from '../../websocket/handler.js'
 
 const router = express.Router()
 
-// In-memory session store (for development only)
 const sessions = new Map()
 const sessionsByUser = new Map()
 
-// Session configuration
 const SESSION_DURATION = 3600000 // 1 hour
 const MAX_SESSIONS_PER_USER = 5
 
-// Create a new session
 router.post('/create', async (req, res) => {
     const { userId, metadata = {} } = req.body
     
@@ -23,18 +20,14 @@ router.post('/create', async (req, res) => {
     }
     
     try {
-        // Clean up expired sessions for this user
         cleanupUserSessions(userId)
         
-        // Check session limit
         const userSessions = sessionsByUser.get(userId) || []
         if (userSessions.length >= MAX_SESSIONS_PER_USER) {
-            // Remove oldest session
             const oldestSession = userSessions[0]
             removeSession(oldestSession)
         }
         
-        // Create new session
         const sessionId = `sess_${crypto.randomBytes(16).toString('hex')}`
         const sessionToken = `token_${crypto.randomBytes(32).toString('hex')}`
         
@@ -50,14 +43,11 @@ router.post('/create', async (req, res) => {
             activities: []
         }
         
-        // Store session
         sessions.set(sessionId, session)
         
-        // Update user sessions
         const updatedUserSessions = [...(sessionsByUser.get(userId) || []), sessionId]
         sessionsByUser.set(userId, updatedUserSessions)
         
-        // Broadcast session creation
         wsHandler.broadcast('session:created', {
             sessionId,
             userId,
@@ -80,7 +70,6 @@ router.post('/create', async (req, res) => {
     }
 })
 
-// Get session details
 router.get('/:sessionId', async (req, res) => {
     const { sessionId } = req.params
     const session = sessions.get(sessionId)
@@ -91,7 +80,6 @@ router.get('/:sessionId', async (req, res) => {
         })
     }
     
-    // Check if expired
     if (new Date(session.expiresAt) < new Date()) {
         removeSession(sessionId)
         return res.status(410).json({
@@ -112,11 +100,9 @@ router.get('/:sessionId', async (req, res) => {
     })
 })
 
-// Get all sessions for a user
 router.get('/user/:userId', async (req, res) => {
     const { userId } = req.params
     
-    // Clean up expired sessions
     cleanupUserSessions(userId)
     
     const userSessionIds = sessionsByUser.get(userId) || []
@@ -138,7 +124,6 @@ router.get('/user/:userId', async (req, res) => {
     })
 })
 
-// Track activity in a session
 router.post('/:sessionId/activity', async (req, res) => {
     const { sessionId } = req.params
     const { action, data = {} } = req.body
@@ -151,7 +136,6 @@ router.post('/:sessionId/activity', async (req, res) => {
         })
     }
     
-    // Check if expired
     if (new Date(session.expiresAt) < new Date()) {
         removeSession(sessionId)
         return res.status(410).json({
@@ -160,10 +144,8 @@ router.post('/:sessionId/activity', async (req, res) => {
     }
     
     try {
-        // Update last activity
         session.lastActivity = new Date().toISOString()
         
-        // Add activity to log
         const activity = {
             id: `act_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
             action,
@@ -173,12 +155,10 @@ router.post('/:sessionId/activity', async (req, res) => {
         
         session.activities.push(activity)
         
-        // Keep only last 100 activities
         if (session.activities.length > 100) {
             session.activities = session.activities.slice(-100)
         }
         
-        // Broadcast activity
         wsHandler.broadcast('session:activity', {
             sessionId,
             userId: session.userId,
@@ -198,7 +178,6 @@ router.post('/:sessionId/activity', async (req, res) => {
     }
 })
 
-// Refresh session (extend expiry)
 router.post('/:sessionId/refresh', async (req, res) => {
     const { sessionId } = req.params
     const session = sessions.get(sessionId)
@@ -209,7 +188,6 @@ router.post('/:sessionId/refresh', async (req, res) => {
         })
     }
     
-    // Check if expired
     if (new Date(session.expiresAt) < new Date()) {
         removeSession(sessionId)
         return res.status(410).json({
@@ -218,11 +196,9 @@ router.post('/:sessionId/refresh', async (req, res) => {
     }
     
     try {
-        // Extend expiry
         session.expiresAt = new Date(Date.now() + SESSION_DURATION).toISOString()
         session.lastActivity = new Date().toISOString()
         
-        // Generate new token
         session.token = `token_${crypto.randomBytes(32).toString('hex')}`
         
         res.json({
@@ -241,7 +217,6 @@ router.post('/:sessionId/refresh', async (req, res) => {
     }
 })
 
-// End session
 router.delete('/:sessionId', async (req, res) => {
     const { sessionId } = req.params
     const session = sessions.get(sessionId)
@@ -255,7 +230,6 @@ router.delete('/:sessionId', async (req, res) => {
     try {
         removeSession(sessionId)
         
-        // Broadcast session end
         wsHandler.broadcast('session:ended', {
             sessionId,
             userId: session.userId,
@@ -274,10 +248,8 @@ router.delete('/:sessionId', async (req, res) => {
     }
 })
 
-// Get all active sessions
 router.get('/', async (req, res) => {
     try {
-        // Clean up all expired sessions
         cleanupAllSessions()
         
         const activeSessions = Array.from(sessions.values())
@@ -305,15 +277,12 @@ router.get('/', async (req, res) => {
     }
 })
 
-// Helper functions
 function removeSession(sessionId) {
     const session = sessions.get(sessionId)
     if (!session) return
     
-    // Remove from sessions map
     sessions.delete(sessionId)
     
-    // Remove from user sessions
     const userSessions = sessionsByUser.get(session.userId) || []
     const filtered = userSessions.filter(id => id !== sessionId)
     if (filtered.length === 0) {
@@ -363,7 +332,6 @@ function getSessionCountByUser() {
     return counts
 }
 
-// Clean up expired sessions periodically
 setInterval(() => {
     cleanupAllSessions()
 }, 300000) // Every 5 minutes

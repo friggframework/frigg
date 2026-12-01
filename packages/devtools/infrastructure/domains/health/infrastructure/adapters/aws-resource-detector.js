@@ -16,7 +16,6 @@
 
 const IResourceDetector = require('../../application/ports/IResourceDetector');
 
-// Lazy-loaded AWS SDK clients
 let EC2Client, DescribeVpcsCommand, DescribeSubnetsCommand, DescribeSecurityGroupsCommand,
     DescribeRouteTablesCommand;
 let RDSClient, DescribeDBClustersCommand;
@@ -231,15 +230,10 @@ class AWSResourceDetector extends IResourceDetector {
     async findOrphanedResources({ stackIdentifier, stackResources }) {
         const orphans = [];
 
-        // Build Set of physical IDs that are actually IN the CloudFormation stack
-        // This is the source of truth - not the tags!
         const stackPhysicalIds = new Set(
             stackResources.map((r) => r.physicalId).filter(Boolean)
         );
 
-        // Check ALL supported resource types, not just types in stack
-        // Orphaned resources are by definition NOT in the stack, so we need
-        // to check all types that could potentially be orphaned
         const typesToCheck = AWSResourceDetector.SUPPORTED_TYPES;
 
         for (const resourceType of typesToCheck) {
@@ -249,40 +243,29 @@ class AWSResourceDetector extends IResourceDetector {
             });
 
             for (const resource of resources) {
-                // Rule 1: Check if resource claims to be in this stack
                 const cfnStackTag = resource.tags?.['aws:cloudformation:stack-name'];
 
-                // Skip resources from different stacks
                 if (cfnStackTag && cfnStackTag !== stackIdentifier.stackName) {
                     continue;
                 }
 
-                // Rule 2: If resource has CloudFormation tag for THIS stack,
-                // check if it's actually IN the stack by physical ID
                 if (cfnStackTag === stackIdentifier.stackName) {
-                    // Has CloudFormation tag - check if actually in stack
                     if (!stackPhysicalIds.has(resource.physicalId)) {
-                        // Has tag but NOT in stack = ORPHAN!
-                        // This is the bug we're fixing
                         orphans.push({
                             ...resource,
                             isOrphaned: true,
                             reason: `Resource ${resource.physicalId} has CloudFormation tag for stack ${stackIdentifier.stackName} but is not actually managed by the stack.`,
                         });
                     }
-                    // If it IS in stack, skip it (not orphaned)
                     continue;
                 }
 
-                // Rule 3: Filter out default AWS resources (no CloudFormation tag)
                 if (this._isDefaultAWSResource(resource)) {
                     continue;
                 }
 
-                // No CloudFormation tag - check for frigg:stack tag as fallback
                 const friggStackTag = resource.tags?.['frigg:stack'];
                 if (friggStackTag === stackIdentifier.stackName) {
-                    // Has frigg tag but no CloudFormation tag and not in stack = orphan
                     if (!stackPhysicalIds.has(resource.physicalId)) {
                         orphans.push({
                             ...resource,
@@ -302,7 +285,6 @@ class AWSResourceDetector extends IResourceDetector {
      * @private
      */
     _isDefaultAWSResource(resource) {
-        // Default VPC (172.31.0.0/16 CIDR block)
         if (
             resource.resourceType === 'AWS::EC2::VPC' &&
             (resource.properties?.IsDefault === true ||
@@ -311,7 +293,6 @@ class AWSResourceDetector extends IResourceDetector {
             return true;
         }
 
-        // AWS-managed KMS keys (KeyManager === 'AWS')
         if (
             resource.resourceType === 'AWS::KMS::Key' &&
             resource.properties?.KeyManager === 'AWS'
@@ -319,7 +300,6 @@ class AWSResourceDetector extends IResourceDetector {
             return true;
         }
 
-        // Default security groups (GroupName === 'default')
         if (
             resource.resourceType === 'AWS::EC2::SecurityGroup' &&
             resource.properties?.GroupName === 'default'
@@ -329,10 +309,6 @@ class AWSResourceDetector extends IResourceDetector {
 
         return false;
     }
-
-    // ========================================
-    // Private Resource Detection Methods
-    // ========================================
 
     /**
      * Detect VPCs
@@ -485,20 +461,17 @@ class AWSResourceDetector extends IResourceDetector {
     async _detectKMSKeys(filters) {
         const client = this._getKMSClient();
 
-        // List all keys
         const listCommand = new ListKeysCommand({});
         const listResponse = await client.send(listCommand);
 
         const keys = listResponse.Keys || [];
         const resources = [];
 
-        // Get details for each key
         for (const key of keys) {
             const describeCommand = new DescribeKeyCommand({ KeyId: key.KeyId });
             const describeResponse = await client.send(describeCommand);
             const keyMetadata = describeResponse.KeyMetadata;
 
-            // Get aliases for this key
             const aliasCommand = new ListAliasesCommand({ KeyId: key.KeyId });
             const aliasResponse = await client.send(aliasCommand);
 
@@ -519,10 +492,6 @@ class AWSResourceDetector extends IResourceDetector {
 
         return resources;
     }
-
-    // ========================================
-    // Private Helper Methods
-    // ========================================
 
     /**
      * Parse AWS tags to key-value object
@@ -546,12 +515,11 @@ class AWSResourceDetector extends IResourceDetector {
      */
     _matchesTagFilter(resourceTags, filterTags) {
         if (!filterTags || Object.keys(filterTags).length === 0) {
-            return true; // No filter, match all
+            return true;
         }
 
         const tags = this._parseTags(resourceTags);
 
-        // Check if all filter tags match
         for (const [key, value] of Object.entries(filterTags)) {
             if (tags[key] !== value) {
                 return false;

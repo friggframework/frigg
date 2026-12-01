@@ -12,7 +12,6 @@
 const IStackRepository = require('../../application/ports/IStackRepository');
 const yaml = require('js-yaml');
 
-// Lazy-loaded AWS SDK CloudFormation client
 let CloudFormationClient,
     DescribeStacksCommand,
     ListStackResourcesCommand,
@@ -27,7 +26,6 @@ let CloudFormationClient,
     ExecuteChangeSetCommand,
     DescribeStackEventsCommand;
 
-// Lazy-loaded AWS SDK S3 client for large template uploads
 let S3Client, PutObjectCommand;
 
 /**
@@ -131,14 +129,12 @@ class AWSStackRepository extends IStackRepository {
     async _uploadTemplateToS3({ stackName, templateBody }) {
         const s3Client = this._getS3Client();
 
-        // Get serverless deployment bucket from stack if not configured
         if (!this.templateBucket) {
             try {
                 const stacks = await this._getClient().send(
                     new DescribeStacksCommand({ StackName: stackName })
                 );
 
-                // Look for ServerlessDeploymentBucket output
                 const bucket = stacks.Stacks[0]?.Outputs?.find(
                     o => o.OutputKey === 'ServerlessDeploymentBucketName'
                 )?.OutputValue;
@@ -153,11 +149,9 @@ class AWSStackRepository extends IStackRepository {
             }
         }
 
-        // Generate S3 key with timestamp
         const timestamp = Date.now();
         const key = `cloudformation-templates/${stackName}/import-template-${timestamp}.json`;
 
-        // Upload to S3
         const putCommand = new PutObjectCommand({
             Bucket: this.templateBucket,
             Key: key,
@@ -167,7 +161,6 @@ class AWSStackRepository extends IStackRepository {
 
         await s3Client.send(putCommand);
 
-        // Return S3 URL
         const s3Url = `https://${this.templateBucket}.s3.${this.region}.amazonaws.com/${key}`;
 
         if (process.env.DEBUG_IMPORT_TEMPLATE === 'true') {
@@ -198,7 +191,6 @@ class AWSStackRepository extends IStackRepository {
 
             const stack = response.Stacks[0];
 
-            // Parse ARN to get account ID
             const arnMatch = stack.StackId.match(/:(\d{12}):/);
             const accountId = arnMatch ? arnMatch[1] : identifier.accountId;
 
@@ -297,11 +289,9 @@ class AWSStackRepository extends IStackRepository {
         const response = await client.send(command);
         const templateBody = response.TemplateBody;
 
-        // Try to parse as JSON first
         try {
             return JSON.parse(templateBody);
         } catch {
-            // If not JSON, try YAML
             try {
                 return yaml.load(templateBody);
             } catch {
@@ -317,7 +307,6 @@ class AWSStackRepository extends IStackRepository {
         try {
             const stack = await this.getStack(identifier);
 
-            // Check if stack is in a deleted state
             const deletedStates = ['DELETE_COMPLETE', 'DELETE_IN_PROGRESS'];
             return !deletedStates.includes(stack.status);
         } catch (error) {
@@ -334,7 +323,6 @@ class AWSStackRepository extends IStackRepository {
     async detectStackDrift(identifier) {
         const client = this._getClient();
 
-        // Initiate drift detection
         const detectCommand = new DetectStackDriftCommand({
             StackName: identifier.stackName,
         });
@@ -342,12 +330,11 @@ class AWSStackRepository extends IStackRepository {
         const detectResponse = await client.send(detectCommand);
         const driftDetectionId = detectResponse.StackDriftDetectionId;
 
-        // Poll for detection completion
         let detectionStatus = 'DETECTION_IN_PROGRESS';
         let statusResponse;
 
         while (detectionStatus === 'DETECTION_IN_PROGRESS') {
-            await this._sleep(1000); // Wait 1 second between polls
+            await this._sleep(1000);
 
             const statusCommand = new DescribeStackDriftDetectionStatusCommand({
                 StackDriftDetectionId: driftDetectionId,
@@ -381,7 +368,6 @@ class AWSStackRepository extends IStackRepository {
 
         const response = await client.send(command);
 
-        // Find the specific resource
         const resourceDrift = response.StackResourceDrifts?.find(
             (drift) => drift.LogicalResourceId === logicalId
         );
@@ -400,10 +386,6 @@ class AWSStackRepository extends IStackRepository {
         };
     }
 
-    // ========================================
-    // CloudFormation Change Set Operations
-    // ========================================
-
     /**
      * Create CloudFormation change set for import or update
      *
@@ -419,10 +401,8 @@ class AWSStackRepository extends IStackRepository {
     async createChangeSet({ stackIdentifier, changeSetName, changeSetType, template, resourcesToImport }) {
         const client = this._getClient();
 
-        // Ensure template is an object (not already stringified)
         const templateObj = typeof template === 'string' ? JSON.parse(template) : template;
 
-        // Validate template structure
         if (!templateObj || typeof templateObj !== 'object') {
             throw new Error(`Invalid template: expected object, got ${typeof templateObj}`);
         }
@@ -431,7 +411,6 @@ class AWSStackRepository extends IStackRepository {
             throw new Error(`Invalid template: missing or invalid Resources section`);
         }
 
-        // DEBUG: Log template structure if debug enabled
         if (process.env.DEBUG_IMPORT_TEMPLATE === 'true') {
             console.log('[DEBUG] Template structure validation:');
             console.log('  - Top-level keys:', Object.keys(templateObj));
@@ -467,11 +446,9 @@ class AWSStackRepository extends IStackRepository {
             StackName: stackIdentifier.stackName,
             ChangeSetName: changeSetName,
             ChangeSetType: changeSetType,
-            // Add IAM capabilities for templates with IAM resources
             Capabilities: ['CAPABILITY_NAMED_IAM'],
         };
 
-        // Use S3 for large templates, inline for small templates
         if (useS3) {
             const templateUrl = await this._uploadTemplateToS3({
                 stackName: stackIdentifier.stackName,
@@ -482,7 +459,6 @@ class AWSStackRepository extends IStackRepository {
             params.TemplateBody = templateBody;
         }
 
-        // Add resources to import for IMPORT change sets
         if (changeSetType === 'IMPORT') {
             if (!resourcesToImport || resourcesToImport.length === 0) {
                 throw new Error('resourcesToImport is required for IMPORT change set type');
@@ -500,7 +476,6 @@ class AWSStackRepository extends IStackRepository {
                 templateUrl: useS3 ? params.TemplateURL : undefined,
             };
         } catch (error) {
-            // Add more context to the error
             if (error.message?.includes('is not expected')) {
                 throw new Error(`CloudFormation template format error: ${error.message}. Template size: ${templateSize} bytes, Resources to import: ${resourcesToImport?.length || 0}. Delivery method: ${useS3 ? 'S3' : 'inline'}. First 200 chars: ${templateBody.substring(0, 200)}`);
             }
@@ -530,10 +505,7 @@ class AWSStackRepository extends IStackRepository {
 
             const response = await client.send(command);
 
-            // Check for completion or failure
-            // AWS requires BOTH Status and ExecutionStatus checks for import change sets
             if (response.Status === 'CREATE_COMPLETE') {
-                // Also verify ExecutionStatus is AVAILABLE (not UNAVAILABLE, EXECUTE_IN_PROGRESS, etc.)
                 if (response.ExecutionStatus === 'AVAILABLE') {
                     return response;
                 } else if (response.ExecutionStatus === 'UNAVAILABLE') {
@@ -541,7 +513,6 @@ class AWSStackRepository extends IStackRepository {
                         `Change set cannot be executed: ${response.StatusReason || 'ExecutionStatus is UNAVAILABLE'}`
                     );
                 }
-                // If ExecutionStatus is EXECUTE_IN_PROGRESS or EXECUTE_COMPLETE, continue waiting
             }
 
             if (response.Status === 'FAILED') {
@@ -550,7 +521,6 @@ class AWSStackRepository extends IStackRepository {
                 );
             }
 
-            // Wait before next attempt
             await this._sleep(delayMs);
         }
 
@@ -611,7 +581,6 @@ class AWSStackRepository extends IStackRepository {
             const response = await client.send(command);
 
             if (response.StackEvents) {
-                // Filter events after the 'since' timestamp
                 const filteredEvents = response.StackEvents.filter(
                     (event) => event.Timestamp > since
                 );
@@ -626,7 +595,6 @@ class AWSStackRepository extends IStackRepository {
             nextToken = response.NextToken;
         } while (nextToken);
 
-        // Sort chronologically (oldest first)
         return events.sort((a, b) => a.Timestamp - b.Timestamp);
     }
 
@@ -680,10 +648,6 @@ class AWSStackRepository extends IStackRepository {
 
         return response.StackResources || [];
     }
-
-    // ========================================
-    // Private Helper Methods
-    // ========================================
 
     /**
      * Parse CloudFormation parameters to key-value object

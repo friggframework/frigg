@@ -5,7 +5,6 @@ import AWSParameterStore from '../../utils/environment/awsParameterStore.js';
 
 const router = express.Router();
 
-// Initialize managers
 const projectRoot = process.env.PROJECT_ROOT || path.resolve(process.cwd(), '../../../');
 const envManager = new EnvFileManager(projectRoot);
 const awsManager = new AWSParameterStore({
@@ -13,7 +12,6 @@ const awsManager = new AWSParameterStore({
   region: process.env.AWS_REGION || 'us-east-1'
 });
 
-// Middleware to validate environment parameter
 const validateEnvironment = (req, res, next) => {
   const validEnvironments = ['local', 'staging', 'production'];
   const { environment } = req.params;
@@ -28,18 +26,15 @@ const validateEnvironment = (req, res, next) => {
   next();
 };
 
-// GET /api/environment/variables/:environment
 router.get('/variables/:environment', validateEnvironment, async (req, res) => {
   try {
     const { environment } = req.params;
     const { includeAws } = req.query;
     
-    // Get variables from .env file
     const fileVariables = await envManager.readEnvFile(environment);
     
     let variables = fileVariables;
     
-    // Merge with AWS if requested and environment is production
     if (includeAws === 'true' && environment === 'production') {
       try {
         const awsVariables = await awsManager.getParameters(environment);
@@ -64,7 +59,6 @@ router.get('/variables/:environment', validateEnvironment, async (req, res) => {
   }
 });
 
-// PUT /api/environment/variables/:environment
 router.put('/variables/:environment', validateEnvironment, async (req, res) => {
   try {
     const { environment } = req.params;
@@ -76,7 +70,6 @@ router.put('/variables/:environment', validateEnvironment, async (req, res) => {
       });
     }
     
-    // Validate variables
     const errors = envManager.validateVariables(variables);
     if (errors.length > 0) {
       return res.status(400).json({
@@ -85,7 +78,6 @@ router.put('/variables/:environment', validateEnvironment, async (req, res) => {
       });
     }
     
-    // Write to file
     const result = await envManager.writeEnvFile(environment, variables);
     
     res.json({
@@ -103,7 +95,6 @@ router.put('/variables/:environment', validateEnvironment, async (req, res) => {
   }
 });
 
-// POST /api/environment/sync/aws-parameter-store
 router.post('/sync/aws-parameter-store', async (req, res) => {
   try {
     const { environment } = req.body;
@@ -114,7 +105,6 @@ router.post('/sync/aws-parameter-store', async (req, res) => {
       });
     }
     
-    // Validate AWS access
     const accessCheck = await awsManager.validateAccess();
     if (!accessCheck.valid) {
       return res.status(403).json({
@@ -124,10 +114,8 @@ router.post('/sync/aws-parameter-store', async (req, res) => {
       });
     }
     
-    // Get variables from file
     const fileVariables = await envManager.readEnvFile(environment);
     
-    // Sync to AWS
     const syncResult = await awsManager.syncEnvironment(environment, fileVariables);
     
     res.json({
@@ -145,7 +133,6 @@ router.post('/sync/aws-parameter-store', async (req, res) => {
   }
 });
 
-// GET /api/environment/export/:environment
 router.get('/export/:environment', validateEnvironment, async (req, res) => {
   try {
     const { environment } = req.params;
@@ -158,7 +145,6 @@ router.get('/export/:environment', validateEnvironment, async (req, res) => {
     let filename;
     
     if (format === 'json') {
-      // Export as JSON
       const data = {};
       variables.forEach(v => {
         if (!excludeSecrets || !v.isSecret) {
@@ -170,7 +156,6 @@ router.get('/export/:environment', validateEnvironment, async (req, res) => {
       contentType = 'application/json';
       filename = `${environment}-env.json`;
     } else {
-      // Export as .env format
       let content = `# Environment: ${environment}\n`;
       content += `# Exported: ${new Date().toISOString()}\n\n`;
       
@@ -202,7 +187,6 @@ router.get('/export/:environment', validateEnvironment, async (req, res) => {
   }
 });
 
-// POST /api/environment/import/:environment
 router.post('/import/:environment', validateEnvironment, async (req, res) => {
   try {
     const { environment } = req.params;
@@ -217,7 +201,6 @@ router.post('/import/:environment', validateEnvironment, async (req, res) => {
     let importedVariables = [];
     
     if (format === 'json') {
-      // Import from JSON
       const parsed = typeof data === 'string' ? JSON.parse(data) : data;
       importedVariables = Object.entries(parsed).map(([key, value]) => ({
         id: `${environment}-${key}-${Date.now()}`,
@@ -228,7 +211,6 @@ router.post('/import/:environment', validateEnvironment, async (req, res) => {
         environment
       }));
     } else {
-      // Import from .env format
       const lines = data.split('\n');
       let currentDescription = '';
       
@@ -255,7 +237,6 @@ router.post('/import/:environment', validateEnvironment, async (req, res) => {
       }
     }
     
-    // Validate imported variables
     const errors = envManager.validateVariables(importedVariables);
     if (errors.length > 0) {
       return res.status(400).json({
@@ -266,7 +247,6 @@ router.post('/import/:environment', validateEnvironment, async (req, res) => {
     
     let finalVariables = importedVariables;
     
-    // Merge with existing if requested
     if (merge === 'true') {
       const existing = await envManager.readEnvFile(environment);
       const merged = [...existing];
@@ -283,7 +263,6 @@ router.post('/import/:environment', validateEnvironment, async (req, res) => {
       finalVariables = merged;
     }
     
-    // Save variables
     await envManager.writeEnvFile(environment, finalVariables);
     
     res.json({
@@ -301,7 +280,6 @@ router.post('/import/:environment', validateEnvironment, async (req, res) => {
   }
 });
 
-// POST /api/environment/copy
 router.post('/copy', async (req, res) => {
   try {
     const { source, target, excludeSecrets } = req.body;
@@ -334,7 +312,6 @@ router.post('/copy', async (req, res) => {
   }
 });
 
-// GET /api/environment/aws/validate
 router.get('/aws/validate', async (req, res) => {
   try {
     const validation = await awsManager.validateAccess();
@@ -348,7 +325,6 @@ router.get('/aws/validate', async (req, res) => {
   }
 });
 
-// GET /api/environment/history/:environment/:key
 router.get('/history/:environment/:key', validateEnvironment, async (req, res) => {
   try {
     const { environment, key } = req.params;

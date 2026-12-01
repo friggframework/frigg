@@ -22,13 +22,11 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
   let tempDir;
 
   beforeEach(() => {
-    // Create temp directory for test files
     tempDir = path.join(__dirname, 'temp-test-files');
     if (!fs.existsSync(tempDir)) {
       fs.mkdirSync(tempDir, { recursive: true });
     }
 
-    // Mock dependencies
     mockResourceImporter = {
       validateImport: jest.fn(),
       importResource: jest.fn(),
@@ -63,7 +61,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
   });
 
   afterEach(() => {
-    // Cleanup temp directory
     if (fs.existsSync(tempDir)) {
       const files = fs.readdirSync(tempDir);
       files.forEach((file) => {
@@ -75,14 +72,12 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
 
   describe('importWithLogicalIdMapping', () => {
     it('should throw error if buildTemplatePath not provided', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
       };
       const orphanedResources = [];
 
-      // Act & Assert
       await expect(
         useCase.importWithLogicalIdMapping({
           stackIdentifier,
@@ -93,7 +88,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should throw error if build template file does not exist', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -101,7 +95,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       const orphanedResources = [];
       const nonExistentPath = '/path/to/nonexistent/template.json';
 
-      // Act & Assert
       await expect(
         useCase.importWithLogicalIdMapping({
           stackIdentifier,
@@ -112,7 +105,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should successfully map orphaned resources to logical IDs', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -182,7 +174,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       ];
 
-      // Create temporary build template file
       const buildTemplatePath = path.join(tempDir, 'build-template.json');
       fs.writeFileSync(buildTemplatePath, JSON.stringify(buildTemplate));
 
@@ -190,27 +181,22 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       mockStackRepository.getTemplate.mockResolvedValue(deployedTemplate);
       mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds.mockResolvedValue(mappings);
 
-      // Act
       const result = await useCase.importWithLogicalIdMapping({
         stackIdentifier,
         orphanedResources,
         buildTemplatePath,
       });
 
-      // Assert
       expect(result.success).toBe(true);
       expect(result.mappedCount).toBe(2);
       expect(result.unmappedCount).toBe(0);
       expect(result.mappings).toHaveLength(2);
       expect(result.resourcesToImport).toHaveLength(2);
 
-      // Verify template parser was called
       expect(mockTemplateParser.parseTemplate).toHaveBeenCalledWith(buildTemplatePath);
 
-      // Verify stack repository was called
       expect(mockStackRepository.getTemplate).toHaveBeenCalledWith(stackIdentifier);
 
-      // Verify logical ID mapper was called
       expect(mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds).toHaveBeenCalledWith({
         orphanedResources,
         buildTemplate,
@@ -219,7 +205,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should generate correct CloudFormation import format', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -257,14 +242,12 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       mockStackRepository.getTemplate.mockResolvedValue(deployedTemplate);
       mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds.mockResolvedValue(mappings);
 
-      // Act
       const result = await useCase.importWithLogicalIdMapping({
         stackIdentifier,
         orphanedResources,
         buildTemplatePath,
       });
 
-      // Assert
       expect(result.resourcesToImport).toEqual([
         {
           ResourceType: 'AWS::EC2::VPC',
@@ -275,7 +258,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should handle multiple resource types with correct identifiers', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -360,14 +342,12 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       mockStackRepository.getTemplate.mockResolvedValue(deployedTemplate);
       mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds.mockResolvedValue(mappings);
 
-      // Act
       const result = await useCase.importWithLogicalIdMapping({
         stackIdentifier,
         orphanedResources,
         buildTemplatePath,
       });
 
-      // Assert
       expect(result.resourcesToImport).toEqual([
         {
           ResourceType: 'AWS::EC2::VPC',
@@ -393,7 +373,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should separate mapped and unmapped resources', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -463,14 +442,12 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       mockStackRepository.getTemplate.mockResolvedValue(deployedTemplate);
       mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds.mockResolvedValue(mappings);
 
-      // Act
       const result = await useCase.importWithLogicalIdMapping({
         stackIdentifier,
         orphanedResources,
         buildTemplatePath,
       });
 
-      // Assert
       expect(result.success).toBe(true);
       expect(result.mappedCount).toBe(2);
       expect(result.unmappedCount).toBe(1);
@@ -480,7 +457,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should return failure if no resources could be mapped', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -510,7 +486,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       const buildTemplate = { resources: {} };
       const deployedTemplate = { resources: {} };
 
-      // All resources unmapped
       const mappings = [
         {
           logicalId: null,
@@ -535,25 +510,18 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       mockStackRepository.getTemplate.mockResolvedValue(deployedTemplate);
       mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds.mockResolvedValue(mappings);
 
-      // Act
       const result = await useCase.importWithLogicalIdMapping({
         stackIdentifier,
         orphanedResources,
         buildTemplatePath,
       });
 
-      // Assert
       expect(result.success).toBe(false);
       expect(result.message).toBe('No resources could be mapped to logical IDs');
       expect(result.unmappedCount).toBe(2);
     });
 
     it('should warn about duplicate resources dropped for the same logical ID', async () => {
-      // Since 6a0bba7b, importWithLogicalIdMapping() de-duplicates candidates
-      // per logical ID and only warns about the candidates it dropped
-      // (_checkForMultipleResources(duplicates)). Distinct logical IDs are not
-      // duplicates and produce no warning.
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -592,7 +560,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       const buildTemplate = { resources: {} };
       const deployedTemplate = { resources: {} };
 
-      // Three VPCs all mapped to the same logical ID
       const mappings = [
         {
           logicalId: 'FriggVPC',
@@ -624,14 +591,12 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       mockStackRepository.getTemplate.mockResolvedValue(deployedTemplate);
       mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds.mockResolvedValue(mappings);
 
-      // Act
       const result = await useCase.importWithLogicalIdMapping({
         stackIdentifier,
         orphanedResources,
         buildTemplatePath,
       });
 
-      // Assert
       // Nothing is referenced by the deployed template, so the first candidate
       // is kept and the other two are reported as duplicates.
       expect(result.success).toBe(true);
@@ -650,7 +615,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should include build and deployed template paths in result', async () => {
-      // Arrange
       const stackIdentifier = {
         stackName: 'acme-integrations-dev',
         region: 'us-east-1',
@@ -688,24 +652,20 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
       mockStackRepository.getTemplate.mockResolvedValue(deployedTemplate);
       mockLogicalIdMapper.mapOrphanedResourcesToLogicalIds.mockResolvedValue(mappings);
 
-      // Act
       const result = await useCase.importWithLogicalIdMapping({
         stackIdentifier,
         orphanedResources,
         buildTemplatePath,
       });
 
-      // Assert
       expect(result.buildTemplatePath).toBe(buildTemplatePath);
       expect(result.deployedTemplatePath).toBe('CloudFormation (deployed)');
     });
 
     it('should throw error if stackRepository not provided', async () => {
-      // Arrange
       const useCaseWithoutStackRepo = new RepairViaImportUseCase({
         resourceImporter: mockResourceImporter,
         resourceDetector: mockResourceDetector,
-        // stackRepository: NOT PROVIDED
         templateParser: mockTemplateParser,
         logicalIdMapper: mockLogicalIdMapper,
       });
@@ -720,7 +680,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
 
       mockTemplateParser.parseTemplate.mockReturnValue({ resources: {} });
 
-      // Act & Assert
       await expect(
         useCaseWithoutStackRepo.importWithLogicalIdMapping({
           stackIdentifier,
@@ -733,65 +692,52 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
 
   describe('_getResourceIdentifier', () => {
     it('should return correct identifier for VPC', () => {
-      // Arrange
       const mapping = {
         physicalId: 'vpc-123',
         resourceType: 'AWS::EC2::VPC',
       };
 
-      // Act
       const result = useCase._getResourceIdentifier(mapping);
 
-      // Assert
       expect(result).toEqual({ VpcId: 'vpc-123' });
     });
 
     it('should return correct identifier for Subnet', () => {
-      // Arrange
       const mapping = {
         physicalId: 'subnet-456',
         resourceType: 'AWS::EC2::Subnet',
       };
 
-      // Act
       const result = useCase._getResourceIdentifier(mapping);
 
-      // Assert
       expect(result).toEqual({ SubnetId: 'subnet-456' });
     });
 
     it('should return correct identifier for SecurityGroup', () => {
-      // Arrange
       const mapping = {
         physicalId: 'sg-789',
         resourceType: 'AWS::EC2::SecurityGroup',
       };
 
-      // Act
       const result = useCase._getResourceIdentifier(mapping);
 
-      // Assert
       expect(result).toEqual({ GroupId: 'sg-789' });
     });
 
     it('should return generic identifier for unknown resource type', () => {
-      // Arrange
       const mapping = {
         physicalId: 'unknown-123',
         resourceType: 'AWS::Unknown::Type',
       };
 
-      // Act
       const result = useCase._getResourceIdentifier(mapping);
 
-      // Assert
       expect(result).toEqual({ Id: 'unknown-123' });
     });
   });
 
   describe('_checkForMultipleResources', () => {
     it('should return no warnings for single resource per type', () => {
-      // Arrange
       const mappings = [
         {
           logicalId: 'FriggVPC',
@@ -805,15 +751,12 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       ];
 
-      // Act
       const warnings = useCase._checkForMultipleResources(mappings);
 
-      // Assert
       expect(warnings).toHaveLength(0);
     });
 
     it('should return warning for multiple resources of same type', () => {
-      // Arrange
       const mappings = [
         {
           logicalId: 'FriggVPC',
@@ -831,10 +774,8 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       ];
 
-      // Act
       const warnings = useCase._checkForMultipleResources(mappings);
 
-      // Assert
       expect(warnings).toHaveLength(1);
       expect(warnings[0].type).toBe('MULTIPLE_RESOURCES');
       expect(warnings[0].resourceType).toBe('AWS::EC2::VPC');
@@ -843,7 +784,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should return multiple warnings for different resource types with multiples', () => {
-      // Arrange
       const mappings = [
         {
           logicalId: 'FriggVPC',
@@ -875,10 +815,8 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       ];
 
-      // Act
       const warnings = useCase._checkForMultipleResources(mappings);
 
-      // Assert
       expect(warnings).toHaveLength(2);
       expect(warnings[0].resourceType).toBe('AWS::EC2::VPC');
       expect(warnings[0].count).toBe(2);
@@ -889,7 +827,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
 
   describe('_deduplicateResourcesByLogicalId', () => {
     it('should select ONE resource per logical ID when multiple map to same ID', () => {
-      // Arrange: 3 VPCs all tagged with "FriggVPC", but only vpc-123 is in deployed template
       const mappedResources = [
         {
           logicalId: 'FriggVPC',
@@ -928,18 +865,15 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       };
 
-      // Act
       const result = useCase._deduplicateResourcesByLogicalId(
         mappedResources,
         deployedTemplate
       );
 
-      // Assert: Should select ONLY the VPC that's actually referenced
       expect(result.selectedResources).toHaveLength(1);
       expect(result.selectedResources[0].physicalId).toBe('vpc-123');
       expect(result.selectedResources[0].logicalId).toBe('FriggVPC');
 
-      // The other 2 VPCs should be marked as duplicates
       expect(result.duplicates).toHaveLength(2);
       expect(result.duplicates.map((d) => d.physicalId)).toEqual(
         expect.arrayContaining(['vpc-456', 'vpc-789'])
@@ -947,7 +881,6 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
     });
 
     it('should keep all resources when they have unique logical IDs', () => {
-      // Arrange: Different logical IDs, no duplication
       const mappedResources = [
         {
           logicalId: 'FriggVPC',
@@ -968,19 +901,16 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
 
       const deployedTemplate = { resources: {} };
 
-      // Act
       const result = useCase._deduplicateResourcesByLogicalId(
         mappedResources,
         deployedTemplate
       );
 
-      // Assert: All 3 resources should be selected
       expect(result.selectedResources).toHaveLength(3);
       expect(result.duplicates).toHaveLength(0);
     });
 
     it('should use deployed template references to select correct resource', () => {
-      // Arrange: 5 subnets with same logical ID, need to pick the ones in deployed template
       const mappedResources = [
         {
           logicalId: 'FriggPrivateSubnet1',
@@ -1023,22 +953,18 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       };
 
-      // Act
       const result = useCase._deduplicateResourcesByLogicalId(
         mappedResources,
         deployedTemplate
       );
 
-      // Assert: Should select subnet-222 because it's in deployed template
       expect(result.selectedResources).toHaveLength(1);
       expect(result.selectedResources[0].physicalId).toBe('subnet-222');
 
-      // Other 4 subnets should be duplicates
       expect(result.duplicates).toHaveLength(4);
     });
 
     it('should handle multiple logical IDs with duplicates', () => {
-      // Arrange: 3 VPCs + 2 SecurityGroups, all duplicates
       // Note: VPC selection falls back to first when no direct reference exists
       const mappedResources = [
         {
@@ -1082,24 +1008,20 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       };
 
-      // Act
       const result = useCase._deduplicateResourcesByLogicalId(
         mappedResources,
         deployedTemplate
       );
 
-      // Assert: Should select ONE of each logical ID
       expect(result.selectedResources).toHaveLength(2);
       expect(result.selectedResources.map((r) => r.physicalId)).toEqual(
         expect.arrayContaining(['vpc-111', 'sg-aaa']) // VPC fallback + SG match
       );
 
-      // 3 resources should be duplicates (2 VPCs + 1 SG)
       expect(result.duplicates).toHaveLength(3);
     });
 
     it('should fall back to first resource if none match deployed template', () => {
-      // Arrange: Multiple resources but none are in deployed template
       const mappedResources = [
         {
           logicalId: 'FriggVPC',
@@ -1127,13 +1049,11 @@ describe('RepairViaImportUseCase - importWithLogicalIdMapping', () => {
         },
       };
 
-      // Act
       const result = useCase._deduplicateResourcesByLogicalId(
         mappedResources,
         deployedTemplate
       );
 
-      // Assert: Should pick first one as fallback
       expect(result.selectedResources).toHaveLength(1);
       expect(result.selectedResources[0].physicalId).toBe('vpc-111');
       expect(result.duplicates).toHaveLength(1);

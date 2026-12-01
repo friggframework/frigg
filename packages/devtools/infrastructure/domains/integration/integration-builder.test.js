@@ -430,7 +430,6 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // Check functions
             expect(result.functions.hubspot).toBeDefined();
             expect(result.functions.salesforce).toBeDefined();
             expect(result.functions.slack).toBeDefined();
@@ -438,12 +437,10 @@ describe('IntegrationBuilder', () => {
             expect(result.functions.salesforceQueueWorker).toBeDefined();
             expect(result.functions.slackQueueWorker).toBeDefined();
 
-            // Check queues
             expect(result.resources.HubspotQueue).toBeDefined();
             expect(result.resources.SalesforceQueue).toBeDefined();
             expect(result.resources.SlackQueue).toBeDefined();
 
-            // Check environment vars
             expect(result.environment.HUBSPOT_QUEUE_URL).toBeDefined();
             expect(result.environment.SALESFORCE_QUEUE_URL).toBeDefined();
             expect(result.environment.SLACK_QUEUE_URL).toBeDefined();
@@ -458,7 +455,6 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // Queue name should start with capital letter
             expect(result.resources.MyIntegrationQueue).toBeDefined();
         });
 
@@ -475,17 +471,7 @@ describe('IntegrationBuilder', () => {
             expect(result.functions['my-integrationQueueWorker']).toBeDefined();
         });
 
-        // ============================================================
-        // Theory-proving tests: demonstrate current dangerous config
-        // These tests document the root cause of the Modern Midstay bug
-        // where POST_CREATE_SETUP messages were silently lost.
-        // ============================================================
-
         it('THEORY: MessageRetentionPeriod is too short for delayed messages', async () => {
-            // POST_CREATE_SETUP uses DelaySeconds=35.
-            // With MessageRetentionPeriod=60, the message is only visible
-            // for 25 seconds before SQS silently deletes it.
-            // Messages that expire are NOT sent to DLQ — they vanish.
             const appDefinition = {
                 integrations: [{ Definition: { name: 'test' } }],
             };
@@ -493,15 +479,10 @@ describe('IntegrationBuilder', () => {
             const result = await integrationBuilder.build(appDefinition, {});
             const retention = result.resources.TestQueue.Properties.MessageRetentionPeriod;
 
-            // The max SQS DelaySeconds is 900. Retention must comfortably
-            // exceed this to ensure delayed messages are never silently lost.
-            // Current value (60) fails this check.
             expect(retention).toBeGreaterThan(900);
         });
 
         it('THEORY: maxReceiveCount=1 means zero retries on transient failures', async () => {
-            // A single transient error (network blip, cold start timeout,
-            // rate limit) sends the message straight to DLQ with no retry.
             const appDefinition = {
                 integrations: [{ Definition: { name: 'test' } }],
             };
@@ -509,13 +490,10 @@ describe('IntegrationBuilder', () => {
             const result = await integrationBuilder.build(appDefinition, {});
             const maxReceiveCount = result.resources.TestQueue.Properties.RedrivePolicy.maxReceiveCount;
 
-            // Should allow at least 2 retries (maxReceiveCount >= 3)
             expect(maxReceiveCount).toBeGreaterThanOrEqual(3);
         });
 
         it('THEORY: SQS event source should enable ReportBatchItemFailures', async () => {
-            // Without this, Lambda can't tell SQS which specific messages
-            // failed — it's all-or-nothing for the entire invocation.
             const appDefinition = {
                 integrations: [{ Definition: { name: 'test' } }],
             };
@@ -732,8 +710,6 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // Dedicated per-binding function, namespaced under the binding key,
-            // pointing at its own handler export.
             const fn = result.functions.hubspot__hubspotWebhooks;
             expect(fn).toBeDefined();
             expect(fn.handler).toBe(
@@ -748,7 +724,6 @@ describe('IntegrationBuilder', () => {
                 },
             ]);
 
-            // The main integration handler keeps only the catch-all.
             expect(result.functions.hubspot.events).toEqual([
                 {
                     httpApi: {
@@ -758,7 +733,6 @@ describe('IntegrationBuilder', () => {
                 },
             ]);
 
-            // useDatabase defaults to false → no Prisma layer on the receiver.
             expect(fn.layers).toBeUndefined();
         });
 
@@ -853,10 +827,8 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // Get the keys (function names) in the order they were added
             const functionKeys = Object.keys(result.functions);
 
-            // Webhook handler should be defined before the main integration handler
             const webhookIndex = functionKeys.indexOf('asanaWebhook');
             const integrationIndex = functionKeys.indexOf('asana');
 
@@ -881,7 +853,6 @@ describe('IntegrationBuilder', () => {
 
             const functionKeys = Object.keys(result.functions);
 
-            // Expected order: dlqProcessor (from InternalErrorQueue), webhook, integration, queueWorker
             expect(functionKeys).toEqual([
                 'dlqProcessor',
                 'testWebhook',
@@ -916,17 +887,14 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // Hubspot: webhook enabled
             expect(result.functions.hubspotWebhook).toBeDefined();
             expect(result.functions.hubspot).toBeDefined();
             expect(result.functions.hubspotQueueWorker).toBeDefined();
 
-            // Salesforce: webhook disabled
             expect(result.functions.salesforceWebhook).toBeUndefined();
             expect(result.functions.salesforce).toBeDefined();
             expect(result.functions.salesforceQueueWorker).toBeDefined();
 
-            // Slack: webhook enabled via object
             expect(result.functions.slackWebhook).toBeDefined();
             expect(result.functions.slack).toBeDefined();
             expect(result.functions.slackQueueWorker).toBeDefined();
@@ -979,7 +947,6 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // Queue workers need Prisma layer for database operations
             expect(result.functions.hubspotQueueWorker.layers).toEqual([
                 { Ref: 'PrismaLambdaLayer' }
             ]);
@@ -1016,7 +983,6 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // HTTP handlers also need Prisma for integration queries
             expect(result.functions.stripe.layers).toEqual([
                 { Ref: 'PrismaLambdaLayer' }
             ]);
@@ -1036,7 +1002,6 @@ describe('IntegrationBuilder', () => {
 
             const result = await integrationBuilder.build(appDefinition, {});
 
-            // Webhook handlers need Prisma for credential lookups
             expect(result.functions.hubspotWebhook.layers).toEqual([
                 { Ref: 'PrismaLambdaLayer' }
             ]);
@@ -1097,7 +1062,6 @@ describe('IntegrationBuilder', () => {
             expect(result.environment.SLACK_QUEUE_URL).toBeUndefined();
 
             const scoped = result.functionEnvironments;
-            // auth and admin functions can enqueue to any integration
             expect(scoped.auth).toEqual({
                 HUBSPOT_QUEUE_URL: { Ref: 'HubspotQueue' },
                 SLACK_QUEUE_URL: { Ref: 'SlackQueue' },
@@ -1105,12 +1069,10 @@ describe('IntegrationBuilder', () => {
             expect(scoped.adminScriptRouter.HUBSPOT_QUEUE_URL).toBeDefined();
             expect(scoped.adminScriptExecutor.SLACK_QUEUE_URL).toBeDefined();
 
-            // owning integration's full function set
             expect(scoped.hubspot.HUBSPOT_QUEUE_URL).toBeDefined();
             expect(scoped.hubspotWebhook.HUBSPOT_QUEUE_URL).toBeDefined();
             expect(scoped.hubspotQueueWorker.HUBSPOT_QUEUE_URL).toBeDefined();
 
-            // cross-integration isolation
             expect(scoped.hubspotQueueWorker.SLACK_QUEUE_URL).toBeUndefined();
             expect(scoped.slackQueueWorker.HUBSPOT_QUEUE_URL).toBeUndefined();
         });

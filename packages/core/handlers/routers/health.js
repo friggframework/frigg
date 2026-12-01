@@ -31,8 +31,6 @@ const {
 const router = Router();
 const healthCheckRepository = createHealthCheckRepository({ prismaClient: prisma });
 
-// Load integrations and create factories just like auth router does
-// This verifies the system can properly load integrations
 let moduleFactory, integrationClasses;
 try {
     const appDef = loadAppDefinition();
@@ -47,7 +45,6 @@ try {
     });
 } catch (error) {
     console.error('Failed to load integrations for health check:', error.message);
-    // Factories will be undefined, health check will report unhealthy
     moduleFactory = undefined;
     integrationClasses = [];
 }
@@ -87,7 +84,6 @@ const validateApiKey = (req, res, next) => {
 
 router.use(validateApiKey);
 
-// Helper to detect VPC configuration
 const detectVpcConfiguration = async () => {
     const results = {
         isInVpc: false,
@@ -98,11 +94,8 @@ const detectVpcConfiguration = async () => {
     };
 
     try {
-        // Check if we're in a VPC by looking for VPC-specific environment
-        // Lambda in VPC has specific network interface configuration
         const dns = require('dns').promises;
 
-        // Test 1: Can we resolve public DNS? (indicates DNS configuration)
         try {
             await Promise.race([
                 dns.resolve4('www.google.com'),
@@ -115,7 +108,6 @@ const detectVpcConfiguration = async () => {
             console.log('Public DNS resolution failed:', e.message);
         }
 
-        // Test 2: Can we reach internet? (indicates NAT gateway)
         try {
             const https = require('https');
             await new Promise((resolve, reject) => {
@@ -138,7 +130,6 @@ const detectVpcConfiguration = async () => {
             console.log('Internet connectivity test failed:', e.message);
         }
 
-        // Test 3: Check for VPC endpoints by trying to resolve internal AWS endpoints
         const region = process.env.AWS_REGION; // Lambda always provides this
         const vpcEndpointDomains = [
             `com.amazonaws.${region}.kms`,
@@ -155,7 +146,6 @@ const detectVpcConfiguration = async () => {
                     ),
                 ]);
                 if (addresses && addresses.length > 0) {
-                    // Check if it's a private IP (VPC endpoint indicator)
                     const isPrivateIp = addresses.some(
                         (ip) =>
                             ip.startsWith('10.') ||
@@ -171,7 +161,6 @@ const detectVpcConfiguration = async () => {
             }
         }
 
-        // Check if Lambda is in VPC using VPC_ENABLED env var set by infrastructure
         results.isInVpc = process.env.VPC_ENABLED === 'true' ||
             (!results.hasInternetAccess && results.canResolvePublicDns) ||
             results.vpcEndpoints.length > 0;
@@ -185,7 +174,6 @@ const detectVpcConfiguration = async () => {
     return results;
 };
 
-// KMS decrypt capability check
 const checkKmsDecryptCapability = async () => {
     const start = Date.now();
     const { KMS_KEY_ARN } = process.env;
@@ -196,7 +184,6 @@ const checkKmsDecryptCapability = async () => {
         };
     }
 
-    // Log environment for debugging
     console.log('KMS Check Debug:', {
         hasKmsKeyArn: !!KMS_KEY_ARN,
         kmsKeyArnPrefix: KMS_KEY_ARN?.substring(0, 30),
@@ -204,18 +191,15 @@ const checkKmsDecryptCapability = async () => {
         hasDiscoveryKey: !!process.env.AWS_DISCOVERY_KMS_KEY_ID,
     });
 
-    // First, detect VPC configuration
     const vpcConfig = await detectVpcConfiguration();
     console.log('VPC Configuration:', vpcConfig);
 
-    // Test DNS resolution for KMS endpoint
     try {
         const dns = require('dns').promises;
         const region = process.env.AWS_REGION; // Lambda always provides this
         const kmsEndpoint = `kms.${region}.amazonaws.com`;
         console.log('Testing DNS resolution for:', kmsEndpoint);
 
-        // Wrap DNS resolution in a timeout
         const dnsPromise = dns.resolve4(kmsEndpoint);
         const timeoutPromise = new Promise((_, reject) =>
             setTimeout(() => reject(new Error('DNS resolution timeout')), 3000)
@@ -224,7 +208,6 @@ const checkKmsDecryptCapability = async () => {
         const addresses = await Promise.race([dnsPromise, timeoutPromise]);
         console.log('KMS endpoint resolved to:', addresses);
 
-        // Check if resolved to private IP (VPC endpoint)
         const isVpcEndpoint = addresses.some(
             (ip) =>
                 ip.startsWith('10.') ||
@@ -238,7 +221,6 @@ const checkKmsDecryptCapability = async () => {
             );
         }
 
-        // Test TCP connectivity to KMS (port 443)
         const net = require('net');
         const testConnection = () =>
             new Promise((resolve) => {
@@ -259,7 +241,6 @@ const checkKmsDecryptCapability = async () => {
                     resolve({ connected: false, error: err.message });
                 });
 
-                // Try connecting to first resolved address on HTTPS port
                 socket.connect(443, addresses[0]);
             });
 
@@ -288,7 +269,6 @@ const checkKmsDecryptCapability = async () => {
     }
 
     try {
-        // Use AWS SDK v3 for consistency with the rest of the codebase
         // eslint-disable-next-line global-require
         const {
             KMSClient,
@@ -302,10 +282,10 @@ const checkKmsDecryptCapability = async () => {
         const kms = new KMSClient({
             region,
             requestHandler: {
-                connectionTimeout: 10000, // 10 second connection timeout
+                connectionTimeout: 10000,
                 requestTimeout: 25000, // 25 second timeout for slow VPC connections
             },
-            maxAttempts: 1, // No retries on health checks
+            maxAttempts: 1,
         });
 
         // Generate a data key (without plaintext logging) then immediately decrypt ciphertext to ensure decrypt perms.
@@ -511,8 +491,6 @@ router.get('/health/ready', async (_req, res) => {
     });
 });
 
-// DB-free: /health/ready probes the DB itself and degrades to 503. Eager-connect
-// here would turn a DB outage into a 500, killing otherwise-healthy containers.
 const handler = createAppHandler('HTTP Event: Health', router, false);
 
 module.exports = { handler, router };

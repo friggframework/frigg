@@ -20,17 +20,14 @@ describe('ImportTemplateGenerator', () => {
   let mockStackRepository;
 
   beforeEach(() => {
-    // Mock template parser
     mockTemplateParser = {
       parseTemplate: jest.fn(),
     };
 
-    // Mock resource detector (AWS state)
     mockResourceDetector = {
       getResourceDetails: jest.fn(),
     };
 
-    // Mock stack repository (CloudFormation)
     mockStackRepository = {
       getTemplate: jest.fn(),
     };
@@ -49,7 +46,6 @@ describe('ImportTemplateGenerator', () => {
     };
 
     it('should generate template with resolved !Ref VpcCidr intrinsic', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggVPC',
@@ -82,14 +78,12 @@ describe('ImportTemplateGenerator', () => {
       mockStackRepository.getTemplate.mockResolvedValue({ Resources: {} });
       mockResourceDetector.getResourceDetails.mockResolvedValue(awsResourceDetails);
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.template.Resources.FriggVPC.Properties.CidrBlock).toBe('10.0.0.0/16');
       expect(result.template.Resources.FriggVPC.Properties.EnableDnsHostnames).toBe(true);
       expect(result.resourceIdentifiers).toHaveLength(1);
@@ -101,7 +95,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should generate template with resolved !Sub ${AWS::StackName} intrinsic', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggVPC',
@@ -142,21 +135,18 @@ describe('ImportTemplateGenerator', () => {
       mockStackRepository.getTemplate.mockResolvedValue({ Resources: {} });
       mockResourceDetector.getResourceDetails.mockResolvedValue(awsResourceDetails);
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.template.Resources.FriggVPC.Properties.Tags[0].Value).toBe(
         'test-stack-vpc'
       );
     });
 
     it('should generate template with resolved !GetAtt intrinsic', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggPublicSubnet',
@@ -191,14 +181,12 @@ describe('ImportTemplateGenerator', () => {
       mockStackRepository.getTemplate.mockResolvedValue({ Resources: {} });
       mockResourceDetector.getResourceDetails.mockResolvedValue(awsResourceDetails);
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.template.Resources.FriggPublicSubnet.Properties.VpcId).toBe(
         'vpc-12345678'
       );
@@ -208,7 +196,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should resolve nested !Ref in array properties', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggLambdaSecurityGroup',
@@ -257,14 +244,12 @@ describe('ImportTemplateGenerator', () => {
       mockStackRepository.getTemplate.mockResolvedValue({ Resources: {} });
       mockResourceDetector.getResourceDetails.mockResolvedValue(awsResourceDetails);
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.template.Resources.FriggLambdaSecurityGroup.Properties.VpcId).toBe(
         'vpc-12345678'
       );
@@ -275,7 +260,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should merge resource definitions with existing CloudFormation template', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggVPC',
@@ -295,7 +279,6 @@ describe('ImportTemplateGenerator', () => {
         },
       };
 
-      // Existing template already has other resources
       const currentTemplate = {
         Resources: {
           MyLambdaFunction: {
@@ -325,14 +308,12 @@ describe('ImportTemplateGenerator', () => {
       mockStackRepository.getTemplate.mockResolvedValue(currentTemplate);
       mockResourceDetector.getResourceDetails.mockResolvedValue(awsResourceDetails);
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.template.Resources.FriggVPC).toBeDefined();
       expect(result.template.Resources.MyLambdaFunction).toBeDefined();
       expect(result.template.Resources.MyDynamoDBTable).toBeDefined();
@@ -340,7 +321,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should throw error if logical ID not found in build template', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'NonExistentResource',
@@ -363,7 +343,6 @@ describe('ImportTemplateGenerator', () => {
       mockTemplateParser.parseTemplate.mockReturnValue(buildTemplate);
       mockStackRepository.getTemplate.mockResolvedValue({ Resources: {} });
 
-      // Act & Assert
       await expect(
         generator.generateImportTemplate({
           resourcesToImport,
@@ -376,7 +355,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should throw error if build template file does not exist', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggVPC',
@@ -389,7 +367,6 @@ describe('ImportTemplateGenerator', () => {
         throw new Error('ENOENT: no such file or directory');
       });
 
-      // Act & Assert
       await expect(
         generator.generateImportTemplate({
           resourcesToImport,
@@ -400,7 +377,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should generate correct resource identifiers for VPC, Subnet, SecurityGroup', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggVPC',
@@ -457,14 +433,12 @@ describe('ImportTemplateGenerator', () => {
           },
         });
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.resourceIdentifiers).toHaveLength(3);
       expect(result.resourceIdentifiers[0]).toEqual({
         ResourceType: 'AWS::EC2::VPC',
@@ -484,7 +458,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should generate correct resource identifier for InternetGateway', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggInternetGateway',
@@ -513,14 +486,12 @@ describe('ImportTemplateGenerator', () => {
         },
       });
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.resourceIdentifiers[0]).toEqual({
         ResourceType: 'AWS::EC2::InternetGateway',
         LogicalResourceId: 'FriggInternetGateway',
@@ -529,7 +500,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should handle empty current template when stack does not exist yet', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggVPC',
@@ -548,26 +518,22 @@ describe('ImportTemplateGenerator', () => {
       };
 
       mockTemplateParser.parseTemplate.mockReturnValue(buildTemplate);
-      // Stack doesn't exist yet
       mockStackRepository.getTemplate.mockRejectedValue(new Error('Stack does not exist'));
       mockResourceDetector.getResourceDetails.mockResolvedValue({
         properties: { VpcId: 'vpc-12345678', CidrBlock: '10.0.0.0/16' },
       });
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.template.Resources.FriggVPC).toBeDefined();
       expect(Object.keys(result.template.Resources)).toHaveLength(1);
     });
 
     it('should resolve complex nested intrinsics', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggPublicSubnet',
@@ -620,14 +586,12 @@ describe('ImportTemplateGenerator', () => {
       mockStackRepository.getTemplate.mockResolvedValue({ Resources: {} });
       mockResourceDetector.getResourceDetails.mockResolvedValue(awsResourceDetails);
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       const tags = result.template.Resources.FriggPublicSubnet.Properties.Tags;
       expect(tags[0].Value).toBe('test-stack-public-subnet');
       expect(tags[1].Value).toBe('public');
@@ -635,7 +599,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should handle multiple resources with different resource types', async () => {
-      // Arrange
       const resourcesToImport = [
         {
           logicalId: 'FriggVPC',
@@ -688,14 +651,12 @@ describe('ImportTemplateGenerator', () => {
           },
         });
 
-      // Act
       const result = await generator.generateImportTemplate({
         resourcesToImport,
         buildTemplatePath: '/path/to/build-template.json',
         stackIdentifier,
       });
 
-      // Assert
       expect(result.resourceIdentifiers).toHaveLength(3);
       expect(result.resourceIdentifiers[0].ResourceIdentifier).toEqual({
         VpcId: 'vpc-12345678',
@@ -711,166 +672,131 @@ describe('ImportTemplateGenerator', () => {
 
   describe('_getResourceIdentifier', () => {
     it('should return correct identifier for VPC', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::EC2::VPC', 'vpc-123');
 
-      // Assert
       expect(result).toEqual({ VpcId: 'vpc-123' });
     });
 
     it('should return correct identifier for Subnet', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::EC2::Subnet', 'subnet-456');
 
-      // Assert
       expect(result).toEqual({ SubnetId: 'subnet-456' });
     });
 
     it('should return correct identifier for SecurityGroup', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::EC2::SecurityGroup', 'sg-789');
 
-      // Assert
       expect(result).toEqual({ Id: 'sg-789' });
     });
 
     it('should return correct identifier for InternetGateway', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::EC2::InternetGateway', 'igw-abc');
 
-      // Assert
       expect(result).toEqual({ InternetGatewayId: 'igw-abc' });
     });
 
     it('should return correct identifier for NatGateway', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::EC2::NatGateway', 'nat-def');
 
-      // Assert
       expect(result).toEqual({ NatGatewayId: 'nat-def' });
     });
 
     it('should return correct identifier for RouteTable', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::EC2::RouteTable', 'rtb-ghi');
 
-      // Assert
       expect(result).toEqual({ RouteTableId: 'rtb-ghi' });
     });
 
     it('should return correct identifier for VPCEndpoint', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::EC2::VPCEndpoint', 'vpce-jkl');
 
-      // Assert
       expect(result).toEqual({ VpcEndpointId: 'vpce-jkl' });
     });
 
     it('should return generic identifier for unknown resource type', () => {
-      // Act
       const result = generator._getResourceIdentifier('AWS::Unknown::Type', 'unknown-123');
 
-      // Assert
       expect(result).toEqual({ Id: 'unknown-123' });
     });
   });
 
   describe('_resolveRef', () => {
     it('should resolve VpcCidr to actual CIDR block', () => {
-      // Arrange
       const awsResourceDetails = {
         properties: {
           CidrBlock: '10.0.0.0/16',
         },
       };
 
-      // Act
       const result = generator._resolveRef('VpcCidr', awsResourceDetails, 'AWS::EC2::VPC');
 
-      // Assert
       expect(result).toBe('10.0.0.0/16');
     });
 
     it('should resolve VpcId to actual VPC ID', () => {
-      // Arrange
       const awsResourceDetails = {
         properties: {
           VpcId: 'vpc-12345678',
         },
       };
 
-      // Act
       const result = generator._resolveRef('VpcId', awsResourceDetails, 'AWS::EC2::Subnet');
 
-      // Assert
       expect(result).toBe('vpc-12345678');
     });
 
     it('should return property value from AWS details for unmapped refs', () => {
-      // Arrange
       const awsResourceDetails = {
         properties: {
           CustomProperty: 'custom-value',
         },
       };
 
-      // Act
       const result = generator._resolveRef(
         'CustomProperty',
         awsResourceDetails,
         'AWS::Custom::Type'
       );
 
-      // Assert
       expect(result).toBe('custom-value');
     });
 
     it('should return ref name if not found in properties', () => {
-      // Arrange
       const awsResourceDetails = {
         properties: {},
       };
 
-      // Act
       const result = generator._resolveRef('UnknownRef', awsResourceDetails, 'AWS::EC2::VPC');
 
-      // Assert
       expect(result).toBe('UnknownRef');
     });
   });
 
   describe('_resolveSub', () => {
     it('should resolve ${AWS::StackName} to actual stack name', () => {
-      // Arrange
       const awsResourceDetails = {
         stackName: 'test-stack',
       };
 
-      // Act
       const result = generator._resolveSub('${AWS::StackName}-vpc', awsResourceDetails);
 
-      // Assert
       expect(result).toBe('test-stack-vpc');
     });
 
     it('should resolve multiple ${AWS::StackName} occurrences', () => {
-      // Arrange
       const awsResourceDetails = {
         stackName: 'my-stack',
       };
 
-      // Act
       const result = generator._resolveSub(
         '${AWS::StackName}-${AWS::StackName}-resource',
         awsResourceDetails
       );
 
-      // Assert
       expect(result).toBe('my-stack-my-stack-resource');
     });
 
     it('should resolve tag variables from AWS resource tags', () => {
-      // Arrange
       const awsResourceDetails = {
         stackName: 'my-stack',
         tags: {
@@ -879,42 +805,33 @@ describe('ImportTemplateGenerator', () => {
         },
       };
 
-      // Act
       const result = generator._resolveSub(
         '${AWS::StackName}-${Environment}-${Team}',
         awsResourceDetails
       );
 
-      // Assert
       expect(result).toBe('my-stack-production-platform');
     });
 
     it('should return empty string if stack name missing', () => {
-      // Arrange
       const awsResourceDetails = {};
 
-      // Act
       const result = generator._resolveSub('${AWS::StackName}-vpc', awsResourceDetails);
 
-      // Assert
       expect(result).toBe('-vpc');
     });
 
     it('should return non-string values as-is', () => {
-      // Arrange
       const awsResourceDetails = {};
 
-      // Act
       const result = generator._resolveSub({ some: 'object' }, awsResourceDetails);
 
-      // Assert
       expect(result).toEqual({ some: 'object' });
     });
   });
 
   describe('_resolveGetAtt', () => {
     it('should resolve attribute from AWS resource properties', () => {
-      // Arrange
       const awsResourceDetails = {
         properties: {
           VpcId: 'vpc-12345678',
@@ -922,43 +839,34 @@ describe('ImportTemplateGenerator', () => {
         },
       };
 
-      // Act
       const result = generator._resolveGetAtt(['FriggVPC', 'VpcId'], awsResourceDetails);
 
-      // Assert
       expect(result).toBe('vpc-12345678');
     });
 
     it('should return null if attribute not found', () => {
-      // Arrange
       const awsResourceDetails = {
         properties: {
           VpcId: 'vpc-12345678',
         },
       };
 
-      // Act
       const result = generator._resolveGetAtt(['FriggVPC', 'NonExistentAttribute'], awsResourceDetails);
 
-      // Assert
       expect(result).toBeNull();
     });
   });
 
   describe('_resolveValue', () => {
     it('should resolve literal values unchanged', () => {
-      // Arrange
       const awsResourceDetails = { properties: {} };
 
-      // Act
       const result = generator._resolveValue('literal-value', awsResourceDetails, 'AWS::EC2::VPC');
 
-      // Assert
       expect(result).toBe('literal-value');
     });
 
     it('should resolve nested object with intrinsics', () => {
-      // Arrange
       const value = {
         VpcId: { Ref: 'FriggVPC' },
         CidrBlock: '10.0.1.0/24',
@@ -969,16 +877,13 @@ describe('ImportTemplateGenerator', () => {
         },
       };
 
-      // Act
       const result = generator._resolveValue(value, awsResourceDetails, 'AWS::EC2::Subnet');
 
-      // Assert
       expect(result.VpcId).toBe('vpc-12345678');
       expect(result.CidrBlock).toBe('10.0.1.0/24');
     });
 
     it('should resolve array of values with intrinsics', () => {
-      // Arrange
       const value = [
         { Ref: 'Subnet1' },
         { Ref: 'Subnet2' },
@@ -991,17 +896,14 @@ describe('ImportTemplateGenerator', () => {
         },
       };
 
-      // Act
       const result = generator._resolveValue(value, awsResourceDetails, 'AWS::Lambda::Function');
 
-      // Assert
       expect(result).toEqual(['subnet-111', 'subnet-222', 'literal-subnet-id']);
     });
   });
 
   describe('_generateResourceDefinition', () => {
     it('should throw error if logical ID not in build template', () => {
-      // Arrange
       const buildTemplate = {
         resources: {
           FriggVPC: { Type: 'AWS::EC2::VPC' },
@@ -1011,7 +913,6 @@ describe('ImportTemplateGenerator', () => {
         properties: { VpcId: 'vpc-123' },
       };
 
-      // Act & Assert
       expect(() => {
         generator._generateResourceDefinition({
           logicalId: 'NonExistentResource',
@@ -1026,7 +927,6 @@ describe('ImportTemplateGenerator', () => {
     });
 
     it('should generate resource definition with resolved properties', () => {
-      // Arrange
       const buildTemplate = {
         resources: {
           FriggVPC: {
@@ -1045,7 +945,6 @@ describe('ImportTemplateGenerator', () => {
         },
       };
 
-      // Act
       const result = generator._generateResourceDefinition({
         logicalId: 'FriggVPC',
         resourceType: 'AWS::EC2::VPC',
@@ -1054,7 +953,6 @@ describe('ImportTemplateGenerator', () => {
         awsResourceDetails,
       });
 
-      // Assert
       expect(result.Type).toBe('AWS::EC2::VPC');
       expect(result.Properties.CidrBlock).toBe('10.0.0.0/16');
       expect(result.Properties.EnableDnsHostnames).toBe(true);
@@ -1063,7 +961,6 @@ describe('ImportTemplateGenerator', () => {
 
   describe('Resource Protection Policies', () => {
     it('should add DeletionPolicy: Retain to all imported resources', () => {
-      // Arrange
       const buildTemplate = {
         resources: {
           FriggVPC: {
@@ -1076,7 +973,6 @@ describe('ImportTemplateGenerator', () => {
         properties: { VpcId: 'vpc-123', CidrBlock: '10.0.0.0/16' },
       };
 
-      // Act
       const result = generator._generateResourceDefinition({
         logicalId: 'FriggVPC',
         resourceType: 'AWS::EC2::VPC',
@@ -1085,12 +981,10 @@ describe('ImportTemplateGenerator', () => {
         awsResourceDetails,
       });
 
-      // Assert
       expect(result.DeletionPolicy).toBe('Retain');
     });
 
     it('should add UpdateReplacePolicy: Retain to all imported resources', () => {
-      // Arrange
       const buildTemplate = {
         resources: {
           FriggVPC: {
@@ -1103,7 +997,6 @@ describe('ImportTemplateGenerator', () => {
         properties: { VpcId: 'vpc-123', CidrBlock: '10.0.0.0/16' },
       };
 
-      // Act
       const result = generator._generateResourceDefinition({
         logicalId: 'FriggVPC',
         resourceType: 'AWS::EC2::VPC',
@@ -1112,12 +1005,10 @@ describe('ImportTemplateGenerator', () => {
         awsResourceDetails,
       });
 
-      // Assert
       expect(result.UpdateReplacePolicy).toBe('Retain');
     });
 
     it('should protect resources from deletion during stack updates', () => {
-      // Arrange
       const buildTemplate = {
         resources: {
           FriggLambdaSecurityGroup: {
@@ -1130,7 +1021,6 @@ describe('ImportTemplateGenerator', () => {
         properties: { GroupId: 'sg-123', GroupDescription: 'Lambda SG' },
       };
 
-      // Act
       const result = generator._generateResourceDefinition({
         logicalId: 'FriggLambdaSecurityGroup',
         resourceType: 'AWS::EC2::SecurityGroup',
@@ -1139,12 +1029,8 @@ describe('ImportTemplateGenerator', () => {
         awsResourceDetails,
       });
 
-      // Assert: Both policies protect resources
       expect(result.DeletionPolicy).toBe('Retain');
       expect(result.UpdateReplacePolicy).toBe('Retain');
-      // This prevents:
-      // - Stack deletion from destroying the physical resource (DeletionPolicy)
-      // - Stack update replacement from destroying the old physical resource (UpdateReplacePolicy)
     });
   });
 });

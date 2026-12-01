@@ -19,7 +19,6 @@ jest.mock('../domains/shared/utilities/prisma-layer-manager', () => ({
 const { composeServerlessDefinition } = require('../infrastructure-composer');
 
 describe('CloudFormation Template Generation', () => {
-    // Mock AWS region for tests (prevents actual AWS calls)
     beforeAll(() => {
         process.env.AWS_REGION = 'us-east-1';
         // Note: Not setting FRIGG_SKIP_AWS_DISCOVERY - we want builders to execute
@@ -87,12 +86,10 @@ describe('CloudFormation Template Generation', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Extract all resources and layers
             const resources = result.resources.Resources || {};
             const layers = result.layers || {};
             const allIds = [...Object.keys(resources), ...Object.keys(layers).map(k => `${k.charAt(0).toUpperCase()}${k.slice(1)}LambdaLayer`)];
 
-            // Find all Ref references
             const refs = findAllRefs(result);
 
             // Framework-generated resources (created by Serverless Framework, not our builders)
@@ -103,7 +100,6 @@ describe('CloudFormation Template Generation', () => {
                 (name) => `${name.charAt(0).toUpperCase()}${name.slice(1)}LambdaFunction`
             );
 
-            // Verify all Refs point to existing resources, layers, functions or framework resources
             refs.forEach(ref => {
                 if (!frameworkResources.includes(ref)) {
                     expect([...allIds, ...functionResources]).toContain(ref);
@@ -124,10 +120,8 @@ describe('CloudFormation Template Generation', () => {
             const resources = result.resources.Resources || {};
             const resourceIds = Object.keys(resources);
 
-            // Find all GetAtt references
             const getAtts = findAllGetAtts(result);
 
-            // Verify all GetAtt references point to existing resources
             getAtts.forEach(([resourceId]) => {
                 expect(resourceIds).toContain(resourceId);
             });
@@ -149,10 +143,8 @@ describe('CloudFormation Template Generation', () => {
 
             const resources = result.resources.Resources || {};
 
-            // Build dependency graph
             const graph = buildDependencyGraph(resources);
 
-            // Check for circular dependencies
             const cycles = detectCycles(graph);
 
             expect(cycles).toEqual([]);
@@ -218,11 +210,9 @@ describe('CloudFormation Template Generation', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // HTTP handler
             expect(result.functions.slack).toBeDefined();
             expect(result.functions.slack.handler).toContain('integration-defined-routers');
 
-            // Queue worker
             expect(result.functions.slackQueueWorker).toBeDefined();
             expect(result.functions.slackQueueWorker.handler).toContain('integration-defined-workers');
         });
@@ -351,8 +341,6 @@ describe('CloudFormation Template Generation', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // KMS uses discovered keys, not CloudFormation resources
-            // Verify environment variable is set
             expect(result.provider.environment.KMS_KEY_ARN).toBeDefined();
         });
 
@@ -385,12 +373,10 @@ describe('CloudFormation Template Generation', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Should use provided external ARN (may be wrapped in CloudFormation function)
             const kmsArn = result.provider.environment.KMS_KEY_ARN;
             if (typeof kmsArn === 'string') {
                 expect(kmsArn).toBe('arn:aws:kms:us-east-1:123456789012:key/external');
             } else {
-                // Intrinsic function reference
                 expect(kmsArn).toBeDefined();
             }
         });
@@ -482,10 +468,8 @@ describe('CloudFormation Template Generation', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Queue name should be capitalized (first letter only)
             expect(result.resources.Resources['My-integrationQueue']).toBeDefined();
 
-            // Function name should match integration name
             expect(result.functions['my-integration']).toBeDefined();
             expect(result.functions['my-integrationQueueWorker']).toBeDefined();
         });
@@ -604,8 +588,6 @@ describe('CloudFormation Template Generation', () => {
 
     describe('Ownership-Based Decisions', () => {
         it('should use existing stack resources when discovered', async () => {
-            // This test would need actual discovery data
-            // Skipping for now - integration tests would cover this
             expect(true).toBe(true);
         });
 
@@ -623,10 +605,8 @@ describe('CloudFormation Template Generation', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Should not create queue resource
             expect(result.resources.Resources.SlackQueue).toBeUndefined();
 
-            // Should use external queue URL in environment
             expect(result.provider.environment.SLACK_QUEUE_URL).toBe('https://sqs.us-east-1.amazonaws.com/123/my-queue');
         });
     });
@@ -635,7 +615,6 @@ jest.mock('../domains/database/migration-engines', () => ({
     ensureMigrationEngines: jest.fn().mockResolvedValue(undefined),
 }));
 
-// Helper functions
 function findAllRefs(obj, refs = []) {
     if (typeof obj !== 'object' || obj === null) return refs;
 
@@ -665,14 +644,12 @@ function buildDependencyGraph(resources) {
         const deps = new Set();
         const resource = resources[resourceId];
 
-        // Find Ref dependencies
         findAllRefs(resource).forEach(ref => {
             if (ref !== resourceId && resources[ref]) {
                 deps.add(ref);
             }
         });
 
-        // Find GetAtt dependencies
         findAllGetAtts(resource).forEach(([ref]) => {
             if (ref !== resourceId && resources[ref]) {
                 deps.add(ref);

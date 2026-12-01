@@ -12,12 +12,10 @@ describe('AuroraBuilder', () => {
 
     beforeEach(() => {
         auroraBuilder = new AuroraBuilder();
-        // Clean up env vars
         delete process.env.FRIGG_SKIP_AWS_DISCOVERY;
     });
 
     afterEach(() => {
-        // Clean up env vars
         delete process.env.FRIGG_SKIP_AWS_DISCOVERY;
     });
 
@@ -382,39 +380,31 @@ describe('AuroraBuilder', () => {
 
                 const result = await auroraBuilder.build(appDefinition, discoveredResources);
 
-                // Check secret creation
                 expect(result.resources.FriggDBSecret).toBeDefined();
                 expect(result.resources.FriggDBSecret.Type).toBe('AWS::SecretsManager::Secret');
                 expect(result.resources.FriggDBSecret.Properties.GenerateSecretString.SecretStringTemplate).toContain('postgres');
                 expect(result.resources.FriggDBSecret.Properties.GenerateSecretString.PasswordLength).toBe(32);
 
-                // Check password rotator Lambda
                 expect(result.resources.PasswordRotatorLambda).toBeDefined();
                 expect(result.resources.PasswordRotatorLambda.Type).toBe('AWS::Lambda::Function');
                 expect(result.resources.PasswordRotatorLambda.Properties.Runtime).toBe('nodejs22.x');
 
-                // Check custom resource
                 expect(result.resources.FriggAuroraPasswordRotator).toBeDefined();
                 expect(result.resources.FriggAuroraPasswordRotator.Type).toBe('Custom::AuroraPasswordRotator');
                 expect(result.resources.FriggAuroraPasswordRotator.Properties.ClusterIdentifier).toBe('quo-aurora-cluster');
 
-                // Check IAM role
                 expect(result.resources.PasswordRotatorRole).toBeDefined();
                 expect(result.resources.PasswordRotatorRole.Type).toBe('AWS::IAM::Role');
 
-                // Check DATABASE_URL uses the secret
                 expect(result.environment.DATABASE_URL).toBeDefined();
                 expect(result.environment.DATABASE_URL['Fn::Sub']).toBeDefined();
 
-                // Username and Password should use nested Fn::Sub to resolve the Ref
                 expect(result.environment.DATABASE_URL['Fn::Sub'][1].Username['Fn::Sub']).toBeDefined();
                 expect(result.environment.DATABASE_URL['Fn::Sub'][1].Password['Fn::Sub']).toBeDefined();
 
-                // Should contain secretsmanager resolution
                 expect(result.environment.DATABASE_URL['Fn::Sub'][1].Username['Fn::Sub'][0]).toContain('resolve:secretsmanager');
                 expect(result.environment.DATABASE_URL['Fn::Sub'][1].Password['Fn::Sub'][0]).toContain('resolve:secretsmanager');
 
-                // Check IAM permissions for secret access
                 const secretPermission = result.iamStatements.find(stmt =>
                     stmt.Action.includes('secretsmanager:GetSecretValue')
                 );
@@ -439,13 +429,11 @@ describe('AuroraBuilder', () => {
 
                 const result = await auroraBuilder.build(appDefinition, discoveredResources);
 
-                // Should not create secret or rotator
                 expect(result.resources.FriggDBSecret).toBeUndefined();
                 expect(result.resources.PasswordRotatorLambda).toBeUndefined();
                 expect(result.resources.FriggAuroraPasswordRotator).toBeUndefined();
                 expect(result.resources.PasswordRotatorRole).toBeUndefined();
 
-                // Should set individual environment variables for flexible credential management
                 expect(result.environment.DATABASE_HOST).toBe('cluster.abc.us-east-1.rds.amazonaws.com');
                 expect(result.environment.DATABASE_PORT).toBe('5432');
                 expect(result.environment.DATABASE_NAME).toBe('frigg');
@@ -477,7 +465,6 @@ describe('AuroraBuilder', () => {
 
                 const result = await auroraBuilder.build(appDefinition, discoveredResources);
 
-                // Should use existing secret, not create new one
                 expect(result.resources.FriggDBSecret).toBeUndefined();
                 expect(result.resources.PasswordRotatorLambda).toBeUndefined();
                 expect(result.environment.DATABASE_SECRET_ARN).toBe('arn:aws:secretsmanager:us-east-1:123:secret:existing-secret');
@@ -576,7 +563,6 @@ describe('AuroraBuilder', () => {
 
                 const dbUrl = result.environment.DATABASE_URL;
 
-                // Should use Fn::Sub with nested Fn::Sub to resolve the Ref
                 expect(dbUrl['Fn::Sub']).toBeDefined();
                 // Template includes pool + timeout query params to prevent
                 // silent 15-min Lambda hangs on DB contention.
@@ -594,7 +580,6 @@ describe('AuroraBuilder', () => {
                 expect(dbUrl['Fn::Sub'][1].Username['Fn::Sub']).toBeDefined();
                 expect(dbUrl['Fn::Sub'][1].Password['Fn::Sub']).toBeDefined();
 
-                // Should not contain the literal string "[object Object]"
                 const jsonOutput = JSON.stringify(dbUrl);
                 expect(jsonOutput).not.toContain('[object Object]');
             });
@@ -625,7 +610,6 @@ describe('AuroraBuilder', () => {
                 // Exclude: " @ : / ? # [ ] % (and \ for JSON escaping)
                 expect(excludeChars).toBe('"@:/?#[]%\\\\');
 
-                // Verify it can be JSON-stringified without errors
                 expect(() => JSON.stringify(result.resources.FriggDBSecret)).not.toThrow();
             });
         });
@@ -656,10 +640,8 @@ describe('AuroraBuilder', () => {
             // PubliclyAccessible is NOT supported on Aurora clusters (only on instances)
             expect(result.resources.FriggAuroraCluster.Properties.PubliclyAccessible).toBeUndefined();
 
-            // Port should be explicitly set to PostgreSQL standard (5432)
             expect(result.resources.FriggAuroraCluster.Properties.Port).toBe(5432);
 
-            // Should create self-referencing security group ingress rule
             expect(result.resources.FriggAuroraIngressRule).toBeDefined();
             expect(result.resources.FriggAuroraIngressRule.Type).toBe('AWS::EC2::SecurityGroupIngress');
             expect(result.resources.FriggAuroraIngressRule.Properties.FromPort).toBe(5432);
@@ -796,7 +778,6 @@ describe('AuroraBuilder', () => {
                 },
             };
 
-            // CloudFormation stack has Aurora (from previous deployment of this stage)
             const discoveredResources = {
                 auroraClusterId: 'stack-cluster-dev',  // CloudFormation discovery sets this
                 auroraClusterEndpoint: 'stack-cluster-dev.us-east-1.rds.amazonaws.com',  // For discover mode
@@ -810,12 +791,10 @@ describe('AuroraBuilder', () => {
 
             const result = await auroraBuilder.build(appDefinition, discoveredResources);
 
-            // Should warn about ignored options
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("managementMode='managed' ignoring")
             );
 
-            // Should log reusing stack Aurora
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("stack has Aurora, reusing")
             );
@@ -845,28 +824,23 @@ describe('AuroraBuilder', () => {
                 },
             };
 
-            // No Aurora in CloudFormation stack (fresh deployment)
             const discoveredResources = {
                 privateSubnetId1: 'subnet-1',
                 privateSubnetId2: 'subnet-2',
-                // No auroraEndpoint
             };
 
             const consoleLogSpy = jest.spyOn(console, 'log').mockImplementation();
 
             const result = await auroraBuilder.build(appDefinition, discoveredResources);
 
-            // Should warn about ignored options
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("managementMode='managed' ignoring")
             );
 
-            // Should log creating new Aurora
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("no stack Aurora, creating new")
             );
 
-            // Should create new Aurora cluster (isolated mode)
             expect(result.resources.FriggAuroraCluster).toBeDefined();
             expect(result.environment.DATABASE_URL).toBeDefined();
 
@@ -898,12 +872,10 @@ describe('AuroraBuilder', () => {
 
             const result = await auroraBuilder.build(appDefinition, discoveredResources);
 
-            // Should warn about ignored options
             expect(consoleLogSpy).toHaveBeenCalledWith(
                 expect.stringContaining("ignoring")
             );
 
-            // Should discover existing Aurora
             expect(result.resources.FriggAuroraCluster).toBeUndefined();
             expect(result.environment.DATABASE_URL).toBeDefined();
 
@@ -912,7 +884,6 @@ describe('AuroraBuilder', () => {
 
         it('should respect granular management when no managementMode specified', async () => {
             const appDefinition = {
-                // No managementMode
                 database: {
                     postgres: {
                         enable: true,
@@ -928,7 +899,6 @@ describe('AuroraBuilder', () => {
 
             const result = await auroraBuilder.build(appDefinition, discoveredResources);
 
-            // Should create Aurora cluster
             expect(result.resources.FriggAuroraCluster).toBeDefined();
         });
     });

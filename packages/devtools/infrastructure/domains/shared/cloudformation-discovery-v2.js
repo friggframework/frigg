@@ -24,43 +24,34 @@ class CloudFormationDiscoveryV2 {
      */
     async discoverFromStack(stackName) {
         try {
-            // Try to get the stack
             const stack = await this.provider.describeStack(stackName);
 
-            // Get stack resources
             const resources = await this.provider.listStackResources(stackName);
 
-            // Create structured discovery result
             const discovery = createEmptyDiscoveryResult();
             discovery.fromCloudFormation = true;
             discovery.stackName = stackName;
             discovery.region = this.provider.region;
 
-            // Extract stack-managed resources
             await this._extractStackManagedResources(resources || [], discovery);
 
-            // Also keep flat structure for backwards compatibility (temporarily)
             const flatDiscovered = {
                 fromCloudFormationStack: true,
                 stackName: stackName,
                 existingLogicalIds: discovery.stackManaged.map(r => r.logicalId)
             };
 
-            // Extract from outputs (legacy)
             if (stack.Outputs && stack.Outputs.length > 0) {
                 this._extractFromOutputs(stack.Outputs, flatDiscovered);
             }
 
-            // Extract flat properties from stackManaged resources
             this._createFlatPropertiesFromStackManaged(discovery, flatDiscovered);
 
-            // Return both structures (flat for backwards compat, structured for new code)
             return {
                 ...flatDiscovered,
-                _structured: discovery  // New structured format
+                _structured: discovery
             };
         } catch (error) {
-            // Stack doesn't exist - return empty discovery
             if (error.message && error.message.includes('does not exist')) {
                 const empty = createEmptyDiscoveryResult();
                 return {
@@ -69,7 +60,6 @@ class CloudFormationDiscoveryV2 {
                 };
             }
 
-            // Other errors - log and return empty
             console.warn(`⚠️  CloudFormation discovery failed: ${error.message}`);
             const empty = createEmptyDiscoveryResult();
             return {
@@ -89,22 +79,19 @@ class CloudFormationDiscoveryV2 {
         for (const resource of resources) {
             const { LogicalResourceId, PhysicalResourceId, ResourceType } = resource;
 
-            // Only track Frigg-managed resources
             if (!LogicalResourceId.startsWith('Frigg') && !LogicalResourceId.includes('Migration')) {
                 continue;
             }
 
-            // Add to stack-managed list
             const stackResource = {
                 logicalId: LogicalResourceId,
                 physicalId: PhysicalResourceId,
                 resourceType: ResourceType,
-                properties: {}  // Will be populated as needed
+                properties: {}
             };
 
             discovery.stackManaged.push(stackResource);
 
-            // Query AWS for detailed properties for certain resources
             await this._enrichResourceProperties(stackResource, discovery);
         }
 
@@ -118,7 +105,6 @@ class CloudFormationDiscoveryV2 {
     async _enrichResourceProperties(stackResource, discovery) {
         const { logicalId, physicalId, resourceType } = stackResource;
 
-        // Security Group - query to get VPC ID
         if (logicalId === 'FriggLambdaSecurityGroup' && resourceType === 'AWS::EC2::SecurityGroup') {
             console.log(`  ✓ Found security group in stack: ${physicalId}`);
 
@@ -138,7 +124,6 @@ class CloudFormationDiscoveryV2 {
                         stackResource.properties.VpcId = sg.VpcId;
                         console.log(`  ✓ Extracted VPC ID from security group: ${sg.VpcId}`);
 
-                        // Also add VPC to stack-managed if not already there
                         const vpcExists = discovery.stackManaged.some(r => r.logicalId === 'FriggVPC');
                         if (!vpcExists && sg.VpcId) {
                             // Note: VPC was created by stack, just not listed in resources yet
@@ -151,7 +136,6 @@ class CloudFormationDiscoveryV2 {
             }
         }
 
-        // Aurora Cluster - query to get endpoint
         if (logicalId === 'FriggAuroraCluster' && resourceType === 'AWS::RDS::DBCluster') {
             console.log(`  ✓ Found Aurora cluster in stack: ${physicalId}`);
 
@@ -180,7 +164,6 @@ class CloudFormationDiscoveryV2 {
             }
         }
 
-        // KMS Key Alias - query to get ARN
         if (logicalId === 'FriggKMSKeyAlias' && resourceType === 'AWS::KMS::Alias') {
             console.log(`  ✓ Found KMS key alias in stack: ${physicalId}`);
 
@@ -199,7 +182,6 @@ class CloudFormationDiscoveryV2 {
             }
         }
 
-        // VPC - just log
         if (logicalId === 'FriggVPC' && resourceType === 'AWS::EC2::VPC') {
             console.log(`  ✓ Found VPC in stack: ${physicalId}`);
         }
@@ -213,7 +195,6 @@ class CloudFormationDiscoveryV2 {
         for (const resource of discovery.stackManaged) {
             const { logicalId, physicalId, properties } = resource;
 
-            // Map to flat property names
             switch (logicalId) {
                 case 'FriggVPC':
                     flatDiscovered.defaultVpcId = physicalId;
@@ -302,7 +283,6 @@ class CloudFormationDiscoveryV2 {
             return acc;
         }, {});
 
-        // VPC outputs
         if (outputMap.VpcId) {
             discovered.defaultVpcId = outputMap.VpcId;
         }
@@ -319,12 +299,10 @@ class CloudFormationDiscoveryV2 {
             discovered.securityGroupId = outputMap.SecurityGroupId;
         }
 
-        // KMS outputs
         if (outputMap.KMS_KEY_ARN) {
             discovered.defaultKmsKeyId = outputMap.KMS_KEY_ARN;
         }
 
-        // Database outputs
         if (outputMap.DatabaseEndpoint) {
             discovered.databaseEndpoint = outputMap.DatabaseEndpoint;
         }

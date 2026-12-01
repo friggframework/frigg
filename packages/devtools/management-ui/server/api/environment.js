@@ -6,7 +6,6 @@ import { wsHandler } from '../websocket/handler.js'
 
 const router = express.Router();
 
-// Helper to get .env file path
 async function getEnvFilePath() {
     const possiblePaths = [
         path.join(process.cwd(), '../../../backend/.env'),
@@ -21,13 +20,11 @@ async function getEnvFilePath() {
         }
     }
 
-    // If no .env exists, create one in the most likely location
     const defaultPath = possiblePaths[0];
     await fs.ensureFile(defaultPath);
     return defaultPath;
 }
 
-// Parse .env file content
 function parseEnvFile(content) {
     const lines = content.split('\n');
     const variables = [];
@@ -35,7 +32,6 @@ function parseEnvFile(content) {
     lines.forEach((line, index) => {
         const trimmedLine = line.trim();
         
-        // Skip empty lines and comments
         if (!trimmedLine || trimmedLine.startsWith('#')) {
             return;
         }
@@ -47,7 +43,7 @@ function parseEnvFile(content) {
             
             variables.push({
                 key,
-                value: value.replace(/^["']|["']$/g, ''), // Remove quotes
+                value: value.replace(/^["']|["']$/g, ''),
                 line: index + 1
             });
         }
@@ -56,11 +52,9 @@ function parseEnvFile(content) {
     return variables;
 }
 
-// Build .env file content from variables
 function buildEnvContent(variables) {
     return variables
         .map(({ key, value }) => {
-            // Add quotes if value contains spaces or special characters
             if (value && (value.includes(' ') || value.includes('#'))) {
                 return `${key}="${value}"`;
             }
@@ -69,14 +63,12 @@ function buildEnvContent(variables) {
         .join('\n');
 }
 
-// Get all environment variables
 router.get('/', async (req, res) => {
     try {
         const envPath = await getEnvFilePath();
         const content = await fs.readFile(envPath, 'utf8');
         const variables = parseEnvFile(content);
         
-        // Mask sensitive values
         const maskedVariables = variables.map(variable => {
             const isSensitive = [
                 'KEY', 'SECRET', 'PASSWORD', 'TOKEN', 'API', 'PRIVATE'
@@ -101,7 +93,6 @@ router.get('/', async (req, res) => {
     }
 });
 
-// Get specific environment variable
 router.get('/:key', async (req, res) => {
     const { key } = req.params;
     
@@ -118,7 +109,6 @@ router.get('/:key', async (req, res) => {
             });
         }
         
-        // Check if it's sensitive
         const isSensitive = [
             'KEY', 'SECRET', 'PASSWORD', 'TOKEN', 'API', 'PRIVATE'
         ].some(keyword => key.toUpperCase().includes(keyword));
@@ -136,7 +126,6 @@ router.get('/:key', async (req, res) => {
     }
 });
 
-// Set environment variable
 router.post('/', async (req, res) => {
     const { key, value } = req.body;
     
@@ -151,7 +140,6 @@ router.post('/', async (req, res) => {
         const content = await fs.readFile(envPath, 'utf8');
         const variables = parseEnvFile(content);
         
-        // Check if variable exists
         const existingIndex = variables.findIndex(v => v.key === key);
         
         if (existingIndex >= 0) {
@@ -160,11 +148,9 @@ router.post('/', async (req, res) => {
             variables.push({ key, value });
         }
         
-        // Write back to file
         const newContent = buildEnvContent(variables);
         await fs.writeFile(envPath, newContent);
         
-        // Broadcast update
         wsHandler.broadcast('env-update', {
             action: existingIndex >= 0 ? 'updated' : 'created',
             key,
@@ -185,7 +171,6 @@ router.post('/', async (req, res) => {
     }
 });
 
-// Update multiple environment variables
 router.put('/batch', async (req, res) => {
     const { variables } = req.body;
     
@@ -200,7 +185,6 @@ router.put('/batch', async (req, res) => {
         const content = await fs.readFile(envPath, 'utf8');
         const existingVariables = parseEnvFile(content);
         
-        // Update or add variables
         variables.forEach(({ key, value }) => {
             const existingIndex = existingVariables.findIndex(v => v.key === key);
             
@@ -211,11 +195,9 @@ router.put('/batch', async (req, res) => {
             }
         });
         
-        // Write back to file
         const newContent = buildEnvContent(existingVariables);
         await fs.writeFile(envPath, newContent);
         
-        // Broadcast update
         wsHandler.broadcast('env-update', {
             action: 'batch-update',
             count: variables.length,
@@ -235,7 +217,6 @@ router.put('/batch', async (req, res) => {
     }
 });
 
-// Delete environment variable
 router.delete('/:key', async (req, res) => {
     const { key } = req.params;
     
@@ -252,11 +233,9 @@ router.delete('/:key', async (req, res) => {
             });
         }
         
-        // Write back to file
         const newContent = buildEnvContent(filteredVariables);
         await fs.writeFile(envPath, newContent);
         
-        // Broadcast update
         wsHandler.broadcast('env-update', {
             action: 'deleted',
             key,
@@ -275,7 +254,6 @@ router.delete('/:key', async (req, res) => {
     }
 });
 
-// Validate environment variables
 router.post('/validate', async (req, res) => {
     try {
         const envPath = await getEnvFilePath();
@@ -284,7 +262,6 @@ router.post('/validate', async (req, res) => {
         
         const issues = [];
         
-        // Check for required variables
         const requiredVars = [
             'DATABASE_URL',
             'JWT_SECRET',
@@ -301,7 +278,6 @@ router.post('/validate', async (req, res) => {
             }
         });
         
-        // Check for empty values
         variables.forEach(variable => {
             if (!variable.value || variable.value.trim() === '') {
                 issues.push({

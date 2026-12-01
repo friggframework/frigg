@@ -31,8 +31,6 @@ class VpcBuilder extends InfrastructureBuilder {
     }
 
     shouldExecute(appDefinition) {
-        // Skip VPC in local mode (when FRIGG_SKIP_AWS_DISCOVERY is set)
-        // VPC is an AWS-specific service that should only be created in production
         if (process.env.FRIGG_SKIP_AWS_DISCOVERY === 'true') {
             return false;
         }
@@ -50,14 +48,12 @@ class VpcBuilder extends InfrastructureBuilder {
 
         const vpc = appDefinition.vpc;
 
-        // Validate management mode
         const validModes = ['discover', 'create-new', 'use-existing'];
         const management = vpc.management || 'discover';
         if (!validModes.includes(management)) {
             result.addError(`Invalid vpc.management: "${management}". Must be one of: ${validModes.join(', ')}`);
         }
 
-        // Validate use-existing mode requirements
         if (management === 'use-existing') {
             if (!vpc.vpcId) {
                 result.addError('vpc.vpcId is required when management="use-existing"');
@@ -67,7 +63,6 @@ class VpcBuilder extends InfrastructureBuilder {
             }
         }
 
-        // Validate CIDR block format
         if (vpc.cidrBlock) {
             const cidrPattern = /^([0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/;
             if (!cidrPattern.test(vpc.cidrBlock)) {
@@ -75,7 +70,6 @@ class VpcBuilder extends InfrastructureBuilder {
             }
         }
 
-        // Validate subnet configuration
         if (vpc.subnets?.management === 'use-existing') {
             if (!vpc.subnets.ids || vpc.subnets.ids.length < 2) {
                 result.addError('At least 2 subnet IDs required when subnets.management="use-existing"');
@@ -114,23 +108,17 @@ class VpcBuilder extends InfrastructureBuilder {
             return discovery;
         }
 
-        // Special case: managementMode='managed' + vpcIsolation='isolated' with existing resources
-        // These resources are from a previous deployment of this stack, so they're stack-managed
         const isManagedIsolated = appDefinition.managementMode === 'managed' &&
                                    (appDefinition.vpcIsolation === 'isolated' || !appDefinition.vpcIsolation);
         const hasExistingStackResources = isManagedIsolated && flatDiscovery.defaultVpcId &&
                                          typeof flatDiscovery.defaultVpcId === 'string';
 
-        // Check if this came from CloudFormation stack
         if (flatDiscovery.fromCloudFormationStack || hasExistingStackResources) {
             discovery.fromCloudFormation = true;
             discovery.stackName = flatDiscovery.stackName || 'assumed-stack';
 
-            // Add resources to stackManaged array
             let existingLogicalIds = flatDiscovery.existingLogicalIds || [];
 
-            // If hasExistingStackResources but no existingLogicalIds provided,
-            // infer logical IDs from presence of physical IDs
             if (hasExistingStackResources && existingLogicalIds.length === 0) {
                 existingLogicalIds = [];
                 if (flatDiscovery.defaultVpcId) existingLogicalIds.push('FriggVPC');
@@ -141,7 +129,6 @@ class VpcBuilder extends InfrastructureBuilder {
             }
 
             existingLogicalIds.forEach(logicalId => {
-                // Find the resource type and physical ID
                 let resourceType = '';
                 let physicalId = '';
 
@@ -195,14 +182,8 @@ class VpcBuilder extends InfrastructureBuilder {
                 }
             });
 
-            // Also check for external resources extracted via CloudFormation queries
-            // (e.g., VPC ID from security group query, subnets from route table associations)
-            // These are NOT in the stack but were discovered through stack resources
             this._addExternalResourcesFromCloudFormationQueries(flatDiscovery, discovery, existingLogicalIds);
         } else {
-            // Resources discovered from AWS API (not CloudFormation)
-            // These go into external array
-
             if (flatDiscovery.defaultVpcId && typeof flatDiscovery.defaultVpcId === 'string') {
                 discovery.external.push({
                     physicalId: flatDiscovery.defaultVpcId,
@@ -235,8 +216,6 @@ class VpcBuilder extends InfrastructureBuilder {
                 });
             }
 
-            // Only add NAT Gateway to external if it's NOT in a private subnet (properly placed)
-            // If natGatewayInPrivateSubnet is true, we need a new NAT Gateway
             const natIsProperlyPlaced = flatDiscovery.natGatewayInPrivateSubnet !== true;
 
             if (flatDiscovery.natGatewayId && typeof flatDiscovery.natGatewayId === 'string' && natIsProperlyPlaced) {
@@ -255,7 +234,6 @@ class VpcBuilder extends InfrastructureBuilder {
                 });
             }
 
-            // VPC Endpoints
             if (flatDiscovery.s3VpcEndpointId && typeof flatDiscovery.s3VpcEndpointId === 'string') {
                 discovery.external.push({
                     physicalId: flatDiscovery.s3VpcEndpointId,
@@ -311,8 +289,6 @@ class VpcBuilder extends InfrastructureBuilder {
             }
         }
 
-        // Add flat discovery properties directly to discovery object for resolver access
-        // The resolver checks both discovery.defaultSecurityGroupId and discovery.external array
         discovery.defaultVpcId = flatDiscovery.defaultVpcId;
         discovery.defaultSecurityGroupId = flatDiscovery.defaultSecurityGroupId;
         discovery.privateSubnetId1 = flatDiscovery.privateSubnetId1;
@@ -330,7 +306,6 @@ class VpcBuilder extends InfrastructureBuilder {
      * @private
      */
     _addExternalResourcesFromCloudFormationQueries(flatDiscovery, discovery, existingLogicalIds) {
-        // VPC ID extracted from SG or route table (NOT a stack resource)
         if (flatDiscovery.defaultVpcId && 
             typeof flatDiscovery.defaultVpcId === 'string' &&
             !existingLogicalIds.includes('FriggVPC')) {
@@ -341,7 +316,6 @@ class VpcBuilder extends InfrastructureBuilder {
             });
         }
 
-        // Subnets extracted from route table associations (NOT stack resources)
         if (flatDiscovery.privateSubnetId1 && 
             typeof flatDiscovery.privateSubnetId1 === 'string' &&
             !existingLogicalIds.includes('FriggPrivateSubnet1')) {
@@ -362,7 +336,6 @@ class VpcBuilder extends InfrastructureBuilder {
             });
         }
 
-        // NAT Gateway extracted from route table routes
         if (flatDiscovery.existingNatGatewayId && 
             typeof flatDiscovery.existingNatGatewayId === 'string' &&
             !existingLogicalIds.includes('FriggNATGateway') &&
@@ -380,15 +353,12 @@ class VpcBuilder extends InfrastructureBuilder {
      * Provides backwards compatibility for existing app definitions
      */
     translateLegacyConfig(appDefinition, discoveredResources) {
-        // If already using new ownership schema, return as-is
         if (appDefinition.vpc?.ownership) {
             return appDefinition;
         }
 
-        // Clone to avoid mutating original
         const translated = JSON.parse(JSON.stringify(appDefinition));
 
-        // Initialize ownership and external sections
         if (!translated.vpc.ownership) {
             translated.vpc.ownership = {};
         }
@@ -399,7 +369,6 @@ class VpcBuilder extends InfrastructureBuilder {
             translated.vpc.config = {};
         }
 
-        // Handle top-level managementMode
         const globalMode = appDefinition.managementMode || 'discover';
         const vpcIsolation = appDefinition.vpcIsolation || 'shared';
 
@@ -407,18 +376,15 @@ class VpcBuilder extends InfrastructureBuilder {
             this.warnIgnoredOptions(appDefinition);
 
             if (vpcIsolation === 'isolated') {
-                // Check if CloudFormation stack already has resources
                 const hasStackVpc = discoveredResources?.defaultVpcId && typeof discoveredResources.defaultVpcId === 'string';
 
                 if (hasStackVpc) {
-                    // Stack has VPC - reuse it
                     translated.vpc.ownership.vpc = 'auto';
                     translated.vpc.ownership.securityGroup = 'auto';
                     translated.vpc.ownership.subnets = 'auto';
                     translated.vpc.config.selfHeal = true;
                     console.log(`  managementMode='managed' + vpcIsolation='isolated' → stack has VPC, reusing`);
                 } else {
-                    // No stack VPC - create new
                     translated.vpc.ownership.vpc = 'stack';
                     translated.vpc.ownership.securityGroup = 'stack';
                     translated.vpc.ownership.subnets = 'stack';
@@ -427,7 +393,6 @@ class VpcBuilder extends InfrastructureBuilder {
                     console.log(`  managementMode='managed' + vpcIsolation='isolated' → no stack VPC, creating new`);
                 }
             } else {
-                // Shared VPC
                 translated.vpc.ownership.vpc = 'auto';
                 translated.vpc.ownership.securityGroup = 'auto';
                 translated.vpc.ownership.subnets = 'auto';
@@ -439,13 +404,8 @@ class VpcBuilder extends InfrastructureBuilder {
             translated.vpc.ownership.subnets = 'external';
         }
 
-        // Legacy options that warnIgnoredOptions() reports as ignored under
-        // managementMode='managed' must really be ignored: applying them would
-        // undo the ownership chosen above (e.g. vpc.management='discover' turning
-        // managed+isolated's ownership.vpc='stack' back into 'auto').
         const honorLegacyModes = globalMode !== 'managed';
 
-        // Handle legacy vpc.management modes
         const vpcManagement = honorLegacyModes ? appDefinition.vpc?.management : undefined;
         if (vpcManagement === 'create-new') {
             translated.vpc.ownership.vpc = 'stack';
@@ -465,20 +425,16 @@ class VpcBuilder extends InfrastructureBuilder {
                 translated.vpc.external.subnetIds = appDefinition.vpc.subnets.ids;
             }
         } else if (vpcManagement === 'discover') {
-            // Discover mode - let auto-resolution handle it
             translated.vpc.ownership.vpc = 'auto';
             translated.vpc.ownership.securityGroup = 'auto';
             translated.vpc.ownership.subnets = 'auto';
         }
 
-        // Handle legacy shareAcrossStages
         if (honorLegacyModes && appDefinition.vpc?.shareAcrossStages !== undefined) {
             if (appDefinition.vpc.shareAcrossStages) {
-                // Shared VPC - discover and reuse
                 translated.vpc.ownership.vpc = 'auto';
                 translated.vpc.ownership.subnets = 'auto';
             } else {
-                // Isolated VPC - create stage-specific
                 translated.vpc.ownership.vpc = 'stack';
                 translated.vpc.ownership.subnets = 'stack';
                 translated.vpc.ownership.natGateway = 'stack';
@@ -486,11 +442,7 @@ class VpcBuilder extends InfrastructureBuilder {
             }
         }
 
-        // Handle legacy NAT Gateway management
         if (honorLegacyModes && appDefinition.vpc?.natGateway?.management === 'createAndManage') {
-            // Use 'auto' to allow discovering and reusing properly placed external NAT Gateways
-            // The resolver will check if there's a good external NAT Gateway and reuse it,
-            // or create a new one if needed (or if the existing one is misplaced)
             translated.vpc.ownership.natGateway = 'auto';
             translated.vpc.config.natGateway = { enable: true };
         } else if (appDefinition.vpc?.natGateway?.id) {
@@ -498,7 +450,6 @@ class VpcBuilder extends InfrastructureBuilder {
             translated.vpc.external.natGatewayId = appDefinition.vpc.natGateway.id;
         }
 
-        // Handle legacy subnet management
         const subnetManagement = honorLegacyModes ? appDefinition.vpc?.subnets?.management : undefined;
         if (subnetManagement === 'create') {
             translated.vpc.ownership.subnets = 'stack';
@@ -507,7 +458,6 @@ class VpcBuilder extends InfrastructureBuilder {
             translated.vpc.external.subnetIds = appDefinition.vpc.subnets.ids;
         }
 
-        // Preserve other VPC config
         if (appDefinition.vpc?.cidrBlock) {
             translated.vpc.config.cidrBlock = appDefinition.vpc.cidrBlock;
         }
@@ -527,14 +477,10 @@ class VpcBuilder extends InfrastructureBuilder {
     async build(appDefinition, discoveredResources) {
         console.log(`\n[${this.name}] Building VPC infrastructure...`);
 
-        // Backwards compatibility: Translate old schema to new ownership schema
         appDefinition = this.translateLegacyConfig(appDefinition, discoveredResources);
 
-        // Get structured discovery result (or convert flat discovery to structured)
-        // Pass appDefinition to help detect stack-managed resources in managementMode='managed'
         const discovery = discoveredResources._structured || this.convertFlatDiscoveryToStructured(discoveredResources, appDefinition);
 
-        // Use VpcResourceResolver to make ownership decisions
         const resolver = new VpcResourceResolver();
         const decisions = resolver.resolveAll(appDefinition, discovery);
 
@@ -547,7 +493,6 @@ class VpcBuilder extends InfrastructureBuilder {
         console.log(`       S3: ${decisions.vpcEndpoints.s3.ownership || 'disabled'} - ${decisions.vpcEndpoints.s3.reason}`);
         console.log(`       DynamoDB: ${decisions.vpcEndpoints.dynamodb.ownership || 'disabled'} - ${decisions.vpcEndpoints.dynamodb.reason}`);
 
-        // Initialize result
         const result = {
             resources: {},
             vpcConfig: {
@@ -560,25 +505,18 @@ class VpcBuilder extends InfrastructureBuilder {
             discovery: discoveredResources,  // Store for backwards compatibility checks
         };
 
-        // Add IAM permissions for VPC-enabled Lambda functions
         this.addVpcIamPermissions(result);
 
-        // Build VPC based on ownership decision
         this.buildVpcFromDecision(decisions.vpc, appDefinition, result);
 
-        // Build Security Group based on ownership decision
         this.buildSecurityGroupFromDecision(decisions.securityGroup, appDefinition, result);
 
-        // Build Subnets based on ownership decision
         this.buildSubnetsFromDecision(decisions.subnets, appDefinition, discoveredResources, result);
 
-        // Build NAT Gateway based on ownership decision
         this.buildNatGatewayFromDecision(decisions.natGateway, appDefinition, discoveredResources, result);
 
-        // Build VPC Endpoints based on ownership decisions
         this.buildVpcEndpointsFromDecisions(decisions.vpcEndpoints, decisions.securityGroup, appDefinition, discoveredResources, result);
 
-        // Set VPC_ENABLED environment variable
         result.environment.VPC_ENABLED = 'true';
 
         console.log(`\n[${this.name}] ✅ VPC infrastructure built successfully`);
@@ -613,7 +551,6 @@ class VpcBuilder extends InfrastructureBuilder {
      */
     buildVpcFromDecision(decision, appDefinition, result) {
         if (decision.ownership === ResourceOwnership.STACK) {
-            // For STACK ownership: ALWAYS create definitions
             if (decision.physicalId) {
                 console.log(`  → Adding VPC definition to template (existing: ${decision.physicalId})`);
             } else {
@@ -637,7 +574,6 @@ class VpcBuilder extends InfrastructureBuilder {
                 },
             };
 
-            // Internet Gateway
             result.resources.FriggInternetGateway = {
                 Type: 'AWS::EC2::InternetGateway',
                 Properties: {
@@ -656,11 +592,9 @@ class VpcBuilder extends InfrastructureBuilder {
                 },
             };
 
-            // Use Ref for stack-managed VPC
             result.vpcId = { Ref: 'FriggVPC' };
             console.log('  ✅ VPC definition added to template');
         } else if (decision.ownership === ResourceOwnership.EXTERNAL) {
-            // Use external VPC ID (no definition in template)
             result.vpcId = decision.physicalId;
             console.log(`  ✓ Using external VPC: ${decision.physicalId}`);
         }
@@ -671,7 +605,6 @@ class VpcBuilder extends InfrastructureBuilder {
      */
     buildSecurityGroupFromDecision(decision, appDefinition, result) {
         if (decision.ownership === ResourceOwnership.STACK) {
-            // Always create security group resource in template
             console.log('  → Adding Lambda Security Group to template...');
 
             result.resources.FriggLambdaSecurityGroup = {
@@ -694,12 +627,9 @@ class VpcBuilder extends InfrastructureBuilder {
                 },
             };
 
-            // Use CloudFormation Ref since resource is in template
             result.vpcConfig.securityGroupIds = [{ Ref: 'FriggLambdaSecurityGroup' }];
             console.log('  ✅ Security Group added to template');
         } else if (decision.ownership === ResourceOwnership.EXTERNAL) {
-            // Use external security group IDs. createExternalDecision keeps the
-            // full list in physicalIds; physicalId is only the first of them.
             const sgIds = decision.physicalIds?.length
                 ? decision.physicalIds
                 : Array.isArray(decision.physicalId) ? decision.physicalId : [decision.physicalId];
@@ -713,7 +643,6 @@ class VpcBuilder extends InfrastructureBuilder {
      */
     buildSubnetsFromDecision(decision, appDefinition, discoveredResources, result) {
         if (decision.ownership === ResourceOwnership.STACK) {
-            // Check if no subnets exist and selfHeal is disabled
             if (!decision.physicalIds || decision.physicalIds.length < 2) {
                 const selfHeal = appDefinition.vpc?.config?.selfHeal !== false;
                 if (!selfHeal) {
@@ -723,7 +652,6 @@ class VpcBuilder extends InfrastructureBuilder {
                 }
             }
 
-            // For STACK ownership: ALWAYS add definitions to template
             if (decision.physicalIds && decision.physicalIds.length >= 2) {
                 console.log(`  → Adding subnet definitions to template (existing: ${decision.physicalIds.join(', ')})`);
             } else {
@@ -732,13 +660,11 @@ class VpcBuilder extends InfrastructureBuilder {
 
             this.createSubnetsInTemplate(appDefinition, result, discoveredResources);
 
-            // Use Refs for stack-managed resources
             result.vpcConfig.subnetIds = [
                 { Ref: 'FriggPrivateSubnet1' },
                 { Ref: 'FriggPrivateSubnet2' }
             ];
         } else if (decision.ownership === ResourceOwnership.EXTERNAL) {
-            // Use external subnet IDs directly (no definitions in template)
             result.vpcConfig.subnetIds = decision.physicalIds;
             console.log(`  ✓ Using external subnets: ${decision.physicalIds.join(', ')}`);
         }
@@ -748,13 +674,10 @@ class VpcBuilder extends InfrastructureBuilder {
      * Create subnet resources in CloudFormation template
      */
     createSubnetsInTemplate(appDefinition, result, discoveredResources) {
-        // Determine VPC ID for subnets
         const vpcId = result.vpcId;
 
-        // Generate subnet CIDRs
         const cidrs = this.generateSubnetCidrsForNewVpc(vpcId, discoveredResources);
 
-        // Private Subnet 1
         result.resources.FriggPrivateSubnet1 = {
             Type: 'AWS::EC2::Subnet',
             DeletionPolicy: 'Retain',
@@ -770,7 +693,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Private Subnet 2
         result.resources.FriggPrivateSubnet2 = {
             Type: 'AWS::EC2::Subnet',
             DeletionPolicy: 'Retain',
@@ -786,7 +708,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Public Subnets (for NAT Gateway)
         result.resources.FriggPublicSubnet = {
             Type: 'AWS::EC2::Subnet',
             Properties: {
@@ -822,7 +743,6 @@ class VpcBuilder extends InfrastructureBuilder {
             { Ref: 'FriggPrivateSubnet2' },
         ];
 
-        // Map to discovered resources for other builders
         discoveredResources.privateSubnetId1 = { Ref: 'FriggPrivateSubnet1' };
         discoveredResources.privateSubnetId2 = { Ref: 'FriggPrivateSubnet2' };
         discoveredResources.publicSubnetId1 = { Ref: 'FriggPublicSubnet' };
@@ -835,7 +755,6 @@ class VpcBuilder extends InfrastructureBuilder {
      * Generate subnet CIDRs for new VPC or existing VPC
      */
     generateSubnetCidrsForNewVpc(vpcId, discoveredResources) {
-        // If VPC is a Ref (new VPC), use Fn::Cidr
         if (typeof vpcId === 'object' && vpcId.Ref === 'FriggVPC') {
             return {
                 private1: { 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', 4, 8] }] },
@@ -845,7 +764,6 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // For existing VPC, find available CIDRs
         const existingCidrs = new Set();
         if (discoveredResources?.subnets) {
             for (const subnet of discoveredResources.subnets) {
@@ -885,17 +803,13 @@ class VpcBuilder extends InfrastructureBuilder {
 
         if (decision.ownership === ResourceOwnership.STACK) {
             if (decision.physicalId) {
-                // NAT Gateway exists in stack - CloudFormation will handle it
                 console.log(`  ✓ NAT Gateway in stack: ${decision.physicalId}`);
-                // Still need to ensure route tables are set up
                 this.createNatGatewayRouting(appDefinition, discoveredResources, result, { Ref: 'FriggNATGateway' });
             } else {
-                // Create new NAT Gateway
                 console.log('  → Creating NAT Gateway in template...');
                 this.createNatGatewayInTemplate(appDefinition, discoveredResources, result);
             }
         } else if (decision.ownership === ResourceOwnership.EXTERNAL) {
-            // Use external NAT Gateway
             console.log(`  ✓ Using external NAT Gateway: ${decision.physicalId}`);
             result.natGatewayId = decision.physicalId;
             this.createNatGatewayRouting(appDefinition, discoveredResources, result, decision.physicalId);
@@ -906,7 +820,6 @@ class VpcBuilder extends InfrastructureBuilder {
      * Create NAT Gateway resources in CloudFormation template
      */
     createNatGatewayInTemplate(appDefinition, discoveredResources, result) {
-        // Elastic IP for NAT Gateway
         result.resources.FriggNATGatewayEIP = {
             Type: 'AWS::EC2::EIP',
             DeletionPolicy: 'Retain',
@@ -920,7 +833,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // NAT Gateway in public subnet
         result.resources.FriggNATGateway = {
             Type: 'AWS::EC2::NatGateway',
             DeletionPolicy: 'Retain',
@@ -935,10 +847,8 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Create public routing
         this.createPublicRouting(appDefinition, discoveredResources, result);
 
-        // Create NAT routing
         this.createNatGatewayRouting(appDefinition, discoveredResources, result, { Ref: 'FriggNATGateway' });
 
         console.log('  ✅ NAT Gateway resources added to template');
@@ -953,7 +863,6 @@ class VpcBuilder extends InfrastructureBuilder {
         const endpointsInStack = [];
         const externalEndpoints = [];
 
-        // Analyze decisions
         Object.entries(decisions).forEach(([type, decision]) => {
             if (decision.ownership === ResourceOwnership.STACK && !decision.physicalId) {
                 endpointsToCreate.push(type);
@@ -966,7 +875,6 @@ class VpcBuilder extends InfrastructureBuilder {
 
         if (endpointsInStack.length > 0) {
             console.log(`  ✓ VPC Endpoints in stack: ${endpointsInStack.join(', ')}`);
-            // CRITICAL: Must add stack-managed endpoints back to template or CloudFormation will DELETE them!
             this._addStackManagedEndpointsToTemplate(decisions, securityGroupDecision, discoveredResources, result);
         }
 
@@ -985,7 +893,6 @@ class VpcBuilder extends InfrastructureBuilder {
 
         const vpcId = result.vpcId;
 
-        // Create route table if needed
         if (!result.resources.FriggLambdaRouteTable) {
             result.resources.FriggLambdaRouteTable = {
                 Type: 'AWS::EC2::RouteTable',
@@ -999,10 +906,8 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // Ensure subnet associations
         this.ensureSubnetAssociations(appDefinition, discoveredResources, result);
 
-        // Create endpoints
         if (endpointsToCreate.includes('s3')) {
             result.resources.FriggS3VPCEndpoint = {
                 Type: 'AWS::EC2::VPCEndpoint',
@@ -1027,15 +932,12 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // Create security group for interface endpoints if needed
         const needsInterfaceEndpoints = endpointsToCreate.some(type => ['kms', 'secretsManager', 'sqs', 'ssm'].includes(type));
         if (needsInterfaceEndpoints) {
-            // Determine source security group for ingress rule
             let sourceSgId;
             if (securityGroupDecision.ownership === ResourceOwnership.STACK) {
                 sourceSgId = { Ref: 'FriggLambdaSecurityGroup' };
             } else {
-                // External - use the physical ID
                 sourceSgId = securityGroupDecision.physicalIds[0];
             }
 
@@ -1132,7 +1034,6 @@ class VpcBuilder extends InfrastructureBuilder {
             errors: [],
         };
 
-        // Check for NAT Gateway in private subnet
         if (discoveredResources.natGatewayInPrivateSubnet) {
             healingReport.warnings.push(
                 `NAT Gateway ${discoveredResources.natGatewayInPrivateSubnet} is in a private subnet`
@@ -1143,14 +1044,12 @@ class VpcBuilder extends InfrastructureBuilder {
             discoveredResources.needsNewNatGateway = true;
         }
 
-        // Check for orphaned Elastic IPs
         if (discoveredResources.orphanedElasticIps?.length > 0) {
             healingReport.warnings.push(
                 `Found ${discoveredResources.orphanedElasticIps.length} orphaned Elastic IPs`
             );
         }
 
-        // Check for subnet routing issues
         if (discoveredResources.privateSubnetsWithWrongRoutes?.length > 0) {
             healingReport.warnings.push(
                 `Found ${discoveredResources.privateSubnetsWithWrongRoutes.length} subnets with wrong routes`
@@ -1158,7 +1057,6 @@ class VpcBuilder extends InfrastructureBuilder {
             healingReport.healed.push('Will create correct route tables');
         }
 
-        // Log healing report
         if (healingReport.healed.length > 0) {
             console.log('  ✅ Self-healing actions:');
             healingReport.healed.forEach(action => console.log(`     - ${action}`));
@@ -1184,8 +1082,6 @@ class VpcBuilder extends InfrastructureBuilder {
         const decisions = endpointDecisions; // For backwards compatibility
         const vpcId = result.vpcId;
         
-        // Determine logical IDs based on what exists in stack for backwards compatibility
-        // CRITICAL: older production stacks use OLD naming (VPCEndpointS3, not FriggS3VPCEndpoint)
         const existingLogicalIds = discoveredResources?.existingLogicalIds || [];
         
         
@@ -1202,7 +1098,6 @@ class VpcBuilder extends InfrastructureBuilder {
             if (decision.ownership === ResourceOwnership.STACK) {
                 const logicalId = logicalIdMap[type];
                 
-                // Determine endpoint type and properties based on service
                 if (type === 's3') {
                     result.resources[logicalId] = {
                         Type: 'AWS::EC2::VPCEndpoint',
@@ -1224,7 +1119,6 @@ class VpcBuilder extends InfrastructureBuilder {
                         }
                     };
                 } else {
-                    // Interface endpoints (KMS, Secrets Manager, SQS, SSM)
                     const serviceMap = {
                         kms: 'kms',
                         secretsManager: 'secretsmanager',
@@ -1247,20 +1141,15 @@ class VpcBuilder extends InfrastructureBuilder {
             }
         });
 
-        // If any interface endpoints exist, ensure security group is in template
         const hasInterfaceEndpoints = ['kms', 'secretsManager', 'sqs', 'ssm'].some(
             type => decisions[type]?.ownership === ResourceOwnership.STACK && decisions[type]?.physicalId
         );
 
         if (hasInterfaceEndpoints && !result.resources.FriggVPCEndpointSecurityGroup) {
-            // Determine source security group for ingress rule
-            // If Lambda SG is stack-managed, use CloudFormation Ref
-            // If Lambda SG is external, use the physical ID directly
             let sourceSgId;
             if (securityGroupDecision.ownership === ResourceOwnership.STACK) {
                 sourceSgId = { Ref: 'FriggLambdaSecurityGroup' };
             } else {
-                // External - use the physical ID
                 sourceSgId = securityGroupDecision.physicalIds[0];
             }
 
@@ -1294,7 +1183,6 @@ class VpcBuilder extends InfrastructureBuilder {
 
         const cidrBlock = appDefinition.vpc.cidrBlock || '10.0.0.0/16';
 
-        // Main VPC
         result.resources.FriggVPC = {
             Type: 'AWS::EC2::VPC',
             Properties: {
@@ -1310,7 +1198,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Internet Gateway
         result.resources.FriggInternetGateway = {
             Type: 'AWS::EC2::InternetGateway',
             Properties: {
@@ -1329,7 +1216,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Lambda Security Group
         result.resources.FriggLambdaSecurityGroup = {
             Type: 'AWS::EC2::SecurityGroup',
             Properties: {
@@ -1387,7 +1273,6 @@ class VpcBuilder extends InfrastructureBuilder {
 
         result.vpcId = discoveredResources.defaultVpcId;
 
-        // Check if resources came from CloudFormation stack
         const fromCfStack = discoveredResources.fromCloudFormationStack === true;
         const existingLogicalIds = discoveredResources.existingLogicalIds || [];
 
@@ -1396,12 +1281,9 @@ class VpcBuilder extends InfrastructureBuilder {
             console.log(`  ✓ Found ${existingLogicalIds.length} existing resources in stack`);
             console.log('  ℹ Adding resources to template for idempotent deployment');
         } else {
-            // VPC discovered from AWS API (not from CF stack)
             console.log('  ℹ VPC discovered from AWS API - will create Lambda security group');
         }
 
-        // Always create Lambda security group in template for idempotent deployments
-        // CloudFormation will recognize it already exists and won't recreate it
         result.resources.FriggLambdaSecurityGroup = {
             Type: 'AWS::EC2::SecurityGroup',
             Properties: {
@@ -1422,7 +1304,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Always use Ref since resource is in template
         result.vpcConfig.securityGroupIds = [{ Ref: 'FriggLambdaSecurityGroup' }];
 
         console.log(`  ✅ Discovered VPC: ${result.vpcId}`);
@@ -1433,15 +1314,8 @@ class VpcBuilder extends InfrastructureBuilder {
      * @param {Object} vpcManagement - Normalized VPC management mode (passed from build() to ensure consistency)
      */
     async buildSubnets(appDefinition, discoveredResources, result, vpcManagement) {
-        // Default subnet management depends on context:
-        // - Stack-managed subnets discovered: discover (reuse existing)
-        // - use-existing mode with subnet IDs provided: use-existing
-        // - create-new mode: create
-        // - discover mode without stack subnets: create (for stage isolation)
         let defaultSubnetManagement = 'create';
 
-        // Check if stack-managed subnets were discovered from CloudFormation
-        // Only reuse if they're actual subnet IDs (strings), not CloudFormation Refs (objects)
         const hasStackManagedSubnets =
             discoveredResources?.privateSubnetId1 &&
             discoveredResources?.privateSubnetId2 &&
@@ -1480,10 +1354,8 @@ class VpcBuilder extends InfrastructureBuilder {
 
         const subnetVpcId = vpcManagement === 'create-new' ? { Ref: 'FriggVPC' } : result.vpcId;
 
-        // Generate CIDRs - pass discovered resources to avoid conflicts
         const cidrs = this.generateSubnetCidrs(vpcManagement, discoveredResources);
 
-        // Private Subnet 1
         result.resources.FriggPrivateSubnet1 = {
             Type: 'AWS::EC2::Subnet',
             DeletionPolicy: 'Retain',
@@ -1499,7 +1371,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Private Subnet 2
         result.resources.FriggPrivateSubnet2 = {
             Type: 'AWS::EC2::Subnet',
             DeletionPolicy: 'Retain',
@@ -1515,7 +1386,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Public Subnets (for NAT Gateway and Aurora if publicly accessible)
         result.resources.FriggPublicSubnet = {
             Type: 'AWS::EC2::Subnet',
             Properties: {
@@ -1551,7 +1421,6 @@ class VpcBuilder extends InfrastructureBuilder {
             { Ref: 'FriggPrivateSubnet2' },
         ];
 
-        // Map to discovered resources for other builders (Aurora, etc.)
         discoveredResources.privateSubnetId1 = { Ref: 'FriggPrivateSubnet1' };
         discoveredResources.privateSubnetId2 = { Ref: 'FriggPrivateSubnet2' };
         discoveredResources.publicSubnetId1 = { Ref: 'FriggPublicSubnet' };
@@ -1582,16 +1451,12 @@ class VpcBuilder extends InfrastructureBuilder {
     discoverSubnets(appDefinition, discoveredResources, result) {
         console.log('    Discovering subnets...');
 
-        // Use explicitly provided subnet IDs first
         if (appDefinition.vpc.subnets?.ids?.length >= 2) {
             result.vpcConfig.subnetIds = appDefinition.vpc.subnets.ids;
             console.log(`    ✅ Using ${result.vpcConfig.subnetIds.length} provided subnets`);
             return;
         }
 
-        // User explicitly set subnets.management: 'discover', so use discovered subnets
-        // NOTE: This may cause route table conflicts if multiple stages share subnets
-        // Default behavior is now to create stage-specific subnets (subnets.management: 'create')
         if (discoveredResources.privateSubnetId1 && discoveredResources.privateSubnetId2) {
             result.vpcConfig.subnetIds = [
                 discoveredResources.privateSubnetId1,
@@ -1601,7 +1466,6 @@ class VpcBuilder extends InfrastructureBuilder {
             return;
         }
 
-        // No subnets found - create if self-heal enabled
         if (appDefinition.vpc.selfHeal) {
             console.log('    ⚠️  No subnets found - self-heal will create them');
             this.createSubnets(appDefinition, discoveredResources, result, 'discover');
@@ -1618,7 +1482,6 @@ class VpcBuilder extends InfrastructureBuilder {
      */
     generateSubnetCidrs(vpcManagement, discoveredResources) {
         if (vpcManagement === 'create-new') {
-            // Use CloudFormation Fn::Cidr for dynamic generation
             return {
                 private1: { 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', 4, 8] }] },
                 private2: { 'Fn::Select': [1, { 'Fn::Cidr': ['10.0.0.0/16', 4, 8] }] },
@@ -1626,10 +1489,8 @@ class VpcBuilder extends InfrastructureBuilder {
                 public2: { 'Fn::Select': [3, { 'Fn::Cidr': ['10.0.0.0/16', 4, 8] }] },
             };
         } else {
-            // Find available CIDRs for existing VPC by checking existing subnets
             const existingCidrs = new Set();
 
-            // Collect all existing subnet CIDRs
             if (discoveredResources?.subnets) {
                 for (const subnet of discoveredResources.subnets) {
                     if (subnet.CidrBlock) {
@@ -1640,8 +1501,6 @@ class VpcBuilder extends InfrastructureBuilder {
 
             console.log(`    Found ${existingCidrs.size} existing subnet CIDRs in VPC`);
 
-            // Generate candidates in the default VPC range (172.31.0.0/16)
-            // Private subnets: 240-249, Public subnets: 250-255
             const findAvailableCidr = (startOctet, endOctet) => {
                 for (let octet = startOctet; octet <= endOctet; octet++) {
                     const candidate = `172.31.${octet}.0/24`;
@@ -1650,7 +1509,6 @@ class VpcBuilder extends InfrastructureBuilder {
                         return candidate;
                     }
                 }
-                // Fallback if range exhausted
                 return `172.31.${startOctet}.0/24`;
             };
 
@@ -1678,7 +1536,6 @@ class VpcBuilder extends InfrastructureBuilder {
 
         console.log(`  NAT Gateway Management: ${natManagement}`);
 
-        // Check if resources came from CloudFormation stack
         const fromCfStack = discoveredResources.fromCloudFormationStack === true;
         const existingLogicalIds = discoveredResources.existingLogicalIds || [];
 
@@ -1687,7 +1544,6 @@ class VpcBuilder extends InfrastructureBuilder {
             return;
         }
 
-        // Check if we should create NAT Gateway
         const needsNatGateway = natManagement === 'createAndManage' ||
             discoveredResources.needsNewNatGateway === true;
 
@@ -1696,7 +1552,6 @@ class VpcBuilder extends InfrastructureBuilder {
             return;
         }
 
-        // Check if we should reuse existing
         if (appDefinition.vpc.natGateway?.id) {
             console.log(`    Using existing NAT Gateway: ${appDefinition.vpc.natGateway.id}`);
             result.natGatewayId = appDefinition.vpc.natGateway.id;
@@ -1707,15 +1562,12 @@ class VpcBuilder extends InfrastructureBuilder {
             console.log(`    Reusing discovered NAT Gateway: ${discoveredResources.existingNatGatewayId}`);
             result.natGatewayId = discoveredResources.existingNatGatewayId;
 
-            // Still need to create route table and associations for discovered NAT
             this.createNatGatewayRouting(appDefinition, discoveredResources, result, discoveredResources.existingNatGatewayId);
             return;
         }
 
-        // Create new NAT Gateway
         console.log('    Creating new NAT Gateway...');
 
-        // Elastic IP for NAT Gateway
         result.resources.FriggNATGatewayEIP = {
             Type: 'AWS::EC2::EIP',
             DeletionPolicy: 'Retain',
@@ -1729,7 +1581,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // NAT Gateway in public subnet
         result.resources.FriggNATGateway = {
             Type: 'AWS::EC2::NatGateway',
             DeletionPolicy: 'Retain',
@@ -1744,10 +1595,8 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Create public routing (public subnets → Internet Gateway)
         this.createPublicRouting(appDefinition, discoveredResources, result);
 
-        // Create routing for the new NAT Gateway (private subnets → NAT → IGW)
         this.createNatGatewayRouting(appDefinition, discoveredResources, result, { Ref: 'FriggNATGateway' });
 
         console.log('    ✅ NAT Gateway infrastructure created');
@@ -1758,7 +1607,6 @@ class VpcBuilder extends InfrastructureBuilder {
      * Required for NAT Gateway to have internet access
      */
     createPublicRouting(appDefinition, discoveredResources, result) {
-        // Public route table with Internet Gateway route
         result.resources.FriggPublicRouteTable = {
             Type: 'AWS::EC2::RouteTable',
             Properties: {
@@ -1770,7 +1618,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Route to Internet Gateway
         result.resources.FriggPublicRoute = {
             Type: 'AWS::EC2::Route',
             DependsOn: 'FriggVPCGatewayAttachment',
@@ -1781,11 +1628,9 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Use discovered public subnets or created ones
         const publicSubnet1 = discoveredResources.publicSubnetId1 || { Ref: 'FriggPublicSubnet' };
         const publicSubnet2 = discoveredResources.publicSubnetId2 || { Ref: 'FriggPublicSubnet2' };
 
-        // Associate public subnets with public route table
         result.resources.FriggPublicSubnet1RouteTableAssociation = {
             Type: 'AWS::EC2::SubnetRouteTableAssociation',
             Properties: {
@@ -1809,26 +1654,15 @@ class VpcBuilder extends InfrastructureBuilder {
      * Uses existing logical IDs from stack to prevent AlreadyExists errors
      */
     createNatGatewayRouting(appDefinition, discoveredResources, result, natGatewayId) {
-        // Note: We always add routing resources to the template.
-        // CloudFormation's idempotency ensures existing resources are updated, not recreated.
-        // Removing resources from the template causes CloudFormation to try CREATE on next deploy → AlreadyExists error
-
-        // Determine which logical ID to use for the NAT route based on what exists in stack
-        // Older stacks use 'FriggNATRoute', newer ones use 'FriggPrivateRoute'
-        // CRITICAL: Must check existingLogicalIds to avoid AlreadyExists errors on logical ID mismatch
         const existingLogicalIds = discoveredResources?.existingLogicalIds || [];
         
         const routeLogicalId = existingLogicalIds.includes('FriggNATRoute') 
             ? 'FriggNATRoute'  // Use existing logical ID from stack (backwards compatibility)
             : 'FriggPrivateRoute';  // Default for new stacks
 
-        // Always use new logical IDs to force recreation and fix drift
-        // Old IDs (FriggSubnet1RouteAssociation) may have drifted from CloudFormation state
-        // Using new IDs forces CloudFormation to delete old and create new associations
         const subnet1AssocLogicalId = 'FriggPrivateSubnet1RouteTableAssociation';
         const subnet2AssocLogicalId = 'FriggPrivateSubnet2RouteTableAssociation';
 
-        // Private route table with NAT Gateway route
         if (!result.resources.FriggLambdaRouteTable) {
             result.resources.FriggLambdaRouteTable = {
                 Type: 'AWS::EC2::RouteTable',
@@ -1851,8 +1685,6 @@ class VpcBuilder extends InfrastructureBuilder {
             },
         };
 
-        // Associate route table with private subnets
-        // Use discovered subnet IDs or CloudFormation references
         const subnet1Id = discoveredResources.privateSubnetId1 || { Ref: 'FriggPrivateSubnet1' };
         const subnet2Id = discoveredResources.privateSubnetId2 || { Ref: 'FriggPrivateSubnet2' };
 
@@ -1882,8 +1714,6 @@ class VpcBuilder extends InfrastructureBuilder {
      * Called to heal missing associations when route table exists but associations don't
      */
     ensureSubnetAssociations(appDefinition, discoveredResources, result) {
-        // Skip if associations already created (by NAT Gateway routing)
-        // Check for both old and new logical ID patterns
         if (result.resources.FriggPrivateSubnet1RouteTableAssociation ||
             result.resources.FriggSubnet1RouteAssociation) {
             return; // Already handled by NAT Gateway routing
@@ -1918,8 +1748,6 @@ class VpcBuilder extends InfrastructureBuilder {
      * Build VPC Endpoints for AWS services
      */
     buildVpcEndpoints(appDefinition, discoveredResources, result, existingEndpoints = {}) {
-        // Check if endpoints are from CloudFormation stack (string IDs)
-        // Stack-managed resources should be reused, not recreated
         const stackManagedEndpoints = {
             s3: discoveredResources.s3VpcEndpointId && typeof discoveredResources.s3VpcEndpointId === 'string',
             dynamodb: discoveredResources.dynamodbVpcEndpointId && typeof discoveredResources.dynamodbVpcEndpointId === 'string',
@@ -1931,17 +1759,14 @@ class VpcBuilder extends InfrastructureBuilder {
 
         const needsSsm = isSsmOffloadActive(appDefinition);
 
-        // Build list of what needs creation (not stack-managed, not existing elsewhere)
         const missing = [];
         if (!stackManagedEndpoints.s3 && !existingEndpoints.s3) missing.push('S3');
         if (!stackManagedEndpoints.dynamodb && !existingEndpoints.dynamodb) missing.push('DynamoDB');
         if (!stackManagedEndpoints.kms && !existingEndpoints.kms && appDefinition.encryption?.fieldLevelEncryptionMethod === 'kms') missing.push('KMS');
         if (!stackManagedEndpoints.secretsManager && !existingEndpoints.secretsManager) missing.push('Secrets Manager');
-        // SQS endpoint needed for job queues and async processing
         if (!stackManagedEndpoints.sqs && !existingEndpoints.sqs) missing.push('SQS');
         if (!stackManagedEndpoints.ssm && !existingEndpoints.ssm && needsSsm) missing.push('SSM');
 
-        // Log reused stack-managed endpoints
         const reused = [];
         if (stackManagedEndpoints.s3) reused.push('S3');
         if (stackManagedEndpoints.dynamodb) reused.push('DynamoDB');
@@ -1960,14 +1785,11 @@ class VpcBuilder extends InfrastructureBuilder {
             console.log('  All required VPC Endpoints already exist - skipping creation');
             return;
         } else {
-            // All endpoints are stack-managed, no creation needed
             return;
         }
 
         const vpcId = result.vpcId || discoveredResources.defaultVpcId;
 
-        // Create route table for VPC endpoints if it doesn't exist
-        // VPC endpoints (S3, DynamoDB) need to reference a route table
         if (!result.resources.FriggLambdaRouteTable) {
             result.resources.FriggLambdaRouteTable = {
                 Type: 'AWS::EC2::RouteTable',
@@ -1981,12 +1803,10 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // Ensure subnet associations exist (healing for VPC endpoints without NAT Gateway)
         if (result.resources.FriggLambdaRouteTable || discoveredResources.routeTableId) {
             this.ensureSubnetAssociations(appDefinition, discoveredResources, result);
         }
 
-        // S3 Gateway Endpoint (only if not stack-managed and missing)
         if (!stackManagedEndpoints.s3 && !existingEndpoints.s3) {
             result.resources.FriggS3VPCEndpoint = {
                 Type: 'AWS::EC2::VPCEndpoint',
@@ -1999,7 +1819,6 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // DynamoDB Gateway Endpoint (only if not stack-managed and missing)
         if (!stackManagedEndpoints.dynamodb && !existingEndpoints.dynamodb) {
             result.resources.FriggDynamoDBVPCEndpoint = {
                 Type: 'AWS::EC2::VPCEndpoint',
@@ -2012,7 +1831,6 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // VPC Endpoint Security Group (only if KMS, Secrets Manager, SQS, or SSM are not stack-managed and missing)
         const needsSecurityGroup =
             (!stackManagedEndpoints.kms && !existingEndpoints.kms && appDefinition.encryption?.fieldLevelEncryptionMethod === 'kms') ||
             (!stackManagedEndpoints.secretsManager && !existingEndpoints.secretsManager) ||
@@ -2042,7 +1860,6 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // KMS Interface Endpoint (only if not stack-managed, missing, AND KMS encryption is enabled)
         if (!stackManagedEndpoints.kms && !existingEndpoints.kms && appDefinition.encryption?.fieldLevelEncryptionMethod === 'kms') {
             result.resources.FriggKMSVPCEndpoint = {
                 Type: 'AWS::EC2::VPCEndpoint',
@@ -2057,7 +1874,6 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // Secrets Manager Interface Endpoint (only if not stack-managed and missing)
         if (!stackManagedEndpoints.secretsManager && !existingEndpoints.secretsManager) {
             result.resources.FriggSecretsManagerVPCEndpoint = {
                 Type: 'AWS::EC2::VPCEndpoint',
@@ -2072,8 +1888,6 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // SQS Interface Endpoint (only if not stack-managed and missing)
-        // Used for job queues and async processing (not just database migrations)
         if (!stackManagedEndpoints.sqs && !existingEndpoints.sqs) {
             result.resources.FriggSQSVPCEndpoint = {
                 Type: 'AWS::EC2::VPCEndpoint',
@@ -2088,7 +1902,6 @@ class VpcBuilder extends InfrastructureBuilder {
             };
         }
 
-        // SSM Interface Endpoint (only if not stack-managed, missing, AND SSM offload is active)
         if (!stackManagedEndpoints.ssm && !existingEndpoints.ssm && needsSsm) {
             result.resources.FriggSSMVPCEndpoint = {
                 Type: 'AWS::EC2::VPCEndpoint',

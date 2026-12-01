@@ -55,7 +55,6 @@ class RepairViaImportUseCase {
      * @returns {Promise<Object>} Import result
      */
     async importSingleResource({ stackIdentifier, logicalId, physicalId, resourceType }) {
-        // 1. Validate resource can be imported
         const validation = await this.resourceImporter.validateImport({
             resourceType,
             physicalId,
@@ -66,14 +65,12 @@ class RepairViaImportUseCase {
             throw new Error(validation.reason);
         }
 
-        // 2. Get detailed resource properties from cloud
         const resourceDetails = await this.resourceDetector.getResourceDetails({
             resourceType,
             physicalId,
             region: stackIdentifier.region,
         });
 
-        // 3. Execute import operation
         const importResult = await this.resourceImporter.importResource({
             stackIdentifier,
             logicalId,
@@ -82,7 +79,6 @@ class RepairViaImportUseCase {
             properties: resourceDetails.properties,
         });
 
-        // 4. Return result with warnings if any
         return {
             success: true,
             operationId: importResult.operationId,
@@ -112,7 +108,6 @@ class RepairViaImportUseCase {
         const validationErrors = [];
         const validResources = [];
 
-        // 1. Validate all resources first
         for (const resource of resources) {
             try {
                 const validation = await this.resourceImporter.validateImport({
@@ -130,7 +125,6 @@ class RepairViaImportUseCase {
                     continue;
                 }
 
-                // Get resource details
                 const resourceDetails = await this.resourceDetector.getResourceDetails({
                     resourceType: resource.resourceType,
                     physicalId: resource.physicalId,
@@ -163,7 +157,6 @@ class RepairViaImportUseCase {
             };
         }
 
-        // 3. All validations passed - import resources in batch
         if (validResources.length > 0) {
             const importResult = await this.resourceImporter.importMultipleResources({
                 stackIdentifier,
@@ -181,7 +174,6 @@ class RepairViaImportUseCase {
             };
         }
 
-        // 4. No resources provided
         return {
             success: false,
             importedCount: 0,
@@ -212,14 +204,12 @@ class RepairViaImportUseCase {
      * @returns {Promise<Object>} Preview with template snippet
      */
     async previewImport({ stackIdentifier, logicalId, physicalId, resourceType }) {
-        // Get resource details from cloud
         const resourceDetails = await this.resourceDetector.getResourceDetails({
             resourceType,
             physicalId,
             region: stackIdentifier.region,
         });
 
-        // Generate template snippet
         const templateSnippet = await this.resourceImporter.generateTemplateSnippet({
             logicalId,
             resourceType,
@@ -246,7 +236,6 @@ class RepairViaImportUseCase {
      * @returns {Promise<Object>} Import result with mappings
      */
     async importWithLogicalIdMapping({ stackIdentifier, orphanedResources, buildTemplatePath }) {
-        // 1. Validate build template exists
         if (!buildTemplatePath) {
             throw new Error('buildTemplatePath is required');
         }
@@ -264,24 +253,20 @@ class RepairViaImportUseCase {
             );
         }
 
-        // 2. Parse build template
         const buildTemplate = this.templateParser.parseTemplate(buildTemplatePath);
 
-        // 3. Get deployed template from CloudFormation
         if (!this.stackRepository) {
             throw new Error('stackRepository is required for template comparison');
         }
 
         const deployedTemplate = await this.stackRepository.getTemplate(stackIdentifier);
 
-        // 4. Map orphaned resources to logical IDs
         const mappings = await this.logicalIdMapper.mapOrphanedResourcesToLogicalIds({
             orphanedResources,
             buildTemplate,
             deployedTemplate,
         });
 
-        // 5. Filter out unmapped resources
         const mappedResources = mappings.filter((m) => m.logicalId !== null);
         const unmappedResources = mappings.filter((m) => m.logicalId === null);
 
@@ -294,23 +279,19 @@ class RepairViaImportUseCase {
             };
         }
 
-        // 6. Deduplicate: Select ONE resource per logical ID based on deployed template
         const { selectedResources, duplicates } = this._deduplicateResourcesByLogicalId(
             mappedResources,
             deployedTemplate
         );
 
-        // 7. Check for warnings
         const multiResourceWarnings = this._checkForMultipleResources(duplicates);
 
-        // 8. Generate import-resources.json format using SELECTED resources
         const resourcesToImport = selectedResources.map((mapping) => ({
             ResourceType: mapping.resourceType,
             LogicalResourceId: mapping.logicalId,
             ResourceIdentifier: this._getResourceIdentifier(mapping),
         }));
 
-        // 9. Return result with deduplication info
         return {
             success: true,
             mappedCount: selectedResources.length,
@@ -318,7 +299,7 @@ class RepairViaImportUseCase {
             duplicatesRemoved: duplicates.length,
             mappings: selectedResources,
             unmappedResources,
-            duplicates, // Resources that were filtered out
+            duplicates,
             resourcesToImport,
             warnings: multiResourceWarnings,
             buildTemplatePath,
@@ -337,7 +318,6 @@ class RepairViaImportUseCase {
      * @private
      */
     _deduplicateResourcesByLogicalId(mappedResources, deployedTemplate) {
-        // Group resources by logical ID
         const byLogicalId = {};
         mappedResources.forEach((resource) => {
             if (!byLogicalId[resource.logicalId]) {
@@ -346,22 +326,17 @@ class RepairViaImportUseCase {
             byLogicalId[resource.logicalId].push(resource);
         });
 
-        // Extract all physical IDs referenced in deployed template
         const referencedIds = this._extractReferencedIdsFromTemplate(deployedTemplate);
 
         const selectedResources = [];
         const duplicates = [];
 
-        // For each logical ID, select ONE resource
         Object.entries(byLogicalId).forEach(([logicalId, resources]) => {
             if (resources.length === 1) {
-                // Only one resource - select it
                 selectedResources.push(resources[0]);
             } else {
-                // Multiple resources - pick the one in deployed template
                 let selected = null;
 
-                // Try to find resource that's actually referenced
                 for (const resource of resources) {
                     if (this._isResourceReferenced(resource, referencedIds)) {
                         selected = resource;
@@ -369,14 +344,12 @@ class RepairViaImportUseCase {
                     }
                 }
 
-                // Fallback: If none are referenced, pick first one
                 if (!selected) {
                     selected = resources[0];
                 }
 
                 selectedResources.push(selected);
 
-                // Mark others as duplicates
                 resources.forEach((r) => {
                     if (r.physicalId !== selected.physicalId) {
                         duplicates.push(r);
@@ -404,7 +377,6 @@ class RepairViaImportUseCase {
             return referenced;
         }
 
-        // Traverse all resources in template
         Object.values(template.resources).forEach((resource) => {
             // Lambda VPC config contains hardcoded IDs
             if (
@@ -480,7 +452,6 @@ class RepairViaImportUseCase {
         const warnings = [];
         const byType = {};
 
-        // Group by resource type
         mappings.forEach((mapping) => {
             if (!byType[mapping.resourceType]) {
                 byType[mapping.resourceType] = [];
@@ -488,7 +459,6 @@ class RepairViaImportUseCase {
             byType[mapping.resourceType].push(mapping);
         });
 
-        // Check for multiples
         Object.entries(byType).forEach(([type, resources]) => {
             if (resources.length > 1) {
                 const shortType = type.replace('AWS::EC2::', '');
@@ -517,7 +487,6 @@ class RepairViaImportUseCase {
     _getResourceIdentifier(mapping) {
         const { resourceType, physicalId } = mapping;
 
-        // Map resource types to their identifier format
         const identifierMap = {
             'AWS::EC2::VPC': { VpcId: physicalId },
             'AWS::EC2::Subnet': { SubnetId: physicalId },

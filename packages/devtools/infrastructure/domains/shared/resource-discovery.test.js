@@ -6,7 +6,6 @@
 
 const { shouldRunDiscovery, gatherDiscoveredResources } = require('./resource-discovery');
 
-// Mock the provider factory and discovery classes
 jest.mock('./providers/provider-factory');
 jest.mock('../networking/vpc-discovery');
 jest.mock('../security/kms-discovery');
@@ -33,18 +32,15 @@ describe('Resource Discovery', () => {
     let mockSsmDiscovery;
 
     beforeEach(() => {
-        // Reset environment
         delete process.env.FRIGG_SKIP_AWS_DISCOVERY;
         delete process.env.CLOUD_PROVIDER;
         delete process.env.AWS_REGION;
         delete process.env.SLS_STAGE;
 
-        // Create mock provider
         mockProvider = {
             getName: jest.fn().mockReturnValue('aws'),
         };
 
-        // Create mock discoveries with default responses
         mockVpcDiscovery = {
             discover: jest.fn().mockResolvedValue({
                 defaultVpcId: 'vpc-123',
@@ -70,7 +66,6 @@ describe('Resource Discovery', () => {
             }),
         };
 
-        // Mock factory and discovery constructors
         CloudFormationDiscovery.mockImplementation(() => ({
             discoverFromStack: jest.fn().mockResolvedValue(null),
         }));
@@ -322,7 +317,6 @@ describe('Resource Discovery', () => {
 
             await gatherDiscoveredResources(appDefinition);
 
-            // All should have been called (proving parallel execution)
             expect(mockVpcDiscovery.discover).toHaveBeenCalled();
             expect(mockKmsDiscovery.discover).toHaveBeenCalled();
             expect(mockAuroraDiscovery.discover).toHaveBeenCalled();
@@ -338,7 +332,6 @@ describe('Resource Discovery', () => {
 
             const result = await gatherDiscoveredResources(appDefinition);
 
-            // Should return empty object instead of throwing
             expect(result).toEqual({});
         });
 
@@ -412,7 +405,6 @@ describe('Resource Discovery', () => {
 
             await gatherDiscoveredResources(appDefinition);
 
-            // Verify stage is read from SLS_STAGE
             expect(mockVpcDiscovery.discover).toHaveBeenCalledWith(
                 expect.objectContaining({
                     serviceName: 'quo-integrations',
@@ -482,19 +474,16 @@ describe('Resource Discovery', () => {
 
             process.env.SLS_STAGE = 'dev';
 
-            // Mock KMS discovery returning a shared key
             mockKmsDiscovery.discover.mockResolvedValue({
                 defaultKmsKeyId: 'shared-kms-key-123',
             });
 
             const result = await gatherDiscoveredResources(appDefinition);
 
-            // Should return KMS (shareable) but not VPC/Aurora (isolated)
             expect(result).toEqual({
                 defaultKmsKeyId: 'shared-kms-key-123',
             });
 
-            // Should call KMS discovery (shared) but NOT VPC/Aurora discovery (isolated)
             expect(mockKmsDiscovery.discover).toHaveBeenCalled();
             expect(mockVpcDiscovery.discover).not.toHaveBeenCalled();
             expect(mockAuroraDiscovery.discover).not.toHaveBeenCalled();
@@ -511,16 +500,12 @@ describe('Resource Discovery', () => {
 
             process.env.SLS_STAGE = 'dev';
 
-            // Mock KMS discovery finding nothing
             mockKmsDiscovery.discover.mockResolvedValue({});
 
             const result = await gatherDiscoveredResources(appDefinition);
 
-            // Should return empty (no VPC/Aurora, and KMS not found)
-            // This will trigger fresh KMS creation
             expect(result).toEqual({});
 
-            // Should call KMS discovery but NOT VPC/Aurora
             expect(mockKmsDiscovery.discover).toHaveBeenCalled();
             expect(mockVpcDiscovery.discover).not.toHaveBeenCalled();
         });
@@ -529,13 +514,12 @@ describe('Resource Discovery', () => {
             const appDefinition = {
                 name: 'test-app',
                 managementMode: 'managed',
-                vpcIsolation: 'shared',  // NOT isolated
+                vpcIsolation: 'shared',
                 vpc: { enable: true },
             };
 
             await gatherDiscoveredResources(appDefinition);
 
-            // Should call AWS API discovery (shared mode finds resources across stages)
             expect(mockVpcDiscovery.discover).toHaveBeenCalled();
         });
 
@@ -549,7 +533,6 @@ describe('Resource Discovery', () => {
 
             process.env.SLS_STAGE = 'dev';
 
-            // Mock KMS discovery finding key via alias search
             mockKmsDiscovery.discover.mockResolvedValue({
                 defaultKmsKeyId: 'arn:aws:kms:us-east-1:123:key/found-via-alias',
                 kmsKeyAlias: 'alias/quo-integrations-dev-frigg-kms',
@@ -557,7 +540,6 @@ describe('Resource Discovery', () => {
 
             const result = await gatherDiscoveredResources(appDefinition);
 
-            // Should pass keyAlias to discover orphaned KMS keys
             expect(mockKmsDiscovery.discover).toHaveBeenCalledWith(
                 expect.objectContaining({
                     serviceName: 'quo-integrations',
@@ -566,7 +548,6 @@ describe('Resource Discovery', () => {
                 })
             );
 
-            // Should return discovered KMS key (even if orphaned from stack)
             expect(result).toEqual({
                 defaultKmsKeyId: 'arn:aws:kms:us-east-1:123:key/found-via-alias',
                 kmsKeyAlias: 'alias/quo-integrations-dev-frigg-kms',
@@ -643,7 +624,6 @@ describe('Resource Discovery', () => {
 
             await gatherDiscoveredResources(appDefinition);
 
-            // Self-heal should associate ONLY the 2 private subnets
             expect(mockEc2Send).toHaveBeenCalledTimes(2);
             expect(AssociateRouteTableCommand).toHaveBeenCalledWith({
                 RouteTableId: 'rtb-lambda',
@@ -654,7 +634,6 @@ describe('Resource Discovery', () => {
                 SubnetId: 'subnet-priv-2',
             });
 
-            // Public subnet (subnet-public) should never appear in any AssociateRouteTableCommand call
             const allCalls = AssociateRouteTableCommand.mock.calls.map(c => c[0].SubnetId);
             expect(allCalls).not.toContain('subnet-public');
         });

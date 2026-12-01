@@ -335,24 +335,17 @@ describe('AdminScriptBuilder', () => {
             const result = await adminScriptBuilder.build(appDefinition, {});
 
             expect(result.functions.adminScriptRouter.events).toEqual([
-                // List scripts
                 { httpApi: { path: '/admin/scripts', method: 'GET' } },
-                // Get script details
                 { httpApi: { path: '/admin/scripts/{scriptName}', method: 'GET' } },
-                // Execute script (sync or async)
                 { httpApi: { path: '/admin/scripts/{scriptName}', method: 'POST' } },
-                // Validate script input (dry-run preview)
                 { httpApi: { path: '/admin/scripts/{scriptName}/validate', method: 'POST' } },
-                // List executions for a script
                 { httpApi: { path: '/admin/scripts/{scriptName}/executions', method: 'GET' } },
-                // Get a single execution
                 {
                     httpApi: {
                         path: '/admin/scripts/{scriptName}/executions/{executionId}',
                         method: 'GET',
                     },
                 },
-                // Schedule management (Phase 2)
                 { httpApi: { path: '/admin/scripts/{scriptName}/schedule', method: 'GET' } },
                 { httpApi: { path: '/admin/scripts/{scriptName}/schedule', method: 'PUT' } },
                 { httpApi: { path: '/admin/scripts/{scriptName}/schedule', method: 'DELETE' } },
@@ -397,11 +390,9 @@ describe('AdminScriptBuilder', () => {
 
             const result = await adminScriptBuilder.build(appDefinition, {});
 
-            // Check for scheduler IAM role
             expect(result.resources.AdminScriptSchedulerRole).toBeDefined();
             expect(result.resources.AdminScriptSchedulerRole.Type).toBe('AWS::IAM::Role');
 
-            // Check for schedule group
             expect(result.resources.AdminScriptScheduleGroup).toBeDefined();
             expect(result.resources.AdminScriptScheduleGroup.Type).toBe('AWS::Scheduler::ScheduleGroup');
 
@@ -504,14 +495,12 @@ describe('AdminScriptBuilder', () => {
 
             const result = await adminScriptBuilder.build(appDefinition, {});
 
-            // Should still only create one queue and two functions
             expect(result.resources.AdminScriptQueue).toBeDefined();
             expect(result.functions.adminScriptExecutor).toBeDefined();
             expect(result.functions.adminScriptRouter).toBeDefined();
 
-            // Should not create separate resources per script
-            expect(Object.keys(result.resources)).toHaveLength(1); // Only AdminScriptQueue
-            expect(Object.keys(result.functions)).toHaveLength(2); // Only executor and router
+            expect(Object.keys(result.resources)).toHaveLength(1);
+            expect(Object.keys(result.functions)).toHaveLength(2);
         });
 
         it('should configure scheduler role with correct trust policy', async () => {
@@ -659,7 +648,6 @@ describe('AdminScriptBuilder', () => {
 
             const result = await adminScriptBuilder.build(appDefinition, {});
 
-            // Queue
             expect(result.resources.ReportQueue).toBeDefined();
             expect(result.resources.ReportQueue.Type).toBe('AWS::SQS::Queue');
             expect(
@@ -677,7 +665,6 @@ describe('AdminScriptBuilder', () => {
                 },
             });
 
-            // Executor function
             expect(result.functions.reportExecutor).toBeDefined();
             expect(result.functions.reportExecutor.handler).toBe(
                 'node_modules/@friggframework/admin-scripts/src/infrastructure/report-executor-handler.handler'
@@ -697,12 +684,10 @@ describe('AdminScriptBuilder', () => {
                 { Ref: 'PrismaLambdaLayer' },
             ]);
 
-            // Env wired app-wide (scoped flag off)
             expect(result.environment.REPORT_QUEUE_URL).toEqual({
                 Ref: 'ReportQueue',
             });
 
-            // IAM SendMessage grant on the queue Arn
             const grant = result.iamStatements.find(
                 (s) =>
                     Array.isArray(s.Action) &&
@@ -787,12 +772,10 @@ describe('AdminScriptBuilder', () => {
                 RestrictPublicBuckets: true,
             });
 
-            // Env wired app-wide (scoped flag off).
             expect(result.environment.REPORT_ARTIFACT_BUCKET).toEqual({
                 Ref: 'ReportArtifactBucket',
             });
 
-            // IAM: object-level Put/Get scoped to the bucket keys.
             const grant = result.iamStatements.find(
                 (s) =>
                     Array.isArray(s.Action) &&
@@ -867,7 +850,6 @@ describe('AdminScriptBuilder', () => {
 
             const result = await adminScriptBuilder.build(appDefinition, {});
 
-            // Shared scheduler role + group are created even without scripts.
             expect(result.resources.AdminScriptSchedulerRole).toBeDefined();
             expect(result.resources.AdminScriptScheduleGroup).toBeDefined();
 
@@ -879,13 +861,11 @@ describe('AdminScriptBuilder', () => {
             expect(routerEnv.REPORT_SCHEDULE_GROUP).toEqual({
                 Ref: 'AdminScriptScheduleGroup',
             });
-            // Constructed ARN (Fn::Sub), not Fn::GetAtt — avoids a circular dep.
             expect(routerEnv.REPORT_EXECUTOR_LAMBDA_ARN).toEqual({
                 'Fn::Sub':
                     'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${self:service}-${self:provider.stage}-reportExecutor',
             });
 
-            // Must NOT leak onto the shared provider env.
             expect(result.environment.SCHEDULER_PROVIDER).toBeUndefined();
             expect(result.environment.REPORT_EXECUTOR_LAMBDA_ARN).toBeUndefined();
         });
@@ -901,13 +881,11 @@ describe('AdminScriptBuilder', () => {
             const statement =
                 result.resources.AdminScriptSchedulerRole.Properties.Policies[0]
                     .PolicyDocument.Statement[0];
-            // Only reports present -> single Resource, the report executor ARN.
             expect(statement.Resource).toEqual({
                 'Fn::Sub':
                     'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${self:service}-${self:provider.stage}-reportExecutor',
             });
 
-            // scheduler:* + iam:PassRole grants present.
             const schedulerGrant = result.iamStatements.find(
                 (s) =>
                     Array.isArray(s.Action) &&
@@ -939,7 +917,6 @@ describe('AdminScriptBuilder', () => {
                 },
             ]);
 
-            // Both routers get their own scheduler env.
             expect(
                 result.functions.adminScriptRouter.environment
                     .ADMIN_SCRIPT_EXECUTOR_LAMBDA_ARN

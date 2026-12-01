@@ -9,18 +9,15 @@ import sessionsRouter from './users/sessions.js'
 
 const router = express.Router();
 
-// Mount sub-routes
 router.use('/simulation', simulationRouter);
 router.use('/sessions', sessionsRouter);
 
-// Helper to get users data file path
 async function getUsersFilePath() {
     const dataDir = path.join(process.cwd(), '../../../backend/data');
     await fs.ensureDir(dataDir);
     return path.join(dataDir, 'dummy-users.json');
 }
 
-// Helper to load users
 async function loadUsers() {
     try {
         const filePath = await getUsersFilePath();
@@ -34,13 +31,11 @@ async function loadUsers() {
     }
 }
 
-// Helper to save users
 async function saveUsers(data) {
     const filePath = await getUsersFilePath();
     await fs.writeJson(filePath, data, { spaces: 2 });
 }
 
-// Helper to generate dummy user data
 function generateDummyUser(data = {}) {
     const id = data.id || crypto.randomBytes(16).toString('hex');
     const firstName = data.firstName || 'Test';
@@ -65,14 +60,12 @@ function generateDummyUser(data = {}) {
     };
 }
 
-// Get all users
 router.get('/', async (req, res) => {
     try {
         const { page = 1, limit = 10, search, role, status } = req.query;
         const data = await loadUsers();
         let users = data.users || [];
         
-        // Apply filters
         if (search) {
             const searchLower = search.toLowerCase();
             users = users.filter(user => 
@@ -91,7 +84,6 @@ router.get('/', async (req, res) => {
             users = users.filter(user => user.status === status);
         }
         
-        // Pagination
         const startIndex = (page - 1) * limit;
         const endIndex = startIndex + parseInt(limit);
         const paginatedUsers = users.slice(startIndex, endIndex);
@@ -111,7 +103,6 @@ router.get('/', async (req, res) => {
     }
 });
 
-// Get single user
 router.get('/:id', async (req, res) => {
     const { id } = req.params;
     
@@ -134,7 +125,6 @@ router.get('/:id', async (req, res) => {
     }
 });
 
-// Create new user
 router.post('/', async (req, res) => {
     try {
         const userData = req.body;
@@ -142,7 +132,6 @@ router.post('/', async (req, res) => {
         
         const data = await loadUsers();
         
-        // Check if email already exists
         if (data.users.some(u => u.email === newUser.email)) {
             return res.status(400).json({
                 error: 'Email already exists'
@@ -152,7 +141,6 @@ router.post('/', async (req, res) => {
         data.users.push(newUser);
         await saveUsers(data);
         
-        // Broadcast user creation
         wsHandler.broadcast('user-update', {
             action: 'created',
             user: newUser,
@@ -168,7 +156,6 @@ router.post('/', async (req, res) => {
     }
 });
 
-// Update user
 router.put('/:id', async (req, res) => {
     const { id } = req.params;
     const updates = req.body;
@@ -183,7 +170,6 @@ router.put('/:id', async (req, res) => {
             });
         }
         
-        // Update user
         const updatedUser = {
             ...data.users[userIndex],
             ...updates,
@@ -194,7 +180,6 @@ router.put('/:id', async (req, res) => {
         data.users[userIndex] = updatedUser;
         await saveUsers(data);
         
-        // Broadcast user update
         wsHandler.broadcast('user-update', {
             action: 'updated',
             user: updatedUser,
@@ -210,7 +195,6 @@ router.put('/:id', async (req, res) => {
     }
 });
 
-// Delete user
 router.delete('/:id', async (req, res) => {
     const { id } = req.params;
     
@@ -228,7 +212,6 @@ router.delete('/:id', async (req, res) => {
         data.users.splice(userIndex, 1);
         await saveUsers(data);
         
-        // Broadcast user deletion
         wsHandler.broadcast('user-update', {
             action: 'deleted',
             userId: id,
@@ -248,7 +231,6 @@ router.delete('/:id', async (req, res) => {
     }
 });
 
-// Bulk create users
 router.post('/bulk', async (req, res) => {
     const { count = 10 } = req.body;
     
@@ -264,7 +246,7 @@ router.post('/bulk', async (req, res) => {
                 role: i % 3 === 0 ? 'admin' : 'user',
                 status: i % 5 === 0 ? 'inactive' : 'active',
                 appUserId: `app_user_test_${i + 1}`,
-                appOrgId: `app_org_${Math.floor(i / 5) + 1}` // Group users into orgs
+                appOrgId: `app_org_${Math.floor(i / 5) + 1}`
             });
             newUsers.push(user);
         }
@@ -272,7 +254,6 @@ router.post('/bulk', async (req, res) => {
         data.users.push(...newUsers);
         await saveUsers(data);
         
-        // Broadcast bulk creation
         wsHandler.broadcast('user-update', {
             action: 'bulk-created',
             count: newUsers.length,
@@ -292,12 +273,10 @@ router.post('/bulk', async (req, res) => {
     }
 });
 
-// Delete all users
 router.delete('/', async (req, res) => {
     try {
         await saveUsers({ users: [] });
         
-        // Broadcast deletion
         wsHandler.broadcast('user-update', {
             action: 'all-deleted',
             timestamp: new Date().toISOString()
@@ -315,7 +294,6 @@ router.delete('/', async (req, res) => {
     }
 });
 
-// User statistics
 router.get('/stats/summary', async (req, res) => {
     try {
         const data = await loadUsers();
@@ -333,18 +311,14 @@ router.get('/stats/summary', async (req, res) => {
         const dayAgo = new Date(now - 24 * 60 * 60 * 1000);
         
         users.forEach(user => {
-            // Count by role
             stats.byRole[user.role] = (stats.byRole[user.role] || 0) + 1;
             
-            // Count by status
             stats.byStatus[user.status] = (stats.byStatus[user.status] || 0) + 1;
             
-            // Count recently created
             if (new Date(user.createdAt) > dayAgo) {
                 stats.recentlyCreated++;
             }
             
-            // Count recently updated
             if (new Date(user.updatedAt) > dayAgo) {
                 stats.recentlyUpdated++;
             }

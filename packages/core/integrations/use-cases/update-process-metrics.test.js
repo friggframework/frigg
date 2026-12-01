@@ -78,7 +78,7 @@ describe('UpdateProcessMetrics', () => {
 
         beforeEach(() => {
             jest.useFakeTimers();
-            jest.setSystemTime(new Date(baseTime.getTime() + 45000)); // +45s
+            jest.setSystemTime(new Date(baseTime.getTime() + 45000));
         });
         afterEach(() => {
             jest.useRealTimers();

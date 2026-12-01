@@ -11,17 +11,14 @@ class FriggProcessManager {
     this.maxLogs = 1000
   }
 
-  // Add status change listener
   addStatusListener(listener) {
     this.listeners.add(listener)
   }
 
-  // Remove status change listener
   removeStatusListener(listener) {
     this.listeners.delete(listener)
   }
 
-  // Notify all listeners of status change
   notifyListeners(status, data = {}) {
     this.status = status
     this.listeners.forEach(listener => {
@@ -33,7 +30,6 @@ class FriggProcessManager {
     })
   }
 
-  // Add log entry
   addLog(type, message) {
     const logEntry = {
       timestamp: new Date().toISOString(),
@@ -43,12 +39,10 @@ class FriggProcessManager {
     
     this.logs.push(logEntry)
     
-    // Keep only the last maxLogs entries
     if (this.logs.length > this.maxLogs) {
       this.logs = this.logs.slice(-this.maxLogs)
     }
 
-    // Notify listeners of new log
     this.listeners.forEach(listener => {
       try {
         listener({ status: this.status, log: logEntry })
@@ -58,7 +52,6 @@ class FriggProcessManager {
     })
   }
 
-  // Get current status
   getStatus() {
     return {
       status: this.status,
@@ -67,12 +60,10 @@ class FriggProcessManager {
     }
   }
 
-  // Get recent logs
   getLogs(limit = 100) {
     return this.logs.slice(-limit)
   }
 
-  // Find project root with infrastructure.js
   async findProjectRoot(startPath = process.cwd()) {
     let currentPath = startPath
     
@@ -89,7 +80,6 @@ class FriggProcessManager {
     throw new Error('Could not find infrastructure.js file in project hierarchy')
   }
 
-  // Start Frigg process
   async start(options = {}) {
     if (this.status === 'running') {
       throw new Error('Frigg is already running')
@@ -103,17 +93,14 @@ class FriggProcessManager {
       this.notifyListeners('starting')
       this.addLog('system', 'Starting Frigg server...')
 
-      // Find project root
       const projectRoot = await this.findProjectRoot()
       this.addLog('system', `Project root found: ${projectRoot}`)
 
-      // Suppress AWS SDK warning
       const env = {
         ...process.env,
         AWS_SDK_JS_SUPPRESS_MAINTENANCE_MODE_MESSAGE: '1'
       }
 
-      // Build serverless command
       const command = 'serverless'
       const args = [
         'offline',
@@ -130,7 +117,6 @@ class FriggProcessManager {
       this.addLog('system', `Executing: ${command} ${args.join(' ')}`)
       this.addLog('system', `Working directory: ${projectRoot}`)
 
-      // Spawn the process
       this.process = spawn(command, args, {
         cwd: projectRoot,
         env,
@@ -139,7 +125,6 @@ class FriggProcessManager {
 
       this.startTime = Date.now()
 
-      // Handle stdout
       this.process.stdout.on('data', (data) => {
         const message = data.toString().trim()
         if (message) {
@@ -147,7 +132,6 @@ class FriggProcessManager {
         }
       })
 
-      // Handle stderr
       this.process.stderr.on('data', (data) => {
         const message = data.toString().trim()
         if (message) {
@@ -155,7 +139,6 @@ class FriggProcessManager {
         }
       })
 
-      // Handle process events
       this.process.on('spawn', () => {
         this.addLog('system', `Process spawned with PID: ${this.process.pid}`)
         this.notifyListeners('running', { pid: this.process.pid })
@@ -177,11 +160,10 @@ class FriggProcessManager {
         this.cleanup()
       })
 
-      // Return promise that resolves when process is fully started
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
           reject(new Error('Timeout waiting for Frigg to start'))
-        }, 30000) // 30 second timeout
+        }, 30000)
 
         const checkStarted = () => {
           if (this.status === 'running') {
@@ -206,7 +188,6 @@ class FriggProcessManager {
     }
   }
 
-  // Stop Frigg process
   async stop(force = false) {
     if (this.status === 'stopped') {
       throw new Error('Frigg is already stopped')
@@ -222,27 +203,23 @@ class FriggProcessManager {
       this.addLog('system', force ? 'Force stopping Frigg server...' : 'Stopping Frigg server...')
       this.notifyListeners('stopping')
 
-      // Set up cleanup timeout
       const timeout = setTimeout(() => {
         if (this.process && !this.process.killed) {
           this.addLog('system', 'Force killing process after timeout')
           this.process.kill('SIGKILL')
         }
-      }, 5000) // 5 second timeout for graceful shutdown
+      }, 5000)
 
-      // Listen for process to actually exit
       const onClose = () => {
         clearTimeout(timeout)
         resolve()
       }
 
       if (this.process.exitCode !== null || this.process.killed) {
-        // Process already exited
         onClose()
       } else {
         this.process.once('close', onClose)
         
-        // Send termination signal
         if (force) {
           this.process.kill('SIGKILL')
         } else {
@@ -252,7 +229,6 @@ class FriggProcessManager {
     })
   }
 
-  // Restart Frigg process
   async restart(options = {}) {
     this.addLog('system', 'Restarting Frigg server...')
     
@@ -260,13 +236,11 @@ class FriggProcessManager {
       await this.stop()
     }
     
-    // Wait a bit before restarting
     await new Promise(resolve => setTimeout(resolve, 1000))
     
     return this.start(options)
   }
 
-  // Clean up process references
   cleanup() {
     if (this.process) {
       this.process.removeAllListeners()
@@ -275,7 +249,6 @@ class FriggProcessManager {
     this.startTime = null
   }
 
-  // Get process metrics
   getMetrics() {
     if (!this.process || this.status !== 'running') {
       return null
@@ -284,13 +257,12 @@ class FriggProcessManager {
     return {
       pid: this.process.pid,
       uptime: Date.now() - this.startTime,
-      memoryUsage: process.memoryUsage(), // This is the manager's memory, not the child's
+      memoryUsage: process.memoryUsage(),
       status: this.status
     }
   }
 }
 
-// Create singleton instance
 const processManager = new FriggProcessManager()
 
 export default processManager
