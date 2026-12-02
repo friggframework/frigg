@@ -273,7 +273,7 @@ describe('RateLimitStateRepositoryDocumentDB', () => {
 
 describe('createRateLimitStateRepository', () => {
     it.each([
-        ['mongodb', RateLimitStateRepositoryPrisma],
+        ['mongodb', RateLimitStateRepositoryDocumentDB],
         ['postgresql', RateLimitStateRepositoryPrisma],
         ['documentdb', RateLimitStateRepositoryDocumentDB],
     ])('makes the store for %s', (dbType, Store) => {

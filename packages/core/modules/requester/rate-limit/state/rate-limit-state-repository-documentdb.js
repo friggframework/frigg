@@ -16,9 +16,10 @@ const isDuplicateKey = (error) =>
     /E11000|duplicate key/i.test(error?.message);
 
 /**
- * DocumentDB does not accept every command shape that Prisma's Mongo engine
- * sends, so this adapter uses raw commands, like the other DocumentDB
- * repositories.
+ * Raw commands for MongoDB and DocumentDB. A slot is one findAndModify with
+ * $inc and new: true, so concurrent workers each get their own ticket. A
+ * block is a conditional update ($lt), so it only moves later. DocumentDB
+ * also does not accept every command shape that Prisma's Mongo engine sends.
  */
 class RateLimitStateRepositoryDocumentDB extends RateLimitStateRepositoryPrisma {
     async read(scopeKey) {

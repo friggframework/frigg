@@ -9,13 +9,18 @@ const {
 function createRateLimitStateRepository({ dbType } = {}) {
     const type = dbType ?? require('../../../../database/config').DB_TYPE;
     switch (type) {
-        case 'mongodb':
+        // PostgreSQL: Prisma runs this upsert as one INSERT ... ON CONFLICT
+        // DO UPDATE ... RETURNING, so each caller gets its own ticket.
         case 'postgresql': {
             const {
                 RateLimitStateRepositoryPrisma,
             } = require('./rate-limit-state-repository-prisma');
             return new RateLimitStateRepositoryPrisma();
         }
+        // MongoDB: Prisma's Mongo upsert is not one command, so it uses the
+        // raw findAndModify ($inc, returnNew) of the DocumentDB adapter. It
+        // is atomic on MongoDB and on DocumentDB.
+        case 'mongodb':
         case 'documentdb': {
             const {
                 RateLimitStateRepositoryDocumentDB,
