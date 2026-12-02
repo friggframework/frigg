@@ -79,6 +79,11 @@ function normalizePolicy(raw, owner) {
         policy.maxConcurrency = raw.maxConcurrency;
     }
     if (Array.isArray(raw.windows)) policy.windows = raw.windows;
+    // Pacing (ADR-049 section 6) is on for every module that declares a
+    // policy. `pacing: false` turns it off. `shared: true` keeps the block
+    // and the retry slots in the app database, for parallel workers.
+    if (raw.pacing === false) policy.pacing = false;
+    if (raw.shared === true) policy.shared = true;
     if (isPlainObject(raw.userHints)) policy.userHints = raw.userHints;
 
     normalizedPolicies.add(policy);

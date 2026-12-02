@@ -13,6 +13,9 @@ describe('rate-limit public API', () => {
         'parseRetryAfter',
         'parseResetHeaders',
         'parseIetfRateLimit',
+        'RateLimitPacer',
+        'getRateLimitPacer',
+        'setRateLimitPacer',
     ])('exports %s from the package root', (name) => {
         expect(core[name]).toBe(rateLimit[name]);
     });

@@ -40,6 +40,15 @@ class TestWebhookIntegration extends IntegrationBase {
     }
 }
 
+
+// These tests pin exact retry times, so the deferral jitter is off.
+beforeEach(() => {
+    process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS = '0';
+});
+afterEach(() => {
+    delete process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS;
+});
+
 describe('Webhook Queue Worker', () => {
     describe('ON_WEBHOOK event processing', () => {
         it('should process ON_WEBHOOK event without integration ID (unhydrated)', async () => {

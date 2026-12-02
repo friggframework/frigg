@@ -1,0 +1,264 @@
+const { Requester } = require('./requester');
+const { RateLimitError } = require('../../errors');
+const { runWithInvocationDeadline } = require('../../core/invocation-deadline');
+const { RateLimitPacer, setRateLimitPacer } = require('./rate-limit/pacer');
+const {
+    RateLimitStateRepositoryMemory,
+} = require('./rate-limit/state/rate-limit-state-repository-memory');
+
+const url = 'https://api.example.com/contacts';
+
+class IetfApi extends Requester {
+    static rateLimit = { scope: 'credential' };
+    async addAuthHeaders(headers) {
+        return headers;
+    }
+}
+
+function response(status, headers = {}) {
+    return {
+        status,
+        bodyUsed: false,
+        headers: new Map(
+            Object.entries({ 'content-type': 'application/json', ...headers })
+        ),
+        json: async () => ({ ok: status < 400 }),
+        text: async () => '{}',
+    };
+}
+
+const ietfHeaders = (remaining) => ({
+    ratelimit: `"per-second"; r=${remaining}; t=1`,
+    'ratelimit-policy': '"per-second"; q=10; w=1; pk=:abc:',
+});
+
+function make(fetch, RequesterClass = IetfApi, credentialId = 'c1') {
+    return new RequesterClass({
+        fetch,
+        requestTimeoutMs: 0,
+        random: () => 0,
+        delegate: { name: 'acme', credential: { id: credentialId } },
+    });
+}
+
+// The queue worker gives a hinted-wait budget of 0.
+const inQueueWorker = (fn) =>
+    runWithInvocationDeadline(
+        { deadlineAt: Date.now() + 600_000, maxInProcessWaitMs: 0 },
+        fn
+    );
+
+describe('Requester pacing (ADR-049 section 6)', () => {
+    let delays;
+    let pacer;
+
+    beforeEach(() => {
+        delays = [];
+        const realSetTimeout = global.setTimeout;
+        jest.spyOn(global, 'setTimeout').mockImplementation(
+            (fn, delay, ...args) => {
+                delays.push(delay);
+                return realSetTimeout(fn, 0, ...args);
+            }
+        );
+        pacer = new RateLimitPacer({ random: () => 0 });
+        setRateLimitPacer(pacer);
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+        setRateLimitPacer(undefined);
+        delete process.env.FRIGG_RATE_LIMIT_PACING;
+        delete process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS;
+    });
+
+    it('defers the next call without sending it after a 2xx says remaining is 0', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+
+        await inQueueWorker(() => make(fetch)._get({ url }));
+        // A new requester, as for the next SQS message, sees the same block.
+        const error = await inQueueWorker(() =>
+            make(fetch)._get({ url })
+        ).catch((e) => e);
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(error).toBeInstanceOf(RateLimitError);
+        expect(error).toMatchObject({
+            statusCode: 429,
+            preempted: true,
+            paced: true,
+            scopeKey: 'acme:credential:c1',
+            source: 'pacer',
+        });
+        expect(error.waitMs).toBeGreaterThan(0);
+        expect(error.waitMs).toBeLessThanOrEqual(1_000);
+    });
+
+    it('sleeps a short block instead of deferring', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValueOnce(response(200, ietfHeaders(0)))
+            .mockResolvedValue(response(200, ietfHeaders(9)));
+
+        await inQueueWorker(() => make(fetch)._get({ url }));
+        await inQueueWorker(() => make(fetch)._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(delays.some((d) => d > 0 && d <= 1_000)).toBe(true);
+    });
+
+    it('keeps keys apart', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValueOnce(response(200, ietfHeaders(0)))
+            .mockResolvedValue(response(200, ietfHeaders(9)));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+
+        await inQueueWorker(() => make(fetch, IetfApi, 'c1')._get({ url }));
+        await inQueueWorker(() => make(fetch, IetfApi, 'c2')._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('spreads 429 retries across slots at the provider rate', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValueOnce(response(200, ietfHeaders(5)))
+            .mockResolvedValue(response(429, ietfHeaders(0)));
+
+        await inQueueWorker(() => make(fetch)._get({ url }));
+        const errors = [];
+        for (let i = 0; i < 3; i++) {
+            errors.push(
+                await inQueueWorker(() => make(fetch)._get({ url })).catch(
+                    (e) => e
+                )
+            );
+            // The block from the first 429 defers the others without a call.
+        }
+
+        const retryAts = errors.map((e) => e.retryAt.getTime());
+        expect(errors.every((e) => e instanceof RateLimitError)).toBe(true);
+        expect(errors.every((e) => e.paced)).toBe(true);
+        expect(new Set(retryAts).size).toBe(3);
+        expect(retryAts[1] - retryAts[0]).toBeGreaterThanOrEqual(90);
+    });
+
+    it('takes the window of the module as a token bucket', async () => {
+        class Windowed extends IetfApi {
+            static rateLimit = {
+                scope: 'credential',
+                windows: [{ name: 'burst', limit: 2, perMs: 1_000 }],
+            };
+        }
+        const fetch = jest.fn().mockResolvedValue(response(200));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+
+        await inQueueWorker(() => make(fetch, Windowed)._get({ url }));
+        await inQueueWorker(() => make(fetch, Windowed)._get({ url }));
+        const error = await inQueueWorker(() =>
+            make(fetch, Windowed)._get({ url })
+        ).catch((e) => e);
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(error).toMatchObject({ preempted: true });
+    });
+
+    it('uses shared state across processes for a shared policy', async () => {
+        class Shared extends IetfApi {
+            static rateLimit = { scope: 'credential', shared: true };
+        }
+        const store = new RateLimitStateRepositoryMemory();
+        const other = new RateLimitPacer({
+            sharedStore: store,
+            random: () => 0,
+        });
+        await other.block({
+            scopeKey: 'acme:credential:c1',
+            policy: { shared: true },
+            until: new Date(Date.now() + 60_000),
+        });
+        setRateLimitPacer(
+            new RateLimitPacer({ sharedStore: store, random: () => 0 })
+        );
+        const fetch = jest.fn().mockResolvedValue(response(200));
+
+        const error = await inQueueWorker(() =>
+            make(fetch, Shared)._get({ url })
+        ).catch((e) => e);
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(error).toMatchObject({ preempted: true });
+    });
+
+    it('does nothing for a module with pacing: false', async () => {
+        class Off extends IetfApi {
+            static rateLimit = { scope: 'credential', pacing: false };
+        }
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+
+        await inQueueWorker(() => make(fetch, Off)._get({ url }));
+        await inQueueWorker(() => make(fetch, Off)._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('does nothing when FRIGG_RATE_LIMIT_PACING is off', async () => {
+        process.env.FRIGG_RATE_LIMIT_PACING = 'off';
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+
+        await inQueueWorker(() => make(fetch)._get({ url }));
+        await inQueueWorker(() => make(fetch)._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('does nothing for a module that declares no policy', async () => {
+        class Plain extends Requester {
+            async addAuthHeaders(headers) {
+                return headers;
+            }
+        }
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+
+        await inQueueWorker(() => make(fetch, Plain)._get({ url }));
+        await inQueueWorker(() => make(fetch, Plain)._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('does nothing without a scope key', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+        const requester = new IetfApi({ fetch, requestTimeoutMs: 0 });
+
+        await inQueueWorker(() => requester._get({ url }));
+        await inQueueWorker(() => requester._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('never paces a token request inside a refresh', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+        const requester = make(fetch);
+        await inQueueWorker(() => requester._get({ url }));
+        jest.spyOn(requester, '_isInsideRefreshFlow').mockReturnValue(true);
+
+        await inQueueWorker(() => requester._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+});

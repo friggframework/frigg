@@ -35,6 +35,7 @@ describe('queue-deferral', () => {
                 maxDeferrals: 30,
                 maxDeferredMs: 26 * HOUR,
                 probeMs: HOUR,
+                jitterMaxMs: 5 * 60 * 1000,
             });
         });
 
@@ -44,11 +45,13 @@ describe('queue-deferral', () => {
                     [MAX_DEFERRALS_ENV]: '3',
                     [MAX_DEFERRED_MS_ENV]: '7200000',
                     [RATE_LIMIT_PROBE_MS_ENV]: '600000',
+                    FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS: '30000',
                 })
             ).toEqual({
                 maxDeferrals: 3,
                 maxDeferredMs: 7_200_000,
                 probeMs: 600_000,
+                jitterMaxMs: 30_000,
             });
         });
 
@@ -65,6 +68,7 @@ describe('queue-deferral', () => {
                     maxDeferrals: 30,
                     maxDeferredMs: 26 * HOUR,
                     probeMs: HOUR,
+                    jitterMaxMs: 5 * 60 * 1000,
                 });
             }
         );

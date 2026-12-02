@@ -105,11 +105,14 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
                 'arn:aws:scheduler:us-east-1:123456789012:schedule/g/n',
         });
         sink = createMemorySink();
+        // These tests pin exact delays. The jitter tests turn it back on.
+        process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS = '0';
         worker = new Worker();
         worker._run = jest.fn();
     });
 
     afterEach(() => {
+        delete process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS;
         jest.restoreAllMocks();
         sqsMock.restore();
         schedulerMock.restore();
@@ -408,6 +411,64 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
                     },
                 }),
             ]);
+        });
+    });
+
+    describe('jitter and paced deferrals (ADR-049 section 6)', () => {
+        beforeEach(() => {
+            delete process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS;
+            worker._random = () => 0.5;
+        });
+
+        it('spreads a deferral the requester did not pace over its wait', async () => {
+            worker._run.mockRejectedValue(rateLimited(120 * SECOND));
+            await run();
+            // retryAt + 0.5 * min(120 s, 5 min)
+            expect(sent()[0].DelaySeconds).toBe(180);
+        });
+
+        it('caps the spread with FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS', async () => {
+            process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS = '10000';
+            worker._run.mockRejectedValue(rateLimited(120 * SECOND));
+            await run();
+            expect(sent()[0].DelaySeconds).toBe(125);
+        });
+
+        it('keeps the retryAt of a paced error, which already has its slot', async () => {
+            const error = rateLimited(120 * SECOND);
+            error.paced = true;
+            worker._run.mockRejectedValue(error);
+            await run();
+            expect(sent()[0].DelaySeconds).toBe(120);
+        });
+
+        it('does not count a deferral that sent no call against maxDeferrals', async () => {
+            process.env[MAX_DEFERRALS_ENV] = '2';
+            const error = rateLimited(2 * SECOND);
+            error.paced = true;
+            error.preempted = true;
+            worker._run.mockRejectedValue(error);
+
+            const result = await run(deferredRecord(2));
+
+            expect(result).toEqual({ batchItemFailures: [] });
+            expect(sentBody()._frigg).toMatchObject({
+                deferrals: 2,
+                pacedDeferrals: 1,
+            });
+        });
+
+        it('still applies the time cap to a deferral that sent no call', async () => {
+            const error = rateLimited(2 * SECOND);
+            error.paced = true;
+            error.preempted = true;
+            worker._run.mockRejectedValue(error);
+            const longAgo = new Date(NOW - MAX_DEFERRED_MS).toISOString();
+
+            const result = await run(deferredRecord(1, longAgo));
+
+            expect(result).toEqual(failure());
+            expect(sent()).toEqual([]);
         });
     });
 

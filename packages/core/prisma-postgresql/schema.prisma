@@ -434,3 +434,18 @@ model UsageCounter {
   // Covers series() (metric + integrationType + window range).
   @@index([metric, integrationType, window])
 }
+
+/// Shared rate-limit state, one row per scope key (ADR-049 section 6, pacing
+/// 2b). Isolated like UsageCounter: no userId, no foreign key, no secret. A
+/// scope key is a module label and a database id (`acme:credential:<id>`).
+model RateLimitScope {
+  id Int @id @default(autoincrement())
+
+  scopeKey     String    @unique
+  blockedUntil DateTime? // no call on the key before this time
+  slotEpoch    DateTime? // start of the current retry-slot sequence
+  slotCount    Int       @default(0) // tickets taken in the sequence
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

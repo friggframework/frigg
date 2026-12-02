@@ -460,6 +460,17 @@ newest 50 items. The stored messages append, and `testAuth` and
   round trip per call, IAM and an SDK. ADR-031 rejected a DynamoDB lease table
   for the same reasons. We build it only when data shows the need.
 
+**Implemented (PR 5).** 2a and 2b, as described in the "Pacing" section of
+`docs/reference/api-module-definition-and-functions.md`. Two additions came
+from a production incident (one provider, 10 calls per second per key, about
+50 parallel workers on one key): pacing also reads the headers of a 2xx
+(`remaining` of 0 blocks the key), and the shared row also holds a ticket
+counter (`slotEpoch`, `slotCount`) that gives each deferred message its own
+retry slot. Without the slots, every deferred message came back in the same
+second. The shared row is a separate `RateLimitScope` table (question 14),
+opt-in per module with `shared: true`. Still not built: a shared bucket for
+each call.
+
 Pacing runs in the caller, from the module's `windows`, and the module stays
 descriptive. ADR-063 §19 plans the same pacing as "a token bucket per module
 and installation, in the ports".
@@ -642,7 +653,8 @@ Reviewers settled these items on 2026-09-28, on 2026-09-29, and on
 ### Open
 
 14. Does `rateLimitedUntil` live on the entity (a migration) or in a separate
-    table?
+    table? *Proposed in PR 5:* a separate `RateLimitScope` table, because a
+    `credential` or `app` scope key does not belong to one entity.
 15. Who owns app-wide limits (`scope: 'app'`)? Does a monthly quota pause the
     integration instead of scheduling it?
 16. Is the message shape a schema change, or a JSON body in the existing

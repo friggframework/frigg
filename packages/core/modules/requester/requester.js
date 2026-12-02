@@ -19,6 +19,11 @@ const {
     readRateLimitPolicy,
     resolveRateLimitHint,
 } = require('./rate-limit');
+const {
+    getRateLimitPacer,
+    maxPacingWaitMs,
+    pacingEnabled,
+} = require('./rate-limit/pacer');
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -249,6 +254,8 @@ class Requester extends Delegate {
             encodedUrl += queryBuild.slice(0, -1);
         }
 
+        await this._paceRequest(encodedUrl, options, hinted);
+
         options.headers = await this.addAuthHeaders(options.headers);
 
         // A 401 that arrives after a concurrent refresh is stale. It is not
@@ -322,6 +329,8 @@ class Requester extends Delegate {
 
             const { status } = response;
 
+            await this._observeRateLimit(response);
+
             const throttle = await this._detectThrottle(
                 response,
                 status,
@@ -355,6 +364,9 @@ class Requester extends Delegate {
             ) {
                 clearRequestTimer();
                 const delay = this.backOff[attempt] * 1000;
+                if (throttle?.throttled) {
+                    await this._blockScope(Date.now() + delay);
+                }
                 await new Promise((resolve) => setTimeout(resolve, delay));
                 return this._rawRequest(url, options, attempt + 1, hinted);
             }
@@ -510,6 +522,7 @@ class Requester extends Delegate {
                   budgetMs,
                   random: this._random,
               });
+        if (!untimed) await this._blockScope(Date.now() + waitMs);
         if (fits) {
             this._logRateLimited({
                 status,
@@ -522,17 +535,134 @@ class Requester extends Delegate {
         }
 
         this._logRequestFailed(encodedUrl, options, status);
+        const retryWaitMs = untimed
+            ? undefined
+            : await this._spreadRetryWaitMs(waitMs);
         const rateLimitError = await RateLimitError.create({
             resource: encodedUrl,
             init: options,
             response,
             responseBody: throttle.responseBody,
             hint,
-            waitMs,
+            waitMs: retryWaitMs,
             module: this._telemetryModuleLabel(),
             scopeKey: computeScopeKey(this._rateLimitPolicy, this),
         });
+        if (retryWaitMs !== undefined && this._pacingScopeKey()) {
+            rateLimitError.paced = true;
+        }
         throw this._maybeFlagTimeoutDuringBodyRead(rateLimitError, timeoutMs);
+    }
+
+    // ADR-049 section 6: pacing. Every requester in the process shares one
+    // pacer, so a new requester for each queue message still sees the block.
+    _pacingScopeKey() {
+        const policy = this._rateLimitPolicy;
+        if (!policy || policy.pacing === false || !pacingEnabled()) {
+            return undefined;
+        }
+        return computeScopeKey(policy, this);
+    }
+
+    async _paceRequest(encodedUrl, options, hinted) {
+        // A token request inside a refresh must not wait for the key, or
+        // defer: the refresh would fail and the credential would be lost.
+        if (this._isInsideRefreshFlow()) return;
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey) return;
+
+        const policy = this._rateLimitPolicy;
+        const pacer = getRateLimitPacer();
+        // A short pacing sleep costs less than a deferral, so it may pass the
+        // caller's hinted-wait budget (0 in a queue worker), up to a cap.
+        const budgetMs = inProcessBudgetMs({
+            maxInProcessWaitMs: Math.max(
+                invocationMaxInProcessWaitMs(),
+                maxPacingWaitMs()
+            ),
+            requestTimeoutMs: this.requestTimeoutMs,
+            remainingMs: remainingInvocationMs(),
+            waitedMs: hinted.waitedMs,
+        });
+        const gate = await pacer.acquire({ scopeKey, policy, budgetMs });
+        if (gate.granted) {
+            if (gate.waitMs > 0) {
+                this._logPaced(gate, scopeKey);
+                hinted.waitedMs += gate.waitMs;
+                await new Promise((resolve) =>
+                    setTimeout(resolve, gate.waitMs)
+                );
+            }
+            return;
+        }
+
+        const now = Date.now();
+        const retryAt = await pacer.reserveRetry({
+            scopeKey,
+            policy,
+            notBefore: new Date(now + gate.waitMs),
+            waitMs: gate.waitMs,
+        });
+        const error = new RateLimitError({
+            resource: encodedUrl,
+            init: options,
+            hint: { reason: 'burst', source: 'pacer' },
+            waitMs: Math.max(0, retryAt.getTime() - now),
+            module: this._telemetryModuleLabel(),
+            scopeKey,
+            now,
+        });
+        error.statusCode = 429;
+        error.preempted = true;
+        error.paced = true;
+        error.message = `${error.message} paced: not sent`;
+        this._logPaced(gate, scopeKey, error);
+        throw error;
+    }
+
+    async _observeRateLimit(response) {
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey || !response?.headers) return;
+        await getRateLimitPacer().observe({
+            scopeKey,
+            policy: this._rateLimitPolicy,
+            headers: response.headers,
+        });
+    }
+
+    async _blockScope(untilMs) {
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey || !Number.isFinite(untilMs)) return;
+        await getRateLimitPacer().block({
+            scopeKey,
+            policy: this._rateLimitPolicy,
+            until: new Date(untilMs),
+        });
+    }
+
+    // The wait of a thrown RateLimitError, spread across the scope's backlog.
+    async _spreadRetryWaitMs(waitMs) {
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey) return waitMs;
+        const now = Date.now();
+        const retryAt = await getRateLimitPacer().reserveRetry({
+            scopeKey,
+            policy: this._rateLimitPolicy,
+            notBefore: new Date(now + waitMs),
+            waitMs,
+        });
+        return Math.max(waitMs, retryAt.getTime() - now);
+    }
+
+    _logPaced(gate, scopeKey, error) {
+        const logger = this.logger;
+        logger.trace(error ? 'Request deferred by pacer' : 'Request paced', {
+            eventName: `${logger.name}.${error ? 'rate_limit_deferred' : 'rate_limit_paced'}`,
+            waitMs: gate.waitMs,
+            reason: gate.reason,
+            scopeKey,
+            ...(error && { retryAt: error.retryAt?.toISOString() }),
+        });
     }
 
     async _detectThrottle(response, status, attempt) {

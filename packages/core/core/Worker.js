@@ -14,6 +14,7 @@ const {
     MAX_DELAY_SECONDS,
     deferredMs,
     isDeferralCapped,
+    jitteredRetryAt,
     nextDeferral,
     readDeferral,
     readDeferralLimits,
@@ -223,8 +224,19 @@ class Worker {
         const now = Date.now();
         const limits = readDeferralLimits();
         const knownRetryAt = validDate(error.retryAt);
-        const retryAt = knownRetryAt ?? new Date(now + limits.probeMs);
-        const counters = nextDeferral(body, now, record.messageId);
+        const earliest = knownRetryAt ?? new Date(now + limits.probeMs);
+        // The requester already spread a paced error over the key's slots.
+        const retryAt = error.paced
+            ? earliest
+            : jitteredRetryAt(
+                  earliest,
+                  Math.max(0, earliest.getTime() - now),
+                  limits,
+                  this._random
+              );
+        const counters = nextDeferral(body, now, record.messageId, {
+            preempted: error.preempted === true,
+        });
         const deferral = {
             record,
             queueName,
@@ -455,7 +467,11 @@ class Worker {
             waitMs,
             retryAt: retryAt.toISOString(),
             ...(probe && { probe }),
+            ...(error.preempted && { preempted: true }),
             deferrals: counters.deferrals,
+            ...(counters.pacedDeferrals && {
+                pacedDeferrals: counters.pacedDeferrals,
+            }),
             firstDeferredAt: counters.firstDeferredAt,
             reason: error.reason,
             module: error.module,
