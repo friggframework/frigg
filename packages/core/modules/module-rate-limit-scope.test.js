@@ -13,6 +13,9 @@ const {
     setRateLimitPacer,
 } = require('./requester/rate-limit/pacer');
 const { computeScopeKey } = require('./requester/rate-limit/policy');
+const {
+    RateLimitStateRepositoryMemory,
+} = require('./requester/rate-limit/state/rate-limit-state-repository-memory');
 const { runWithInvocationDeadline } = require('../core/invocation-deadline');
 
 // A module built the way the framework builds it: the API gets the Module as
@@ -172,5 +175,29 @@ describe('Module rate-limit scope key', () => {
         );
 
         expect(fetch).toHaveBeenCalledTimes(2);
+    });
+    it('writes shared state for the entity of the module', async () => {
+        class SharedApi extends ApiKeyRequester {
+            static rateLimit = { scope: 'credential', shared: true };
+        }
+        const store = new RateLimitStateRepositoryMemory();
+        const block = jest.spyOn(store, 'block');
+        setRateLimitPacer(
+            new RateLimitPacer({ random: () => 0, sharedStore: store })
+        );
+        const fetch = jest.fn().mockResolvedValue(response(200, exhausted));
+
+        await get(
+            moduleFor(SharedApi, fetch, {
+                entityId: 'entity-1',
+                credentialId: 'cred-1',
+                apiKey: 'secret-key',
+            })
+        );
+
+        expect(block).toHaveBeenCalledWith(
+            { entityId: 'entity-1', scopeKey: 'acme:credential:cred-1' },
+            expect.any(Date)
+        );
     });
 });

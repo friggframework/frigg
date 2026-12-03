@@ -37,7 +37,11 @@ function make(fetch, RequesterClass = IetfApi, credentialId = 'c1') {
         fetch,
         requestTimeoutMs: 0,
         random: () => 0,
-        delegate: { name: 'acme', credential: { id: credentialId } },
+        delegate: {
+            name: 'acme',
+            entity: { id: 'e1' },
+            credential: { id: credentialId },
+        },
     });
 }
 
@@ -178,6 +182,7 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         });
         await other.block({
             scopeKey: 'acme:credential:c1',
+            entityId: 'e1',
             policy: { shared: true },
             until: new Date(Date.now() + 60_000),
         });

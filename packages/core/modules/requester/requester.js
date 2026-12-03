@@ -582,6 +582,11 @@ class Requester extends Delegate {
         return computeScopeKey(policy, this);
     }
 
+    // Shared state (`shared: true`) lives on the Entity row of the module.
+    _pacingEntityId() {
+        return this.delegate?.entity?.id ?? undefined;
+    }
+
     async _paceRequest(encodedUrl, options, hinted) {
         // A token request inside a refresh must not wait for the key, or
         // defer: the refresh would fail and the credential would be lost.
@@ -602,7 +607,13 @@ class Requester extends Delegate {
             remainingMs: remainingInvocationMs(),
             waitedMs: hinted.waitedMs,
         });
-        const gate = await pacer.acquire({ scopeKey, policy, budgetMs });
+        const entityId = this._pacingEntityId();
+        const gate = await pacer.acquire({
+            scopeKey,
+            entityId,
+            policy,
+            budgetMs,
+        });
         if (gate.granted) {
             if (gate.waitMs > 0) {
                 this._logPaced(gate, scopeKey);
@@ -617,6 +628,7 @@ class Requester extends Delegate {
         const now = Date.now();
         const retryAt = await pacer.reserveRetry({
             scopeKey,
+            entityId,
             policy,
             notBefore: new Date(now + gate.waitMs),
             waitMs: gate.waitMs,
@@ -646,6 +658,7 @@ class Requester extends Delegate {
         if (!scopeKey || !response?.headers) return;
         await getRateLimitPacer().observe({
             scopeKey,
+            entityId: this._pacingEntityId(),
             policy: this._rateLimitPolicy,
             headers: response.headers,
             status: response.status,
@@ -658,6 +671,7 @@ class Requester extends Delegate {
         if (!scopeKey || !Number.isFinite(untilMs)) return;
         await getRateLimitPacer().block({
             scopeKey,
+            entityId: this._pacingEntityId(),
             policy: this._rateLimitPolicy,
             until: new Date(untilMs),
         });
@@ -670,6 +684,7 @@ class Requester extends Delegate {
         const now = Date.now();
         const retryAt = await getRateLimitPacer().reserveRetry({
             scopeKey,
+            entityId: this._pacingEntityId(),
             policy: this._rateLimitPolicy,
             notBefore: new Date(now + waitMs),
             waitMs,

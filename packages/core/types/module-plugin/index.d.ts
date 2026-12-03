@@ -58,8 +58,9 @@ declare module "@friggframework/module-plugin" {
     /** Pace calls on the scope key before they are sent (default true). */
     pacing?: boolean;
     /**
-     * Keep the block and the retry slots of the scope key in the app database,
-     * so that parallel workers share them (default false).
+     * Keep the block and the retry slots of the scope key in Entity.data of
+     * the calling entity, so that parallel workers on that entity share them
+     * (default false).
      */
     shared?: boolean;
     /** Keyed by reason. Client-safe text and links for the RATE_LIMITED message. */

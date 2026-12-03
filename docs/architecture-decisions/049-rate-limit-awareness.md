@@ -464,14 +464,16 @@ newest 50 items. The stored messages append, and `testAuth` and
 `docs/reference/api-module-definition-and-functions.md`. Two additions came
 from a production incident (one provider, 10 calls per second per key, about
 50 parallel workers on one key): pacing also reads the headers of a 2xx
-(`remaining` of 0 blocks the key), and the shared row also holds a ticket
+(`remaining` of 0 blocks the key), and the shared state also holds a ticket
 (`nextSlotMs`) that gives each deferred message its own retry slot. Without
 the slots, every deferred message came back in the same second. The shared
-row is a separate `RateLimitScope` table (question 14), opt-in per module
-with `shared: true`. Each write is one atomic statement: PostgreSQL
-`INSERT ... ON CONFLICT DO UPDATE ... RETURNING`, MongoDB and DocumentDB
-`findAndModify` with `$inc` on `_id = scopeKey`. A read-then-write would give
-two workers the same slot. A 429 blocks the key for the provider's time only
+state lives on the entity, as planned in 2b (question 14): in
+`Entity.data.friggRateLimit[<scope key>]`, with no new table and no
+migration. It is opt-in per module with `shared: true`. Each write is one
+atomic statement: a PostgreSQL `UPDATE "Entity" SET "data" = ... RETURNING`
+that computes the new value from the locked row, and in MongoDB and
+DocumentDB an `update` or `findAndModify` with `$inc` on the entity `_id`. A
+read-then-write would give two workers the same slot. A 429 blocks the key for the provider's time only
 (not `minRetryAfterMs`), and no block is longer than
 `FRIGG_RATE_LIMIT_MAX_BLOCK_MS` (15 minutes by default). A store call that
 fails or takes more than 250 ms fails open, with a log and a counter. Still
@@ -659,8 +661,12 @@ Reviewers settled these items on 2026-09-28, on 2026-09-29, and on
 ### Open
 
 14. Does `rateLimitedUntil` live on the entity (a migration) or in a separate
-    table? *Proposed in PR 5:* a separate `RateLimitScope` table, because a
-    `credential` or `app` scope key does not belong to one entity.
+    table? *Decided in PR 5:* on the entity, in the existing `data` JSON
+    field, so there is no migration. The cost: the state is shared only by
+    workers that call for the same entity. Two entities on one credential,
+    or on one API key, each keep their own state, and `scope: 'app'` is not
+    shared across entities. A separate table can follow if data shows the
+    need.
 15. Who owns app-wide limits (`scope: 'app'`)? Does a monthly quota pause the
     integration instead of scheduling it?
 16. Is the message shape a schema change, or a JSON body in the existing

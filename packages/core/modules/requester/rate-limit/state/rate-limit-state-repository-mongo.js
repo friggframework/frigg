@@ -1,29 +1,13 @@
 const {
     RateLimitStateRepositoryInterface,
+    STATE_FIELD,
+    stateMemberName,
 } = require('./rate-limit-state-repository-interface');
 const { slotStepMs } = require('./rate-limit-state-repository-memory');
 
-const COLLECTION = 'RateLimitScope';
+const COLLECTION = 'Entity';
 const MAX_ATTEMPTS = 5;
-const DUPLICATE_KEY = 11000;
-
-const asDate = (date) => ({ $date: date.toISOString() });
-const isDuplicateKey = (error) =>
-    error?.code === DUPLICATE_KEY ||
-    /E11000|duplicate key/i.test(String(error?.message ?? ''));
-
-function toMs(value) {
-    if (value === null || value === undefined) return null;
-    if (typeof value === 'object' && value.$date !== undefined) {
-        const raw = value.$date;
-        value =
-            typeof raw === 'object' && raw?.$numberLong !== undefined
-                ? Number(raw.$numberLong)
-                : raw;
-    }
-    const ms = new Date(value).getTime();
-    return Number.isNaN(ms) ? null : ms;
-}
+const OBJECT_ID = /^[0-9a-f]{24}$/i;
 
 function toNumber(value) {
     if (value === null || value === undefined) return null;
@@ -32,22 +16,26 @@ function toNumber(value) {
             value.$numberDouble ?? value.$numberLong ?? value.$numberInt;
         return raw === undefined ? null : Number(raw);
     }
-    return Number(value);
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
 }
 
+const entityFilter = (entityId) =>
+    typeof entityId === 'string' && OBJECT_ID.test(entityId)
+        ? { _id: { $oid: entityId } }
+        : undefined;
+
 /**
- * MongoDB and DocumentDB, with raw commands (DocumentDB does not accept every
- * command shape that Prisma's Mongo engine sends). The scope key is the
- * document `_id`, so a key has one document even before `prisma db push`
- * builds any index. Every write is one atomic command:
+ * MongoDB and DocumentDB: the state is in the `data` document of the Entity
+ * collection, written with raw commands (DocumentDB does not accept every
+ * command shape that Prisma's Mongo engine sends). No upsert: an entity that
+ * does not exist has no state. Every write is one atomic command:
  *
- * - block: one conditional upsert ($lt). When the stored block is later the
- *   filter misses, the insert hits the `_id`, and the duplicate key means
- *   "already later".
+ * - block: one conditional update ($lt) of `blockedUntil`.
  * - reserveSlot: a findAndModify that $inc's a slot sequence that is still
  *   ahead, else one that restarts a stale or missing one at notBefore. Each
- *   successful command hands out one distinct slot. A duplicate key on the
- *   restart means another worker won it: try the $inc again.
+ *   successful command hands out one distinct slot. When both miss, another
+ *   worker moved the sequence between them: try again.
  */
 class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
     constructor({ prisma } = {}) {
@@ -66,90 +54,90 @@ class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
         return result;
     }
 
-    async read(scopeKey) {
+    _path(scopeKey, field) {
+        return `data.${STATE_FIELD}.${stateMemberName(scopeKey)}.${field}`;
+    }
+
+    async read({ entityId, scopeKey }) {
+        const filter = entityFilter(entityId);
+        if (!filter) return null;
+        const path = this._path(scopeKey, 'blockedUntil');
         const result = await this._command({
             find: COLLECTION,
-            filter: { _id: scopeKey },
+            filter,
+            projection: { [path]: 1 },
             limit: 1,
         });
         const doc = result?.cursor?.firstBatch?.[0];
         if (!doc) return null;
-        const ms = toMs(doc.blockedUntil);
+        const ms = toNumber(
+            doc.data?.[STATE_FIELD]?.[stateMemberName(scopeKey)]?.blockedUntil
+        );
         return { blockedUntil: ms === null ? null : new Date(ms) };
     }
 
-    async block(scopeKey, until) {
-        const now = asDate(new Date());
-        try {
-            await this._command({
-                update: COLLECTION,
-                updates: [
-                    {
-                        q: {
-                            _id: scopeKey,
-                            $or: [
-                                { blockedUntil: null },
-                                { blockedUntil: { $lt: asDate(until) } },
-                            ],
-                        },
-                        u: {
-                            $set: {
-                                blockedUntil: asDate(until),
-                                updatedAt: now,
-                            },
-                            $setOnInsert: { createdAt: now },
-                        },
-                        upsert: true,
+    async block({ entityId, scopeKey }, until) {
+        const filter = entityFilter(entityId);
+        if (!filter) return;
+        const path = this._path(scopeKey, 'blockedUntil');
+        const untilMs = until.getTime();
+        await this._command({
+            update: COLLECTION,
+            updates: [
+                {
+                    q: {
+                        ...filter,
+                        $or: [{ [path]: null }, { [path]: { $lt: untilMs } }],
                     },
-                ],
-            });
-        } catch (error) {
-            // The document exists with a later block.
-            if (!isDuplicateKey(error)) throw error;
-        }
+                    u: { $set: { [path]: untilMs } },
+                },
+            ],
+        });
     }
 
-    async reserveSlot(scopeKey, { notBefore, intervalMs }) {
+    async reserveSlot({ entityId, scopeKey }, { notBefore, intervalMs }) {
+        const filter = entityFilter(entityId);
+        if (!filter) return null;
+        const path = this._path(scopeKey, 'nextSlotMs');
         const step = slotStepMs(intervalMs);
         const notBeforeMs = notBefore.getTime();
         for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            const now = asDate(new Date());
             const advanced = await this._command({
                 findAndModify: COLLECTION,
-                query: { _id: scopeKey, nextSlotMs: { $gte: notBeforeMs } },
-                update: {
-                    $inc: { nextSlotMs: step },
-                    $set: { updatedAt: now },
-                },
+                query: { ...filter, [path]: { $gte: notBeforeMs } },
+                update: { $inc: { [path]: step } },
+                fields: { [path]: 1 },
                 new: false,
             });
-            const slot = toNumber(advanced?.value?.nextSlotMs);
+            const before =
+                advanced?.value?.data?.[STATE_FIELD]?.[
+                    stateMemberName(scopeKey)
+                ]?.nextSlotMs;
+            const slot = toNumber(before);
             if (slot !== null) return new Date(slot);
 
-            try {
-                await this._command({
-                    findAndModify: COLLECTION,
-                    query: {
-                        _id: scopeKey,
-                        $or: [
-                            { nextSlotMs: null },
-                            { nextSlotMs: { $lt: notBeforeMs } },
-                        ],
-                    },
-                    update: {
-                        $set: {
-                            nextSlotMs: notBeforeMs + step,
-                            updatedAt: now,
-                        },
-                        $setOnInsert: { createdAt: now },
-                    },
-                    upsert: true,
-                    new: false,
-                });
-                return new Date(notBeforeMs);
-            } catch (error) {
-                if (!isDuplicateKey(error)) throw error;
-            }
+            const restarted = await this._command({
+                findAndModify: COLLECTION,
+                query: {
+                    ...filter,
+                    $or: [{ [path]: null }, { [path]: { $lt: notBeforeMs } }],
+                },
+                update: { $set: { [path]: notBeforeMs + step } },
+                fields: { _id: 1 },
+                new: false,
+            });
+            if (restarted?.value) return new Date(notBeforeMs);
+
+            // Neither matched: the entity is gone, or another worker moved
+            // the sequence between the two commands.
+            if (attempt === MAX_ATTEMPTS) break;
+            const exists = await this._command({
+                find: COLLECTION,
+                filter,
+                projection: { _id: 1 },
+                limit: 1,
+            });
+            if (!exists?.cursor?.firstBatch?.length) return null;
         }
         throw new Error(
             `rate-limit slot for ${scopeKey} not reserved after ${MAX_ATTEMPTS} attempts`
@@ -157,4 +145,4 @@ class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
     }
 }
 
-module.exports = { RateLimitStateRepositoryMongo, toMs, toNumber };
+module.exports = { RateLimitStateRepositoryMongo, toNumber };

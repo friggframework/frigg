@@ -94,12 +94,16 @@ describe('RateLimitPacer', () => {
             const pacer = new RateLimitPacer({ now });
             const policy = { windows: [{ limit: 2, perMs: 1_000 }] };
 
-            expect(await pacer.acquire({ scopeKey: KEY, policy })).toEqual({
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy })
+            ).toEqual({
                 granted: true,
                 waitMs: 0,
             });
-            await pacer.acquire({ scopeKey: KEY, policy });
-            expect(await pacer.acquire({ scopeKey: KEY, policy })).toEqual({
+            await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy });
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy })
+            ).toEqual({
                 granted: false,
                 waitMs: 500,
                 reason: 'window',
@@ -110,15 +114,17 @@ describe('RateLimitPacer', () => {
             const now = clock();
             const pacer = new RateLimitPacer({ now });
             const policy = { windows: [{ limit: 1, perMs: 1_000 }] };
-            await pacer.acquire({ scopeKey: KEY, policy });
+            await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy });
 
             const first = await pacer.acquire({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 budgetMs: 5_000,
             });
             const second = await pacer.acquire({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 budgetMs: 5_000,
             });
@@ -130,7 +136,7 @@ describe('RateLimitPacer', () => {
         it('keeps one bucket for each key', async () => {
             const pacer = new RateLimitPacer({ now: clock() });
             const policy = { windows: [{ limit: 1, perMs: 1_000 }] };
-            await pacer.acquire({ scopeKey: KEY, policy });
+            await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy });
             expect(
                 await pacer.acquire({ scopeKey: 'acme:credential:c2', policy })
             ).toEqual({ granted: true, waitMs: 0 });
@@ -143,7 +149,11 @@ describe('RateLimitPacer', () => {
             };
             for (let i = 0; i < 5; i++) {
                 expect(
-                    await pacer.acquire({ scopeKey: KEY, policy })
+                    await pacer.acquire({
+                        scopeKey: KEY,
+                        entityId: 'e1',
+                        policy,
+                    })
                 ).toMatchObject({ granted: true, waitMs: 0 });
             }
         });
@@ -154,15 +164,23 @@ describe('RateLimitPacer', () => {
             const now = clock();
             const pacer = new RateLimitPacer({ now });
 
-            await pacer.observe({ scopeKey: KEY, headers: ietfHeaders(0) });
+            await pacer.observe({
+                scopeKey: KEY,
+                entityId: 'e1',
+                headers: ietfHeaders(0),
+            });
 
-            expect(await pacer.acquire({ scopeKey: KEY })).toEqual({
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+            ).toEqual({
                 granted: false,
                 waitMs: 1_000,
                 reason: 'blocked',
             });
             now.advance(1_000);
-            expect(await pacer.acquire({ scopeKey: KEY })).toEqual({
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+            ).toEqual({
                 granted: true,
                 waitMs: 0,
             });
@@ -170,8 +188,14 @@ describe('RateLimitPacer', () => {
 
         it('does not block while requests remain', async () => {
             const pacer = new RateLimitPacer({ now: clock() });
-            await pacer.observe({ scopeKey: KEY, headers: ietfHeaders(3) });
-            expect(await pacer.acquire({ scopeKey: KEY })).toEqual({
+            await pacer.observe({
+                scopeKey: KEY,
+                entityId: 'e1',
+                headers: ietfHeaders(3),
+            });
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+            ).toEqual({
                 granted: true,
                 waitMs: 0,
             });
@@ -182,12 +206,15 @@ describe('RateLimitPacer', () => {
             const pacer = new RateLimitPacer({ now });
             await pacer.observe({
                 scopeKey: KEY,
+                entityId: 'e1',
                 headers: new Map([
                     ['x-ratelimit-remaining', '0'],
                     ['x-ratelimit-reset', '30'],
                 ]),
             });
-            expect(await pacer.acquire({ scopeKey: KEY })).toMatchObject({
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+            ).toMatchObject({
                 granted: false,
                 waitMs: 30_000,
             });
@@ -197,10 +224,13 @@ describe('RateLimitPacer', () => {
             const pacer = new RateLimitPacer({ now: clock() });
             await pacer.observe({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy: { parsers: ['retryAfter'] },
                 headers: ietfHeaders(0),
             });
-            expect(await pacer.acquire({ scopeKey: KEY })).toMatchObject({
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+            ).toMatchObject({
                 granted: true,
             });
         });
@@ -213,7 +243,7 @@ describe('RateLimitPacer', () => {
                 },
             };
             await expect(
-                pacer.observe({ scopeKey: KEY, headers })
+                pacer.observe({ scopeKey: KEY, entityId: 'e1', headers })
             ).resolves.toBeUndefined();
         });
     });
@@ -222,14 +252,22 @@ describe('RateLimitPacer', () => {
         it('gives each deferred message its own slot at the learned rate', async () => {
             const now = clock();
             const pacer = new RateLimitPacer({ now, random: () => 0 });
-            await pacer.observe({ scopeKey: KEY, headers: ietfHeaders(5) });
+            await pacer.observe({
+                scopeKey: KEY,
+                entityId: 'e1',
+                headers: ietfHeaders(5),
+            });
             const notBefore = new Date(now() + 1_000);
 
             const slots = [];
             for (let i = 0; i < 4; i++) {
                 slots.push(
                     (
-                        await pacer.reserveRetry({ scopeKey: KEY, notBefore })
+                        await pacer.reserveRetry({
+                            scopeKey: KEY,
+                            entityId: 'e1',
+                            notBefore,
+                        })
                     ).getTime() - notBefore.getTime()
                 );
             }
@@ -245,6 +283,7 @@ describe('RateLimitPacer', () => {
 
             const retryAt = await pacer.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 notBefore,
             });
@@ -259,11 +298,13 @@ describe('RateLimitPacer', () => {
             const first = new Date(now() + 1_000);
             await pacer.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 notBefore: first,
             });
             await pacer.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 notBefore: first,
             });
@@ -271,6 +312,7 @@ describe('RateLimitPacer', () => {
             const later = new Date(now() + 60_000);
             const retryAt = await pacer.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 notBefore: later,
             });
@@ -285,6 +327,7 @@ describe('RateLimitPacer', () => {
 
             const retryAt = await pacer.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 notBefore,
                 waitMs: 120_000,
             });
@@ -328,12 +371,17 @@ describe('RateLimitPacer', () => {
 
             await writer.block({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy: shared,
                 until: new Date(now() + 5_000),
             });
 
             expect(
-                await reader.acquire({ scopeKey: KEY, policy: shared })
+                await reader.acquire({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: shared,
+                })
             ).toMatchObject({ granted: false, waitMs: 5_000 });
         });
 
@@ -350,11 +398,13 @@ describe('RateLimitPacer', () => {
 
             const first = await a.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 notBefore,
             });
             const second = await b.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy,
                 notBefore,
             });
@@ -368,20 +418,65 @@ describe('RateLimitPacer', () => {
             const read = jest.spyOn(store, 'read');
             const pacer = sharedPacer(store, now);
 
-            await pacer.acquire({ scopeKey: KEY, policy: shared });
-            await pacer.acquire({ scopeKey: KEY, policy: shared });
+            await pacer.acquire({
+                scopeKey: KEY,
+                entityId: 'e1',
+                policy: shared,
+            });
+            await pacer.acquire({
+                scopeKey: KEY,
+                entityId: 'e1',
+                policy: shared,
+            });
             expect(read).toHaveBeenCalledTimes(1);
 
             now.advance(1_000);
-            await pacer.acquire({ scopeKey: KEY, policy: shared });
+            await pacer.acquire({
+                scopeKey: KEY,
+                entityId: 'e1',
+                policy: shared,
+            });
             expect(read).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not use the store without an entity id', async () => {
+            const store = new RateLimitStateRepositoryMemory();
+            const read = jest.spyOn(store, 'read');
+            const block = jest.spyOn(store, 'block');
+            const pacer = sharedPacer(store);
+            await pacer.acquire({ scopeKey: KEY, policy: shared });
+            await pacer.block({
+                scopeKey: KEY,
+                policy: shared,
+                until: new Date(Date.now() + 5_000),
+            });
+            expect(read).not.toHaveBeenCalled();
+            expect(block).not.toHaveBeenCalled();
+        });
+
+        it('keeps the state of each entity apart', async () => {
+            const now = clock();
+            const store = new RateLimitStateRepositoryMemory();
+            await sharedPacer(store, now).block({
+                scopeKey: KEY,
+                entityId: 'e1',
+                policy: shared,
+                until: new Date(now() + 5_000),
+            });
+            expect(
+                await sharedPacer(store, now).acquire({
+                    scopeKey: KEY,
+                    entityId: 'e2',
+                    policy: shared,
+                })
+            ).toEqual({ granted: true, waitMs: 0 });
         });
 
         it('does not use the store for a policy that is not shared', async () => {
             const store = new RateLimitStateRepositoryMemory();
             const read = jest.spyOn(store, 'read');
             const pacer = sharedPacer(store);
-            await pacer.acquire({ scopeKey: KEY, policy: {} });
+            await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy: {} });
             expect(read).not.toHaveBeenCalled();
         });
 
@@ -395,12 +490,20 @@ describe('RateLimitPacer', () => {
             const pacer = sharedPacer(store, now);
 
             expect(
-                await pacer.acquire({ scopeKey: KEY, policy: shared })
+                await pacer.acquire({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: shared,
+                })
             ).toEqual({ granted: true, waitMs: 0 });
             expect(pacer.logger.warn).toHaveBeenCalled();
 
             now.advance(5_000);
-            await pacer.acquire({ scopeKey: KEY, policy: shared });
+            await pacer.acquire({
+                scopeKey: KEY,
+                entityId: 'e1',
+                policy: shared,
+            });
             expect(store.read).toHaveBeenCalledTimes(1);
         });
 
@@ -415,6 +518,7 @@ describe('RateLimitPacer', () => {
             const notBefore = new Date(now() + 1_000);
             const retryAt = await pacer.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy: {
                     shared: true,
                     windows: [{ limit: 10, perMs: 1_000 }],
@@ -432,16 +536,19 @@ describe('RateLimitPacer', () => {
 
             await pacer.block({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy: shared,
                 until: new Date(now() + 1_000),
             });
             await pacer.block({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy: shared,
                 until: new Date(now() + 1_100),
             });
             await pacer.block({
                 scopeKey: KEY,
+                entityId: 'e1',
                 policy: shared,
                 until: new Date(now() + 2_000),
             });
@@ -454,7 +561,11 @@ describe('RateLimitPacer', () => {
                 throw new Error('no database');
             });
             expect(
-                await pacer.acquire({ scopeKey: KEY, policy: shared })
+                await pacer.acquire({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: shared,
+                })
             ).toEqual({ granted: true, waitMs: 0 });
             expect(pacer.logger.warn).toHaveBeenCalled();
         });
@@ -470,6 +581,7 @@ describe('RateLimitPacer', () => {
             const notBefore = new Date(now() + 26 * 3_600_000);
             const retryAt = await pacer.reserveRetry({
                 scopeKey: KEY,
+                entityId: 'e1',
                 notBefore,
                 waitMs: 26 * 3_600_000,
             });
@@ -484,9 +596,12 @@ describe('RateLimitPacer', () => {
             });
             await pacer.block({
                 scopeKey: KEY,
+                entityId: 'e1',
                 until: new Date(now() + 366 * 24 * 3_600_000),
             });
-            expect(await pacer.acquire({ scopeKey: KEY })).toMatchObject({
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+            ).toMatchObject({
                 granted: false,
                 waitMs: 60_000,
             });
@@ -497,11 +612,12 @@ describe('RateLimitPacer', () => {
             const pacer = new RateLimitPacer({ now, env: {} });
             await pacer.block({
                 scopeKey: KEY,
+                entityId: 'e1',
                 until: new Date(now() + 24 * 3_600_000),
             });
-            expect((await pacer.acquire({ scopeKey: KEY })).waitMs).toBe(
-                15 * 60_000
-            );
+            expect(
+                (await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })).waitMs
+            ).toBe(15 * 60_000);
         });
 
         it('ends a block when a 2xx says requests remain', async () => {
@@ -509,19 +625,23 @@ describe('RateLimitPacer', () => {
             const pacer = new RateLimitPacer({ now, env: {} });
             await pacer.observe({
                 scopeKey: KEY,
+                entityId: 'e1',
                 headers: ietfHeaders(0),
                 status: 200,
             });
-            expect((await pacer.acquire({ scopeKey: KEY })).granted).toBe(
-                false
-            );
+            expect(
+                (await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })).granted
+            ).toBe(false);
 
             await pacer.observe({
                 scopeKey: KEY,
+                entityId: 'e1',
                 headers: ietfHeaders(5),
                 status: 200,
             });
-            expect(await pacer.acquire({ scopeKey: KEY })).toEqual({
+            expect(
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+            ).toEqual({
                 granted: true,
                 waitMs: 0,
             });
@@ -532,16 +652,18 @@ describe('RateLimitPacer', () => {
             const pacer = new RateLimitPacer({ now, env: {} });
             await pacer.block({
                 scopeKey: KEY,
+                entityId: 'e1',
                 until: new Date(now() + 5_000),
             });
             await pacer.observe({
                 scopeKey: KEY,
+                entityId: 'e1',
                 headers: ietfHeaders(5),
                 status: 503,
             });
-            expect((await pacer.acquire({ scopeKey: KEY })).granted).toBe(
-                false
-            );
+            expect(
+                (await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })).granted
+            ).toBe(false);
         });
 
         it('spaces retry slots by the window with the shortest period', () => {
@@ -549,6 +671,7 @@ describe('RateLimitPacer', () => {
             expect(
                 pacer.intervalMs({
                     scopeKey: KEY,
+                    entityId: 'e1',
                     policy: {
                         windows: [
                             { limit: 1_000, perMs: 3_600_000 },
@@ -570,7 +693,11 @@ describe('RateLimitPacer', () => {
                 telemetry,
                 env: {},
             });
-            await pacer.acquire({ scopeKey: KEY, policy: { shared: true } });
+            await pacer.acquire({
+                scopeKey: KEY,
+                entityId: 'e1',
+                policy: { shared: true },
+            });
             expect(logger.warn).toHaveBeenCalledWith(
                 expect.any(String),
                 expect.objectContaining({
@@ -598,7 +725,11 @@ describe('RateLimitPacer', () => {
                 env: { FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS: '20' },
             });
             expect(
-                await pacer.acquire({ scopeKey: KEY, policy: { shared: true } })
+                await pacer.acquire({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: { shared: true },
+                })
             ).toEqual({ granted: true, waitMs: 0 });
             expect(logger.warn.mock.calls[0][1].error.name).toBe(
                 'StoreTimeoutError'
@@ -608,7 +739,10 @@ describe('RateLimitPacer', () => {
         it('keeps honouring a shared block it read while the store is paused', async () => {
             const now = clock();
             const store = new RateLimitStateRepositoryMemory();
-            await store.block(KEY, new Date(now() + 10_000));
+            await store.block(
+                { entityId: 'e1', scopeKey: KEY },
+                new Date(now() + 10_000)
+            );
             const read = jest.spyOn(store, 'read');
             const pacer = new RateLimitPacer({
                 now,
@@ -618,14 +752,14 @@ describe('RateLimitPacer', () => {
                 env: {},
             });
             const policy = { shared: true };
-            await pacer.acquire({ scopeKey: KEY, policy });
+            await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy });
             read.mockRejectedValue(new Error('db down'));
             now.advance(2_000);
-            await pacer.acquire({ scopeKey: KEY, policy });
+            await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy });
 
             now.advance(1_000);
             expect(
-                await pacer.acquire({ scopeKey: KEY, policy })
+                await pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy })
             ).toMatchObject({ granted: false, waitMs: 7_000 });
         });
 

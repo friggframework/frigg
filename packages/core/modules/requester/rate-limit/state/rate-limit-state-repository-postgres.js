@@ -1,14 +1,21 @@
 const {
     RateLimitStateRepositoryInterface,
+    STATE_FIELD,
+    stateMemberName,
 } = require('./rate-limit-state-repository-interface');
 const { slotStepMs } = require('./rate-limit-state-repository-memory');
 
+const toEntityId = (entityId) => {
+    const id = Number(entityId);
+    return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+};
+
 /**
- * PostgreSQL. Each write is one INSERT ... ON CONFLICT DO UPDATE statement.
- * PostgreSQL locks the row for the update and evaluates the SET on the
- * newest row version, so concurrent workers each get their own slot and a
- * block only moves later. `scopeKey` is the primary key, so there is no id
- * sequence to spend and no unique-violation retry.
+ * PostgreSQL: the state is in the `data` JSONB column of "Entity". Each write
+ * is one UPDATE statement. PostgreSQL locks the row and evaluates the SET on
+ * the newest row version, so concurrent workers each get their own slot and a
+ * block only moves later. The UPDATE writes only `data`; it does not touch
+ * `updatedAt`.
  */
 class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface {
     constructor({ prisma } = {}) {
@@ -16,42 +23,69 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
         this.prisma = prisma ?? require('../../../../database/prisma').prisma;
     }
 
-    async read(scopeKey) {
+    async read({ entityId, scopeKey }) {
+        const id = toEntityId(entityId);
+        if (id === undefined) return null;
+        const member = stateMemberName(scopeKey);
         const rows = await this.prisma.$queryRaw`
-            SELECT "blockedUntil" FROM "RateLimitScope"
-            WHERE "scopeKey" = ${scopeKey}`;
+            SELECT ("data" -> ${STATE_FIELD}::text -> ${member}::text
+                    ->> 'blockedUntil')::bigint AS "blockedUntil"
+            FROM "Entity" WHERE "id" = ${id}`;
         if (rows.length === 0) return null;
         const value = rows[0].blockedUntil;
-        return { blockedUntil: value ? new Date(value) : null };
+        return {
+            blockedUntil: value === null ? null : new Date(Number(value)),
+        };
     }
 
-    async block(scopeKey, until) {
+    async block({ entityId, scopeKey }, until) {
+        const id = toEntityId(entityId);
+        if (id === undefined) return;
+        const member = stateMemberName(scopeKey);
+        const untilMs = BigInt(until.getTime());
         await this.prisma.$executeRaw`
-            INSERT INTO "RateLimitScope"
-                ("scopeKey", "blockedUntil", "createdAt", "updatedAt")
-            VALUES (${scopeKey}, ${until}, NOW(), NOW())
-            ON CONFLICT ("scopeKey") DO UPDATE SET
-                "blockedUntil" = GREATEST(
-                    "RateLimitScope"."blockedUntil",
-                    EXCLUDED."blockedUntil"
-                ),
-                "updatedAt" = NOW()`;
+            UPDATE "Entity" SET "data" =
+                COALESCE("data", '{}'::jsonb) || jsonb_build_object(
+                    ${STATE_FIELD}::text,
+                    COALESCE("data" -> ${STATE_FIELD}::text, '{}'::jsonb)
+                    || jsonb_build_object(
+                        ${member}::text,
+                        COALESCE("data" -> ${STATE_FIELD}::text -> ${member}::text, '{}'::jsonb)
+                        || jsonb_build_object('blockedUntil', GREATEST(
+                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                                      ->> 'blockedUntil')::bigint, 0),
+                            ${untilMs}::bigint
+                        ))
+                    )
+                )
+            WHERE "id" = ${id}`;
     }
 
-    async reserveSlot(scopeKey, { notBefore, intervalMs }) {
+    async reserveSlot({ entityId, scopeKey }, { notBefore, intervalMs }) {
+        const id = toEntityId(entityId);
+        if (id === undefined) return null;
+        const member = stateMemberName(scopeKey);
         const step = BigInt(slotStepMs(intervalMs));
         const notBeforeMs = BigInt(notBefore.getTime());
         const rows = await this.prisma.$queryRaw`
-            INSERT INTO "RateLimitScope"
-                ("scopeKey", "nextSlotMs", "createdAt", "updatedAt")
-            VALUES (${scopeKey}, ${notBeforeMs + step}, NOW(), NOW())
-            ON CONFLICT ("scopeKey") DO UPDATE SET
-                "nextSlotMs" = GREATEST(
-                    COALESCE("RateLimitScope"."nextSlotMs", 0),
-                    ${notBeforeMs}
-                ) + ${step},
-                "updatedAt" = NOW()
-            RETURNING "nextSlotMs"`;
+            UPDATE "Entity" SET "data" =
+                COALESCE("data", '{}'::jsonb) || jsonb_build_object(
+                    ${STATE_FIELD}::text,
+                    COALESCE("data" -> ${STATE_FIELD}::text, '{}'::jsonb)
+                    || jsonb_build_object(
+                        ${member}::text,
+                        COALESCE("data" -> ${STATE_FIELD}::text -> ${member}::text, '{}'::jsonb)
+                        || jsonb_build_object('nextSlotMs', GREATEST(
+                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                                      ->> 'nextSlotMs')::bigint, 0),
+                            ${notBeforeMs}::bigint
+                        ) + ${step}::bigint)
+                    )
+                )
+            WHERE "id" = ${id}
+            RETURNING ("data" -> ${STATE_FIELD}::text -> ${member}::text
+                       ->> 'nextSlotMs')::bigint AS "nextSlotMs"`;
+        if (rows.length === 0) return null;
         return new Date(Number(rows[0].nextSlotMs) - Number(step));
     }
 }

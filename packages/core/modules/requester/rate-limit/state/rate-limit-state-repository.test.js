@@ -15,6 +15,7 @@ const {
 // databases in rate-limit-state-repository.db.test.js.
 
 const KEY = 'acme:credential:c1';
+const LOC = { entityId: 'e1', scopeKey: KEY };
 const at = (ms) => new Date(ms);
 
 describe('RateLimitStateRepositoryMemory', () => {
@@ -23,31 +24,36 @@ describe('RateLimitStateRepositoryMemory', () => {
         repo = new RateLimitStateRepositoryMemory();
     });
 
+    it('keeps entities apart', async () => {
+        await repo.block(LOC, at(5_000));
+        expect(await repo.read({ entityId: 'e2', scopeKey: KEY })).toBeNull();
+    });
+
     it('reads nothing for an unknown key', async () => {
-        expect(await repo.read(KEY)).toBeNull();
+        expect(await repo.read(LOC)).toBeNull();
     });
 
     it('moves the block only later', async () => {
-        await repo.block(KEY, at(5_000));
-        await repo.block(KEY, at(3_000));
-        expect(await repo.read(KEY)).toEqual({ blockedUntil: at(5_000) });
-        await repo.block(KEY, at(9_000));
-        expect(await repo.read(KEY)).toEqual({ blockedUntil: at(9_000) });
+        await repo.block(LOC, at(5_000));
+        await repo.block(LOC, at(3_000));
+        expect(await repo.read(LOC)).toEqual({ blockedUntil: at(5_000) });
+        await repo.block(LOC, at(9_000));
+        expect(await repo.read(LOC)).toEqual({ blockedUntil: at(9_000) });
     });
 
     it('gives slots intervalMs apart from notBefore', async () => {
         const options = { notBefore: at(10_000), intervalMs: 100 };
         const slots = [];
         for (let i = 0; i < 3; i++)
-            slots.push(await repo.reserveSlot(KEY, options));
+            slots.push(await repo.reserveSlot(LOC, options));
         expect(slots).toEqual([at(10_000), at(10_100), at(10_200)]);
     });
 
     it('continues the sequence for a later notBefore inside it', async () => {
-        await repo.reserveSlot(KEY, { notBefore: at(10_000), intervalMs: 100 });
-        await repo.reserveSlot(KEY, { notBefore: at(10_000), intervalMs: 100 });
+        await repo.reserveSlot(LOC, { notBefore: at(10_000), intervalMs: 100 });
+        await repo.reserveSlot(LOC, { notBefore: at(10_000), intervalMs: 100 });
         expect(
-            await repo.reserveSlot(KEY, {
+            await repo.reserveSlot(LOC, {
                 notBefore: at(10_150),
                 intervalMs: 100,
             })
@@ -55,15 +61,15 @@ describe('RateLimitStateRepositoryMemory', () => {
     });
 
     it('restarts a stale sequence at notBefore', async () => {
-        await repo.reserveSlot(KEY, { notBefore: at(10_000), intervalMs: 100 });
+        await repo.reserveSlot(LOC, { notBefore: at(10_000), intervalMs: 100 });
         expect(
-            await repo.reserveSlot(KEY, {
+            await repo.reserveSlot(LOC, {
                 notBefore: at(90_000),
                 intervalMs: 100,
             })
         ).toEqual(at(90_000));
         expect(
-            await repo.reserveSlot(KEY, {
+            await repo.reserveSlot(LOC, {
                 notBefore: at(90_000),
                 intervalMs: 100,
             })
@@ -72,120 +78,152 @@ describe('RateLimitStateRepositoryMemory', () => {
 
     it('rounds a fractional interval up to whole milliseconds', async () => {
         const options = { notBefore: at(0), intervalMs: 1000 / 3 };
-        await repo.reserveSlot(KEY, options);
-        expect(await repo.reserveSlot(KEY, options)).toEqual(at(334));
+        await repo.reserveSlot(LOC, options);
+        expect(await repo.reserveSlot(LOC, options)).toEqual(at(334));
     });
 });
 
 describe('RateLimitStateRepositoryMongo', () => {
+    const ENTITY = '0123456789abcdef01234567';
+    const LOC = { entityId: ENTITY, scopeKey: KEY };
+    const PATH = 'data.friggRateLimit.acme:credential:c1';
+    const state = (fields) => ({
+        _id: { $oid: ENTITY },
+        data: { friggRateLimit: { [KEY]: fields } },
+    });
+
     function repoWith(handler) {
         const prisma = { $runCommandRaw: jest.fn(handler) };
         return { repo: new RateLimitStateRepositoryMongo({ prisma }), prisma };
     }
 
-    it('reads an extended-JSON date by _id', async () => {
+    it('reads the block of the key from the entity document', async () => {
         const { repo, prisma } = repoWith(async () => ({
             cursor: {
-                firstBatch: [
-                    {
-                        _id: KEY,
-                        blockedUntil: { $date: '2026-12-02T23:00:00.000Z' },
-                    },
-                ],
+                firstBatch: [state({ blockedUntil: { $numberLong: '5000' } })],
             },
         }));
-        expect(await repo.read(KEY)).toEqual({
-            blockedUntil: new Date('2026-12-02T23:00:00.000Z'),
+        expect(await repo.read(LOC)).toEqual({ blockedUntil: at(5_000) });
+        expect(prisma.$runCommandRaw.mock.calls[0][0]).toMatchObject({
+            find: 'Entity',
+            filter: { _id: { $oid: ENTITY } },
         });
-        expect(prisma.$runCommandRaw.mock.calls[0][0].filter).toEqual({
-            _id: KEY,
-        });
+    });
+
+    it('has no state without a valid entity id', async () => {
+        const { repo, prisma } = repoWith(async () => ({}));
+        const loc = { entityId: undefined, scopeKey: KEY };
+        expect(await repo.read(loc)).toBeNull();
+        await repo.block(loc, at(5_000));
+        expect(
+            await repo.reserveSlot(
+                { entityId: '42', scopeKey: KEY },
+                { notBefore: at(0), intervalMs: 100 }
+            )
+        ).toBeNull();
+        expect(prisma.$runCommandRaw).not.toHaveBeenCalled();
     });
 
     it('advances a sequence that is still ahead with one findAndModify', async () => {
         const { repo, prisma } = repoWith(async () => ({
-            value: { _id: KEY, nextSlotMs: 10_300 },
+            value: state({ nextSlotMs: 10_300 }),
         }));
         expect(
-            await repo.reserveSlot(KEY, {
+            await repo.reserveSlot(LOC, {
                 notBefore: at(10_000),
                 intervalMs: 100,
             })
         ).toEqual(at(10_300));
         expect(prisma.$runCommandRaw).toHaveBeenCalledTimes(1);
         expect(prisma.$runCommandRaw.mock.calls[0][0]).toMatchObject({
-            findAndModify: 'RateLimitScope',
-            query: { _id: KEY, nextSlotMs: { $gte: 10_000 } },
-            update: { $inc: { nextSlotMs: 100 } },
+            findAndModify: 'Entity',
+            query: {
+                _id: { $oid: ENTITY },
+                [`${PATH}.nextSlotMs`]: { $gte: 10_000 },
+            },
+            update: { $inc: { [`${PATH}.nextSlotMs`]: 100 } },
             new: false,
         });
     });
 
-    it('restarts a stale or missing sequence at notBefore', async () => {
+    it('restarts a stale or missing sequence at notBefore, with no upsert', async () => {
         const { repo, prisma } = repoWith(async (command) =>
-            command.upsert ? { value: null } : { value: null }
+            command.update?.$set ? { value: { _id: ENTITY } } : { value: null }
         );
         expect(
-            await repo.reserveSlot(KEY, {
+            await repo.reserveSlot(LOC, {
                 notBefore: at(50_000),
                 intervalMs: 100,
             })
         ).toEqual(at(50_000));
-        expect(prisma.$runCommandRaw.mock.calls[1][0]).toMatchObject({
-            upsert: true,
-            update: { $set: { nextSlotMs: 50_100 } },
+        const restart = prisma.$runCommandRaw.mock.calls[1][0];
+        expect(restart.update).toEqual({
+            $set: { [`${PATH}.nextSlotMs`]: 50_100 },
         });
+        expect(restart.upsert).toBeUndefined();
     });
 
-    it('takes the next slot when another worker restarted the sequence first', async () => {
+    it('tries again when another worker moved the sequence between the commands', async () => {
         let calls = 0;
         const { repo } = repoWith(async (command) => {
             calls += 1;
-            if (calls === 1) return { value: null };
-            if (calls === 2) {
-                throw Object.assign(new Error('E11000 duplicate key'), {
-                    code: 11000,
-                });
-            }
-            return { value: { nextSlotMs: 50_100 } };
+            if (command.find) return { cursor: { firstBatch: [{}] } };
+            if (calls <= 2) return { value: null };
+            return { value: state({ nextSlotMs: 50_100 }) };
         });
         expect(
-            await repo.reserveSlot(KEY, {
+            await repo.reserveSlot(LOC, {
                 notBefore: at(50_000),
                 intervalMs: 100,
             })
         ).toEqual(at(50_100));
     });
 
-    it('treats a duplicate key on a block as "already later"', async () => {
-        const { repo } = repoWith(async () => ({
-            ok: 1,
-            writeErrors: [{ code: 11000, errmsg: 'E11000 duplicate key' }],
-        }));
-        await expect(repo.block(KEY, at(5_000))).resolves.toBeUndefined();
+    it('returns null when the entity is gone', async () => {
+        const { repo } = repoWith(async (command) =>
+            command.find ? { cursor: { firstBatch: [] } } : { value: null }
+        );
+        expect(
+            await repo.reserveSlot(LOC, {
+                notBefore: at(50_000),
+                intervalMs: 100,
+            })
+        ).toBeNull();
     });
 
-    it('rethrows other write errors', async () => {
+    it('blocks with one conditional update and no upsert', async () => {
+        const { repo, prisma } = repoWith(async () => ({ ok: 1, n: 1 }));
+        await repo.block(LOC, at(5_000));
+        const [update] = prisma.$runCommandRaw.mock.calls[0][0].updates;
+        expect(update).toEqual({
+            q: {
+                _id: { $oid: ENTITY },
+                $or: [
+                    { [`${PATH}.blockedUntil`]: null },
+                    { [`${PATH}.blockedUntil`]: { $lt: 5_000 } },
+                ],
+            },
+            u: { $set: { [`${PATH}.blockedUntil`]: 5_000 } },
+        });
+    });
+
+    it('rethrows write errors', async () => {
         const { repo } = repoWith(async () => ({
             ok: 1,
             writeErrors: [{ code: 13, errmsg: 'not authorized' }],
         }));
-        await expect(repo.block(KEY, at(5_000))).rejects.toThrow(
+        await expect(repo.block(LOC, at(5_000))).rejects.toThrow(
             'not authorized'
         );
     });
 
-    it('stamps updatedAt and createdAt on every write', async () => {
-        const { repo, prisma } = repoWith(async () => ({ value: null }));
-        await repo.block(KEY, at(5_000));
-        await repo.reserveSlot(KEY, { notBefore: at(1_000), intervalMs: 100 });
-        const [blockCall, , restartCall] = prisma.$runCommandRaw.mock.calls.map(
-            ([command]) => command
-        );
-        expect(blockCall.updates[0].u.$set.updatedAt).toBeDefined();
-        expect(blockCall.updates[0].u.$setOnInsert.createdAt).toBeDefined();
-        expect(restartCall.update.$set.updatedAt).toBeDefined();
-        expect(restartCall.update.$setOnInsert.createdAt).toBeDefined();
+    it('replaces dots in the scope key for the field path', async () => {
+        const { repo, prisma } = repoWith(async () => ({ ok: 1 }));
+        await repo.block({ entityId: ENTITY, scopeKey: 'a.b:$c' }, at(1));
+        const { u } = prisma.$runCommandRaw.mock.calls[0][0].updates[0];
+        expect(Object.keys(u.$set)).toEqual([
+            'data.friggRateLimit.a_b:_c.blockedUntil',
+        ]);
     });
 });
 

@@ -394,12 +394,21 @@ message sees what the last one learned.
    `[retryAt, retryAt + spread]`, where the spread is `max(wait, 1 s)` but
    never more than `FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS`. A backlog then drains
    at the provider's rate, not all in one second.
-6. **Shared state.** With `shared: true`, the block and the retry slots live in
-   the `RateLimitScope` table (collection in MongoDB and DocumentDB) of the app
-   database. A row holds only the scope key, `blockedUntil`, `nextSlotMs` and
-   timestamps. Each write is one atomic statement (PostgreSQL `INSERT ... ON
-   CONFLICT DO UPDATE`, MongoDB `findAndModify` on `_id`), so parallel workers
-   never get the same slot. Each process reads the block at most once per
+6. **Shared state.** With `shared: true`, the block and the retry slots live
+   on the Entity row of the module that makes the call, in
+   `data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
+   (epoch ms). There is no extra table and no migration. Each write is one
+   atomic statement (a PostgreSQL `UPDATE ... RETURNING` on the `data`
+   column, a MongoDB `update` or `findAndModify` with `$inc` on the entity
+   `_id`), so parallel workers never get the same slot. The write does not
+   change `updatedAt` or the other fields of `data`. An entity update
+   (`updateEntity`) reads and writes all of `data`, so one that runs at the
+   same moment can write back an older value; the jitter inside each slot
+   limits the effect. Only workers that call
+   for the same entity share the state: two entities on one credential or
+   one API key each keep their own. A Requester with no entity
+   (`delegate.entity.id`) uses only its process state. Each process reads
+   the block at most once per
    `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (default 1 s). A store call that fails,
    or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 250 ms),
    never stops a call: the pacer logs `frigg.rate_limit.shared_state_failed`,
@@ -421,7 +430,8 @@ package exports `RateLimitPacer`, `getRateLimitPacer()` and
 
 `scope: 'credential'` keys the limit on the id of the Frigg credential row.
 When the provider counts per API key and two credential rows can hold the same
-key, give a function that returns a one-way id of the key:
+key, give a function that returns a one-way id of the key. This keys the
+process state on the API key. The shared state stays on each entity row.
 
 ```javascript
 const { ApiKeyRequester, hashRateLimitScope } = require('@friggframework/core');
@@ -437,7 +447,7 @@ class Api extends ApiKeyRequester {
 
 `hashRateLimitScope(value)` returns the first 32 hex characters of the SHA-256
 of the value. Never return the raw key from `scope`: the scope key goes into
-logs, errors and the `RateLimitScope` table.
+logs, errors and `Entity.data`.
 
 #### The queue worker
 

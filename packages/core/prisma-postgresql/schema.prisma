@@ -434,16 +434,3 @@ model UsageCounter {
   // Covers series() (metric + integrationType + window range).
   @@index([metric, integrationType, window])
 }
-
-/// Shared rate-limit state, one row per scope key (ADR-049 section 6, pacing
-/// 2b). Isolated like UsageCounter: no userId, no foreign key, no secret. A
-/// scope key is a module label and a database id (`acme:credential:<id>`), or
-/// a hash. The key is the primary key, so every write is one atomic upsert.
-model RateLimitScope {
-  scopeKey     String    @id
-  blockedUntil DateTime? // no call on the key before this time
-  nextSlotMs   BigInt?    // next free retry slot, epoch milliseconds
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}

@@ -7,7 +7,7 @@ const MAX_KEYS = 10_000;
 /**
  * In-process state. It is shared by every requester in one process (one
  * Lambda container), but not across containers. It is the reference for the
- * semantics of the shared stores.
+ * semantics of the shared stores. The entity id is optional here.
  */
 class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
     constructor({ maxKeys = MAX_KEYS } = {}) {
@@ -16,33 +16,38 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
         this.rows = new Map();
     }
 
-    _row(scopeKey) {
-        let row = this.rows.get(scopeKey);
+    _key({ entityId, scopeKey }) {
+        return `${entityId ?? ''}\u0000${scopeKey}`;
+    }
+
+    _row(location) {
+        const key = this._key(location);
+        let row = this.rows.get(key);
         if (!row) {
             // A long-lived process can see many keys. Drop the oldest one.
             if (this.rows.size >= this.maxKeys) {
                 this.rows.delete(this.rows.keys().next().value);
             }
             row = { blockedUntil: null, nextSlotMs: null };
-            this.rows.set(scopeKey, row);
+            this.rows.set(key, row);
         }
         return row;
     }
 
-    async read(scopeKey) {
-        const row = this.rows.get(scopeKey);
+    async read(location) {
+        const row = this.rows.get(this._key(location));
         return row ? { blockedUntil: row.blockedUntil } : null;
     }
 
-    async block(scopeKey, until) {
-        const row = this._row(scopeKey);
+    async block(location, until) {
+        const row = this._row(location);
         if (!row.blockedUntil || row.blockedUntil < until) {
             row.blockedUntil = new Date(until.getTime());
         }
     }
 
-    async reserveSlot(scopeKey, { notBefore, intervalMs }) {
-        const row = this._row(scopeKey);
+    async reserveSlot(location, { notBefore, intervalMs }) {
+        const row = this._row(location);
         const slot = Math.max(row.nextSlotMs ?? 0, notBefore.getTime());
         row.nextSlotMs = slot + slotStepMs(intervalMs);
         return new Date(slot);
