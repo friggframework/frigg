@@ -337,7 +337,8 @@ describe('Repository Fix Verification - MongoDB Decryption', () => {
         console.log('Repository token (decrypted):', repoToken);
 
         expect(rawToken).toContain(':');
-        expect(rawToken.split(':')).toHaveLength(4);
+        expect(rawToken).toMatch(/^v2:/);
+        expect(rawToken.split(':')).toHaveLength(6);
 
         expect(repoToken).toBe(TEST_TOKEN);
         expect(repoToken).not.toContain(':');

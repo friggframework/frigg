@@ -67,8 +67,9 @@ validate it.
     explicitly. Keep it: the schema lists `aes` as the default, but nothing applies
     that default, and without the field `frigg deploy` creates no KMS key. Use `aes`
     instead of `kms` only if you manage the key yourself; then add
-    `AES_KEY_ID: true` and `AES_KEY: true` to `environment` and set both (a
-    32-character key) in the shell that runs `frigg deploy`. See
+    `AES_KEY_ID: true` and `AES_KEY: true` to `environment` and set both
+    (`AES_KEY=$(openssl rand -hex 32)`, a 256-bit key) in the shell that runs
+    `frigg deploy`. See
     [Field-level encryption](#field-level-encryption) for when encryption runs.
 -   **Database** — PostgreSQL that you bring (`management: 'external'`). Locally the
     connection string comes from `DATABASE_URL` in `.env`. To use MongoDB instead,

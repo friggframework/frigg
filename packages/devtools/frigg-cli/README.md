@@ -1057,7 +1057,8 @@ const orchestrator = new BuilderOrchestrator(
 **Encryption:**
 - `KMS_KEY_ARN` - AWS KMS key ARN (or auto-discovered)
 - `AES_KEY_ID` - AES key ID (if using AES encryption)
-- `AES_KEY` - AES encryption key (32 characters)
+- `AES_KEY` - AES-256 encryption key: 32 random bytes as 64 hex characters (`openssl rand -hex 32`) or base64. A legacy 32-character key still works but `frigg validate` warns (`weak-encryption-key`)
+- `DEPRECATED_AES_KEY_ID` / `DEPRECATED_AES_KEY` - Previous AES key pair, kept readable during a key rotation
 
 **Optional:**
 - `STAGE` - Deployment stage (default: 'dev')

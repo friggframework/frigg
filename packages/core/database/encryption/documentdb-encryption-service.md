@@ -504,7 +504,7 @@ const decrypted = await service.decryptFields('Credential', encryptedDoc);
 3. Return parts.length >= 4
 ```
 
-**Encrypted Format**: `"keyId:iv:cipher:encKey"` (envelope encryption)
+**Encrypted Format**: `"v2:keyId:iv:cipher:tag:encKey"` (envelope encryption, AES-256-GCM); v1 `"keyId:iv:cipher:encKey"` from older releases is still recognized
 
 **Examples**:
 
@@ -1587,7 +1587,7 @@ echo "🎉 All files synced successfully"
     ```bash
     export STAGE=production
     export AES_KEY_ID=local-test-key
-    export AES_KEY=01234567890123456789012345678901  # 32 chars
+    export AES_KEY=$(openssl rand -hex 32)  # 256-bit key
     ```
 
 -   [ ] Start backend:
@@ -3023,24 +3023,23 @@ For large deployments:
 
 ### Encryption Format
 
-**Envelope Encryption Pattern**:
+**Envelope Encryption Pattern** (v2, written by current releases):
 
 ```
-keyId:iv:cipher:encKey
+v2:keyId:iv:cipher:tag:encKey
 ```
 
-**Components**:
+**Components** (all base64 after the `v2` marker):
 
 -   `keyId`: Identifier for the encryption key (e.g., "aes-key-1", KMS key ID)
--   `iv`: Initialization vector (base64-encoded)
--   `cipher`: Encrypted data (base64-encoded)
--   `encKey`: Encrypted data encryption key (base64-encoded)
+-   `iv`: 12-byte AES-256-GCM initialization vector
+-   `cipher`: Encrypted data
+-   `tag`: 16-byte GCM authentication tag (`v2:keyId` is authenticated as AAD)
+-   `encKey`: Encrypted 32-byte data encryption key
 
-**Example**:
-
-```
-aes-key-1:MTIzNDU2Nzg5MGFiY2RlZg==:ZW5jcnlwdGVkX2RhdGFfaGVyZQ==:ZGVrX2VuY3J5cHRlZA==
-```
+v1 values (`keyId:iv:cipher:encKey`, aes-256-ctr, no tag) from older releases
+are still recognized and decrypted; see `README.md` ("Encryption Format") for
+how to rewrite them as v2.
 
 ---
 
@@ -3068,9 +3067,9 @@ export STAGE=production
 **Alternative (AES - Any Environment)**:
 
 ```bash
-# Generate a 32-character key
+# Generate a 256-bit key
 export AES_KEY_ID=my-app-key-v1
-export AES_KEY=$(openssl rand -hex 16)  # 32 hex chars = 16 bytes
+export AES_KEY=$(openssl rand -hex 32)  # 64 hex chars = 32 bytes
 
 # Can be used in production
 export STAGE=production

@@ -166,7 +166,9 @@ POST /admin/scripts/:name/validate
 
 ### Built-in Scripts
 
-None ship yet. The `AdminScriptBase` + registration mechanics support framework-provided scripts, but built-ins are descoped for now — apps register their own scripts via `adminScripts`.
+Built-ins are opt-in: an app adds them to `adminScripts` like its own scripts (they have `source: 'BUILTIN'`).
+
+- `frigg-reencrypt-legacy-fields` (`ReencryptLegacyFieldsScript`) rewrites field-level ciphertext from older envelope versions, and AES values under `DEPRECATED_AES_KEY_ID`, as envelope v2 under the current key. It uses only `context.commands.encryption`.
 
 ## Consequences
 

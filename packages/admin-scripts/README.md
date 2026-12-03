@@ -6,7 +6,8 @@ Typical use cases:
 
 -   **Healing scripts** — repair broken integration state (e.g. corrupted config).
 -   **Recurring maintenance** — refresh webhooks/subscriptions before they expire.
--   **Operational tasks** — OAuth token refresh, integration health checks, one-off data backfills. (You write these — none ship built-in.)
+-   **Operational tasks** — OAuth token refresh, integration health checks, one-off data backfills. (You write these.)
+-   **Built-in: `frigg-reencrypt-legacy-fields`** — rewrites field-level ciphertext from older releases (and, with AES keys, values under `DEPRECATED_AES_KEY_ID`) as AES-256-GCM under the current key. Opt-in: see [Built-in scripts](#built-in-scripts).
 
 > Admin scripts are a **high-privilege** surface. Every endpoint is protected by an admin API key (`x-frigg-admin-api-key`), scripts run in your private VPC subnets, and every execution is tracked in the `AdminScriptExecution` table. Never expose the admin API key to browsers or end users.
 
@@ -126,6 +127,7 @@ module.exports = { AttioHealingScript };
 | `commands.credentials`       | Credential commands (`findCredential`, `updateCredential`, …); secrets decrypted transparently.                               |
 | `commands.entities`          | Entity/module commands (`findEntityById`, `findEntitiesByUserId`, …).                                                          |
 | `commands.integrations`      | Integration reads (`findIntegrationById`, `listIntegrations({ type, status })`).                                               |
+| `commands.encryption`        | Field-level encryption maintenance (`listEncryptedModels()`, `reencryptLegacyFields({ model, after, limit, dryRun })`).        |
 | `instantiate(integrationId)` | Returns a hydrated integration instance for calling external APIs. Requires `config.requireIntegrationInstance: true`.         |
 | `queueScript(name, params?)` | Enqueue another script as a follow-up (tracked as a child of the current execution).                                           |
 | `queueScriptBatch(entries)`  | Enqueue many follow-up scripts at once.                                                                                        |
@@ -257,6 +259,47 @@ For small, bounded, fast work — or when you need the result in the response �
 -   **Fire-and-forget** — you don't get a child's result back; correlate via `parentExecutionId`.
 -   **At-least-once delivery** — a child may run more than once (SQS redrive on crash). **Make child scripts idempotent.**
 -   **No depth guard** — a script that queues itself fans out unbounded. Keep continuation targets terminal, or bound the chain yourself.
+
+---
+
+## Built-in scripts
+
+Built-in scripts ship with the package and are opt-in: add them to `adminScripts`
+like your own.
+
+### `frigg-reencrypt-legacy-fields`
+
+Rewrites field-level ciphertext that an older Frigg wrote (envelope v1,
+aes-256-ctr without an authentication tag) as envelope v2 (AES-256-GCM) under the
+current key. With AES keys it also rewrites values under `DEPRECATED_AES_KEY_ID`,
+which completes a key rotation. See
+[Field-level encryption](../core/database/encryption/README.md#re-encrypting-legacy-values).
+
+```javascript
+const { ReencryptLegacyFieldsScript } = require('@friggframework/admin-scripts');
+
+const Definition = {
+    // ...
+    adminScripts: [ReencryptLegacyFieldsScript],
+};
+```
+
+| Param             | Default                        | Description                                                     |
+| ----------------- | ------------------------------ | --------------------------------------------------------------- |
+| `dryRun`          | `false`                        | Count the values that need re-encryption; change nothing.       |
+| `models`          | every model with encrypted fields | Models to process, in order.                                 |
+| `after`           | `null`                         | Id to resume after, in the first model.                         |
+| `batchSize`       | `100`                          | Rows per page (1–500).                                          |
+| `maxBatches`      | `50`                           | Pages per execution before it queues a continuation.            |
+| `continueInQueue` | `true`                         | Queue a continuation for the remaining work (else return it).   |
+
+Run it with `dryRun: true` first. Each value is replaced only while it is still
+the ciphertext the script read, so the app's own writes always win and a
+redelivered message does no harm. The output gives `needingReencryption`,
+`reencrypted`, `changedConcurrently`, `failedCount`, the first 100 `failed`
+values (`{ model, id, path, reason }`), `modelErrors`, and `remaining` when a
+continuation is needed. When a dry run reports `needingReencryption: 0`, the old
+data is gone and you can remove the `DEPRECATED_AES_*` pair.
 
 ---
 

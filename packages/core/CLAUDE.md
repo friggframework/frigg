@@ -485,10 +485,13 @@ class MyWorker extends Worker {
 **Purpose**: Cryptor adapter for AWS KMS and AES encryption.
 
 **Key Class**: `Cryptor.js`
-- Envelope encryption pattern
-- AWS KMS integration
-- AES-256-GCM fallback
-- Key rotation support
+- Envelope encryption: one 32-byte data key per value, wrapped by AWS KMS or by `AES_KEY`
+- Writes envelope `v2:keyId:iv:ciphertext:tag:encryptedKey` (AES-256-GCM, 12-byte IV, 16-byte tag, header as AAD); `envelope.js` owns the format
+- Reads v1 (`keyId:iv:ciphertext:encryptedKey`, aes-256-ctr, no tag) for data written before v2; never writes it
+- `AES_KEY` parsing lives in `key-material.js`: 64 hex characters or base64 of 32 bytes (full), any other 32-character string (legacy, WARN `frigg.encrypt.legacy_aes_key`), anything else is an error
+- Key rotation: `DEPRECATED_AES_KEY_ID` / `DEPRECATED_AES_KEY`; `needsReencryption(value)` tells v1 and old-key values apart
+- New algorithm = new envelope version + one decrypt branch; markers `v3`+ are reserved and fail loudly on older code
+- Re-encryption: `ReencryptLegacyFieldsUseCase` + `encrypted-field-store-*` (compare-and-swap per field) behind `createEncryptionCommands()`; admin script `frigg-reencrypt-legacy-fields`
 
 **Usage**:
 
@@ -937,8 +940,9 @@ Use test doubles from `@friggframework/test` package for consistent mocking.
 ### Encryption
 
 - `KMS_KEY_ARN` - AWS KMS key ARN (production)
-- `AES_KEY_ID` - AES key ID (development)
-- `AES_KEY` - AES encryption key (development)
+- `AES_KEY_ID` - AES key ID (any stage)
+- `AES_KEY` - AES-256 key: `openssl rand -hex 32` (64 hex characters) or base64 of 32 bytes
+- `DEPRECATED_AES_KEY_ID` / `DEPRECATED_AES_KEY` - Previous AES key pair during a rotation
 - `STAGE` - Environment stage (dev, test, local bypass encryption)
 
 ### Optional

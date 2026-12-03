@@ -501,6 +501,14 @@ describe('FieldEncryptionService', () => {
             expect(service._isEncrypted(enc('data'))).toBe(true);
         });
 
+        it('should detect v2 (AES-256-GCM) envelopes', () => {
+            const b64 = (bytes) => require('crypto').randomBytes(bytes).toString('base64');
+            const v2 = ['v2', b64(12), b64(12), b64(24), b64(16), b64(60)].join(':');
+
+            expect(service._isEncrypted(v2)).toBe(true);
+            expect(service._shouldEncrypt(v2)).toBe(false);
+        });
+
         it('should reject non-encrypted formats', () => {
             expect(service._isEncrypted('plaintext')).toBe(false);
             expect(service._isEncrypted('one:two:three')).toBe(false);

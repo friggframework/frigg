@@ -280,11 +280,19 @@ STAGE=production
 
 # AES Encryption (valid for any environment)
 AES_KEY_ID=local-dev-key
-AES_KEY=your-32-char-key
+AES_KEY=$(openssl rand -hex 32)   # 256-bit key: 64 hex chars (or base64 of 32 bytes)
 STAGE=production                  # Can be used in production
+# Rotation: move the old pair to DEPRECATED_AES_KEY_ID / DEPRECATED_AES_KEY
 
 # Stages that bypass: dev, test, local
 ```
+
+**Ciphertext format** (`packages/core/encrypt/envelope.js`): new values are
+`v2:keyId:iv:ciphertext:tag:encryptedKey` (AES-256-GCM, 32-byte data key per
+value). v1 values (`keyId:iv:ciphertext:encryptedKey`, aes-256-ctr) still read,
+and the `frigg-reencrypt-legacy-fields` admin script rewrites them as v2. A
+legacy 32-character `AES_KEY` still works but has at most 128 bits of entropy:
+core logs a WARN and `frigg validate` warns.
 
 **Encrypted Fields** (defined in `encryption-schema-registry.js`):
 
