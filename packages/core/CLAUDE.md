@@ -487,11 +487,13 @@ class MyWorker extends Worker {
 **Key Class**: `Cryptor.js`
 - Envelope encryption: one 32-byte data key per value, wrapped by AWS KMS or by `AES_KEY`
 - Writes envelope `v2:keyId:iv:ciphertext:tag:encryptedKey` (AES-256-GCM, 12-byte IV, 16-byte tag, header as AAD); `envelope.js` owns the format
-- Reads v1 (`keyId:iv:ciphertext:encryptedKey`, aes-256-ctr, no tag) for data written before v2; never writes it
+- Reads v1 (`keyId:iv:ciphertext:encryptedKey`, aes-256-ctr, no tag) for data written before v2; writes it only while `FRIGG_ENCRYPTION_WRITE_VERSION=v1` (upgrade deploy)
 - `AES_KEY` parsing lives in `key-material.js`: 64 hex characters or base64 of 32 bytes (full), any other 32-character string (legacy, WARN `frigg.encrypt.legacy_aes_key`), anything else is an error
 - Key rotation: `DEPRECATED_AES_KEY_ID` / `DEPRECATED_AES_KEY`; `needsReencryption(value)` tells v1 and old-key values apart
 - New algorithm = new envelope version + one decrypt branch; markers `v3`+ are reserved and fail loudly on older code
-- Re-encryption: `ReencryptLegacyFieldsUseCase` + `encrypted-field-store-*` (compare-and-swap per field) behind `createEncryptionCommands()`; admin script `frigg-reencrypt-legacy-fields`
+- Re-encryption: `ReencryptLegacyFieldsUseCase` + `encrypted-field-store-*` (compare-and-swap per field) behind `createEncryptionCommands()`; admin script `frigg-reencrypt-legacy-fields`. Only an empty page ends a model (MongoDB caps a batch at 16 MB)
+- KMS mode: v2 data keys carry the encryption context `{"frigg:envelope": "v2"}`, v1 keys none; the data-key cache is keyed by version + wrapped key (no v2-to-v1 downgrade)
+- Upgrade of a running app: `FRIGG_ENCRYPTION_WRITE_VERSION=v1` for one deploy; `decrypt()` repairs v1-around-v2 values (bare or JSON string), WARN `frigg.encrypt.nested_envelope_repaired`
 
 **Usage**:
 
@@ -943,6 +945,7 @@ Use test doubles from `@friggframework/test` package for consistent mocking.
 - `AES_KEY_ID` - AES key ID (any stage)
 - `AES_KEY` - AES-256 key: `openssl rand -hex 32` (64 hex characters) or base64 of 32 bytes
 - `DEPRECATED_AES_KEY_ID` / `DEPRECATED_AES_KEY` - Previous AES key pair during a rotation
+- `FRIGG_ENCRYPTION_WRITE_VERSION` - `v1` only for the deploy that brings v2 into a running app (old functions read v1); unset = `v2`
 - `STAGE` - Environment stage (dev, test, local bypass encryption)
 
 ### Optional

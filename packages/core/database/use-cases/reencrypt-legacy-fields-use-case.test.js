@@ -127,7 +127,7 @@ describe('ReencryptLegacyFieldsUseCase', () => {
             reencrypted: 1,
             changedConcurrently: 0,
             failed: [],
-            next: null,
+            next: 1,
         });
     });
 
@@ -203,7 +203,35 @@ describe('ReencryptLegacyFieldsUseCase', () => {
         });
     });
 
-    it('pages by id: returns the last id while a page is full, null at the end', async () => {
+    it('does not stop at a short page: MongoDB caps one batch at 16 MB, so a page can be short before the end', async () => {
+        const tables = {
+            User: [1, 2, 3].map((id) => ({
+                id,
+                hashword: legacyV1('"x"', LEGACY_KEY, 'key-legacy'),
+            })),
+        };
+        const store = memoryStore(tables);
+        const fullScan = store.scan.bind(store);
+        // A store that returns one row per call, whatever the limit.
+        store.scan = async (model, paths, options) =>
+            (await fullScan(model, paths, options)).slice(0, 1);
+        const useCase = useCaseFor(store);
+
+        let after = null;
+        let reencrypted = 0;
+        let pages = 0;
+        do {
+            const page = await useCase.execute({ model: 'User', limit: 2, after });
+            reencrypted += page.reencrypted;
+            after = page.next;
+            pages += 1;
+        } while (after !== null && pages < 10);
+
+        expect(reencrypted).toBe(3);
+        expect(tables.User.every((row) => row.hashword.startsWith('v2:'))).toBe(true);
+    });
+
+    it('pages by id: returns the last id while a page has rows, null at the end', async () => {
         const tables = {
             User: [1, 2, 3].map((id) => ({
                 id,
@@ -219,12 +247,15 @@ describe('ReencryptLegacyFieldsUseCase', () => {
             after: first.next,
         });
 
-        expect(first).toMatchObject({ scanned: 2, reencrypted: 2, next: 2 });
-        expect(second).toMatchObject({
-            scanned: 1,
-            reencrypted: 1,
-            next: null,
+        const third = await useCase.execute({
+            model: 'User',
+            limit: 2,
+            after: second.next,
         });
+
+        expect(first).toMatchObject({ scanned: 2, reencrypted: 2, next: 2 });
+        expect(second).toMatchObject({ scanned: 1, reencrypted: 1, next: 3 });
+        expect(third).toMatchObject({ scanned: 0, reencrypted: 0, next: null });
     });
 
     it('does not overwrite a value that changed after it was read', async () => {

@@ -9,7 +9,8 @@ describe('createEncryptionCommands', () => {
         reencrypted: 1,
         changedConcurrently: 0,
         failed: [],
-        next: null,
+        // A page with rows returns its last id; only an empty page ends.
+        next: 1,
     };
     let cryptor;
     let encryptedFieldStore;

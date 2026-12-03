@@ -5,7 +5,7 @@
  * the current envelope version and key.
  *
  * Works on one page of one model per call, in id order, so a caller can run
- * it in bounded steps and resume from `next`. A value is replaced only if it
+ * it in bounded steps and resume from `next` (null after an empty page). A value is replaced only if it
  * is still the ciphertext that was read (compare-and-swap), so a concurrent
  * write by the app always wins.
  *
@@ -53,7 +53,9 @@ class ReencryptLegacyFieldsUseCase {
             reencrypted: 0,
             changedConcurrently: 0,
             failed: [],
-            next: rows.length === limit ? rows[rows.length - 1].id : null,
+            // Only an empty page ends the scan. A store can return fewer rows
+            // than `limit` before the end: MongoDB caps one batch at 16 MB.
+            next: rows.length > 0 ? rows[rows.length - 1].id : null,
         };
 
         for (const row of rows) {

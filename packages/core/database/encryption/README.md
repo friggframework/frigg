@@ -451,7 +451,7 @@ without guessing which format a value has (crypto-agility):
 | Version | Stored format | Cipher | Written |
 | --- | --- | --- | --- |
 | `v2` | `v2:keyId:iv:ciphertext:tag:encryptedKey` | AES-256-GCM, 12-byte IV, 16-byte tag | all new values |
-| v1 (no marker) | `keyId:iv:ciphertext:encryptedKey` | AES-256-CTR, no tag | before v2; read only |
+| v1 (no marker) | `keyId:iv:ciphertext:encryptedKey` | AES-256-CTR, no tag | before v2, and during an upgrade deploy with `FRIGG_ENCRYPTION_WRITE_VERSION=v1` |
 
 -   `v2` parts after the marker are base64. The header `v2:keyId` is
     authenticated as associated data: a changed ciphertext, IV, tag or key id
@@ -465,8 +465,14 @@ without guessing which format a value has (crypto-agility):
     fails the read ("Upgrade @friggframework/core") instead of taking the
     value for plaintext.
 
+-   In KMS mode, v2 data keys carry the KMS encryption context
+    `{"frigg:envelope": "v2"}`. KMS refuses to unwrap them without it, so a
+    v2 value cannot be rewritten as a v1 value (no tag) and still decrypt.
+    Grants or key policies that limit `kms:EncryptionContext*` must allow
+    this context.
+
 The format lives in `encrypt/envelope.js`; `Cryptor.decrypt()` reads every
-version it knows and `Cryptor.encrypt()` writes only the current one. A
+version it knows and `Cryptor.encrypt()` writes the current one. A
 future algorithm (for example a new KEM for the data key) is one more
 envelope version plus one decrypt branch.
 
@@ -476,6 +482,26 @@ envelope version plus one decrypt branch.
 -   Master key never leaves KMS
 -   Enables key rotation without re-encrypting all data
 -   Better performance at scale
+
+### Upgrading a running app to v2
+
+A core before v2 does not know the `v2` marker: it returns a v2 value as
+plaintext (a token that is really ciphertext), and a write-back stores it as
+v1 around v2. During a rolling deploy, old and new functions run at the same
+time. To upgrade an app that already has encrypted data:
+
+1. Set `FRIGG_ENCRYPTION_WRITE_VERSION=v1` and deploy the new core. New code
+   writes v1 values that old code reads. To pass the variable to the
+   functions, add `FRIGG_ENCRYPTION_WRITE_VERSION: true` to `environment` in
+   the app definition and set it in the deploy environment. (AES mode: this needs the legacy
+   32-character `AES_KEY`, the only key the old core can use. Rotate the key
+   after step 2.)
+2. Remove `FRIGG_ENCRYPTION_WRITE_VERSION` and deploy again. New values are v2.
+3. Run the [re-encryption script](#re-encrypting-legacy-values).
+
+If a value was already encrypted twice (v1 around v2), the new core reads the
+inner value, logs WARN `frigg.encrypt.nested_envelope_repaired`, and the
+re-encryption script rewrites it. A new app needs none of this.
 
 ### Rotating AES keys
 
@@ -516,6 +542,8 @@ curl -X POST https://<your-app>/admin/scripts/frigg-reencrypt-legacy-fields \
 The script walks every model with encrypted fields (or `params.models`) in id
 order, `batchSize` rows per page (default 100, at most 500), `maxBatches`
 pages per execution (default 50), and queues a continuation for the rest.
+Only an empty page ends a model (a MongoDB batch can be short before the end:
+the server caps one batch at 16 MB).
 For each value that needs it (v1, or in AES mode a key id other than
 `AES_KEY_ID`) it decrypts, encrypts as v2 under the current key, and replaces
 the stored value only if it is still the ciphertext it read, so a concurrent

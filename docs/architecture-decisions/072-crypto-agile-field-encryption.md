@@ -99,7 +99,43 @@ under a key id other than `AES_KEY_ID`. The layers:
 - Built-in admin script `frigg-reencrypt-legacy-fields` (opt-in): walks every
   model, follows the cursor, and queues a continuation.
 
-An app write between the read and the replace always wins.
+An app write between the read and the replace always wins. A page with rows
+returns its last id as `next`, and only an empty page ends a model: a page
+can be short before the end, because MongoDB caps one batch at 16 MB.
+
+### 5. Safe upgrade of a running app (review follow-up)
+
+A core before v2 does not know the v2 marker. Its `FieldEncryptionService`
+returns a v2 value as plaintext (a token that is really ciphertext), and a
+write-back stores it as v1 around v2. During a rolling deploy, old and new
+functions run at the same time, so this can happen without a rollback.
+
+- **Expand, then contract.** `FRIGG_ENCRYPTION_WRITE_VERSION=v1` makes the new
+  core write v1 values that the old core reads (KMS mode; AES mode only with
+  the legacy 32-character `AES_KEY`, which is the only key the old core can
+  use). Set it for the deploy that brings v2 into a running app. Remove it on
+  the next deploy, then run the re-encryption script. A new app does not need
+  it. Any other value is an error.
+- **Repair on read.** When a v1 value contains a v2 envelope (bare, or as a
+  JSON string, because `FieldEncryptionService` stores every value with
+  `JSON.stringify`), `Cryptor.decrypt()` decrypts the inner value and logs
+  WARN `frigg.encrypt.nested_envelope_repaired`. The re-encryption script
+  rewrites such values as plain v2. Only a complete v2 envelope (IV and tag
+  of the right size) counts, and a failed inner read fails loudly.
+
+### 6. KMS encryption context for v2 data keys (review follow-up)
+
+In KMS mode, v1 and v2 used the same unwrapped data key, and GCM encrypts the
+first block with counter `IV || 00000002`. So a person with write access to
+the database could rewrite a v2 value as a v1 value (AES-256-CTR, no tag) that
+decrypts to the same plaintext and can then be changed bit by bit.
+
+v2 data keys are now generated and unwrapped with the KMS encryption context
+`{"frigg:envelope": "v2"}`; v1 data keys have none. KMS refuses to unwrap a v2
+data key on the v1 path, so the rewritten value fails. The data-key cache is
+keyed by envelope version and wrapped key, so a cached v2 key cannot serve a
+v1 value. AES mode was not affected: its v1 and v2 data keys are wrapped in
+different ways.
 
 ## Consequences
 
@@ -116,13 +152,24 @@ An app write between the read and the replace always wins.
 - A v2 value is longer than a v1 value (marker, tag, and in AES mode a 60-byte
   wrapped DEK).
 - A release before this change cannot read v2 values. Do not roll back core
-  after v2 values are written.
+  after v2 values are written. For the upgrade deploy itself, use
+  `FRIGG_ENCRYPTION_WRITE_VERSION=v1` (section 5).
+- v2 values written by a build of this change from before the KMS context
+  (section 6) do not unwrap in KMS mode. This change was not released before
+  section 6 was added; a canary build that wrote KMS-mode v2 values needs
+  those values written again.
 - An app with a legacy `AES_KEY` must rotate to get 256-bit master-key
   strength. Values stay protected by the legacy key until rotation and
   re-encryption.
 
 ### Neutral
 
+- `getEnvelopeVersion()` takes any value shaped like `v2:` plus five base64
+  parts (50 characters or more), or `vN:` (N of 3 or more) plus base64
+  parts, for ciphertext, so that a damaged value fails instead of being
+  returned as data. A plaintext secret of that exact shape would be stored
+  unencrypted and fail its read. This is a deliberate trade-off; such
+  plaintext is very unlikely.
 - The read path still accepts plaintext in an encrypted field (this was so
   before). An attacker with write access to the database can replace a value
   with plaintext. Possible next steps: bind the AAD to the record (model, id,

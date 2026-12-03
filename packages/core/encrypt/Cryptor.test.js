@@ -655,4 +655,238 @@ describe('Cryptor', () => {
             });
         });
     });
+
+    describe('KMS encryption context (no v2-to-v1 downgrade)', () => {
+        const dataKey = Buffer.from('mock-plaintext-key-32-bytes-long');
+        const V2_CONTEXT = { 'frigg:envelope': 'v2' };
+
+        /**
+         * Behave like KMS: a data key generated with an encryption context
+         * unwraps only with the same context.
+         */
+        const stubContextAwareKms = () => {
+            let counter = 0;
+            const contexts = new Map();
+            kmsMock.on(GenerateDataKeyCommand).callsFake(async (input) => {
+                const blob = Buffer.from(`wrapped-key-${counter++}`);
+                contexts.set(blob.toString('base64'), JSON.stringify(input.EncryptionContext || {}));
+                return { KeyId: 'test-key-id', Plaintext: dataKey, CiphertextBlob: blob };
+            });
+            kmsMock.on(DecryptCommand).callsFake(async (input) => {
+                const expected = contexts.get(Buffer.from(input.CiphertextBlob).toString('base64'));
+                if (expected !== undefined && expected !== JSON.stringify(input.EncryptionContext || {})) {
+                    const error = new Error('InvalidCiphertextException');
+                    error.name = 'InvalidCiphertextException';
+                    throw error;
+                }
+                return { Plaintext: dataKey };
+            });
+        };
+
+        /** Rewrite a v2 envelope as a v1 envelope with the same keystream. */
+        const downgradeToV1 = (envelope) => {
+            const [, keyIdB64, ivB64, ciphertextB64, , encryptedKey] = envelope.split(':');
+            const counterBlock = Buffer.concat([
+                Buffer.from(ivB64, 'base64'),
+                Buffer.from([0, 0, 0, 2]),
+            ]);
+            return [
+                keyIdB64,
+                `${counterBlock.toString('hex')}:${Buffer.from(ciphertextB64, 'base64').toString('hex')}`,
+                encryptedKey,
+            ].join(':');
+        };
+
+        beforeEach(() => {
+            process.env.KMS_KEY_ARN = 'arn:aws:kms:us-east-1:123456789:key/test-key-id';
+            stubContextAwareKms();
+        });
+
+        it('generates v2 data keys with the v2 encryption context', async () => {
+            await new Cryptor({ shouldUseAws: true }).encrypt('secret');
+
+            expect(kmsMock.commandCalls(GenerateDataKeyCommand)[0].args[0].input.EncryptionContext).toEqual(V2_CONTEXT);
+        });
+
+        it('unwraps v2 data keys with the v2 encryption context', async () => {
+            const encrypted = buildV2Ciphertext('secret', dataKey, 'not-cached-key');
+
+            expect(await new Cryptor({ shouldUseAws: true }).decrypt(encrypted)).toBe('secret');
+            expect(kmsMock.commandCalls(DecryptCommand)[0].args[0].input.EncryptionContext).toEqual(V2_CONTEXT);
+        });
+
+        it('unwraps v1 data keys without an encryption context, as before', async () => {
+            await new Cryptor({ shouldUseAws: true }).decrypt(buildCiphertext('old', dataKey));
+
+            expect(kmsMock.commandCalls(DecryptCommand)[0].args[0].input).not.toHaveProperty('EncryptionContext');
+        });
+
+        it('(attack check) a v2 value rewritten as v1 has the same keystream', () => {
+            const [, ivAndCiphertext] = downgradeToV1(buildV2Ciphertext('account-balance:100', dataKey))
+                .match(/^[^:]+:([^:]+:[^:]+):[^:]+$/);
+            const [ivHex, ciphertextHex] = ivAndCiphertext.split(':');
+            const decipher = crypto.createDecipheriv('aes-256-ctr', dataKey, Buffer.from(ivHex, 'hex'));
+
+            expect(decipher.update(ciphertextHex, 'hex', 'utf8') + decipher.final('utf8')).toBe('account-balance:100');
+        });
+
+        it('refuses a v2 value rewritten as v1 (no tag), because KMS unwraps its data key only with the v2 context', async () => {
+            const cryptor = new Cryptor({ shouldUseAws: true });
+            const encrypted = await cryptor.encrypt('account-balance:100');
+
+            await expect(cryptor.decrypt(downgradeToV1(encrypted))).rejects.toThrow(/InvalidCiphertext/);
+        });
+
+        it('refuses the downgraded value even while the v2 data key is cached', async () => {
+            const cryptor = new Cryptor({ shouldUseAws: true });
+            const encrypted = await cryptor.encrypt('account-balance:100');
+            expect(await cryptor.decrypt(encrypted)).toBe('account-balance:100');
+
+            await expect(cryptor.decrypt(downgradeToV1(encrypted))).rejects.toThrow(/InvalidCiphertext/);
+        });
+    });
+
+    describe('FRIGG_ENCRYPTION_WRITE_VERSION (upgrade of a running app)', () => {
+        afterEach(() => {
+            delete process.env.FRIGG_ENCRYPTION_WRITE_VERSION;
+        });
+
+        describe('KMS mode', () => {
+            const dataKey = Buffer.from('mock-plaintext-key-32-bytes-long');
+
+            beforeEach(() => {
+                process.env.KMS_KEY_ARN = 'arn:aws:kms:us-east-1:123456789:key/test-key-id';
+                kmsMock.on(GenerateDataKeyCommand).resolves({
+                    KeyId: 'test-key-id',
+                    Plaintext: dataKey,
+                    CiphertextBlob: Buffer.from('mock-encrypted-key'),
+                });
+                kmsMock.on(DecryptCommand).resolves({ Plaintext: dataKey });
+            });
+
+            it('writes v2 by default', async () => {
+                expectV2Envelope(await new Cryptor({ shouldUseAws: true }).encrypt('x'));
+            });
+
+            it('writes a v1 envelope that the pre-v2 reader reads, when set to v1', async () => {
+                process.env.FRIGG_ENCRYPTION_WRITE_VERSION = 'v1';
+                const encrypted = await new Cryptor({ shouldUseAws: true }).encrypt('token-123');
+
+                const parts = encrypted.split(':');
+                expect(parts).toHaveLength(4);
+                expect(Buffer.from(parts[0], 'base64').toString()).toBe('test-key-id');
+                expect(Buffer.from(parts[3], 'base64').toString()).toBe('mock-encrypted-key');
+                // The pre-v2 reader: aes-256-ctr with the KMS plaintext.
+                const decipher = crypto.createDecipheriv('aes-256-ctr', dataKey, Buffer.from(parts[1], 'hex'));
+                expect(decipher.update(parts[2], 'hex', 'utf8') + decipher.final('utf8')).toBe('token-123');
+                // A v1 data key carries no encryption context.
+                expect(kmsMock.commandCalls(GenerateDataKeyCommand)[0].args[0].input).not.toHaveProperty('EncryptionContext');
+            });
+
+            it('still reads the v1 values it wrote, and flags them for re-encryption', async () => {
+                process.env.FRIGG_ENCRYPTION_WRITE_VERSION = 'v1';
+                const cryptor = new Cryptor({ shouldUseAws: true });
+                const encrypted = await cryptor.encrypt('token-123');
+
+                expect(await cryptor.decrypt(encrypted)).toBe('token-123');
+                expect(cryptor.needsReencryption(encrypted)).toBe(true);
+            });
+
+            it('refuses an unknown write version with a clear error', async () => {
+                process.env.FRIGG_ENCRYPTION_WRITE_VERSION = 'v9';
+                await expect(new Cryptor({ shouldUseAws: true }).encrypt('x')).rejects.toThrow(
+                    /FRIGG_ENCRYPTION_WRITE_VERSION must be v1 or v2/
+                );
+            });
+        });
+
+        describe('local AES mode', () => {
+            const LEGACY_KEY = 'test-aes-key-that-is-32-bytes!!!';
+
+            beforeEach(() => {
+                process.env.AES_KEY_ID = 'local-key-id';
+            });
+
+            it('writes a v1 envelope that the pre-v2 reader reads, with a legacy AES_KEY', async () => {
+                process.env.AES_KEY = LEGACY_KEY;
+                process.env.FRIGG_ENCRYPTION_WRITE_VERSION = 'v1';
+                const encrypted = await new Cryptor({ shouldUseAws: false }).encrypt('token-123');
+
+                const parts = encrypted.split(':');
+                expect(parts).toHaveLength(4);
+                // The pre-v2 reader: unwrap the data key with AES_KEY as a
+                // UTF-8 string, then use the data key as a UTF-8 string.
+                const legacyDecrypt = (text, key) => {
+                    const [ivHex, ctHex] = text.toString().split(':');
+                    const decipher = crypto.createDecipheriv('aes-256-ctr', key, Buffer.from(ivHex, 'hex'));
+                    return decipher.update(ctHex, 'hex', 'utf8') + decipher.final('utf8');
+                };
+                const dataKeyText = legacyDecrypt(Buffer.from(parts[3], 'base64'), LEGACY_KEY);
+                expect(Buffer.byteLength(dataKeyText)).toBe(32);
+                // More than the 128 bits of the old 32-hex-character data key.
+                expect(dataKeyText).not.toMatch(/^[0-9a-f]{32}$/);
+                expect(legacyDecrypt(`${parts[1]}:${parts[2]}`, dataKeyText)).toBe('token-123');
+            });
+
+            it('refuses v1 writes with a full-strength AES_KEY, which no pre-v2 reader can use', async () => {
+                process.env.AES_KEY = crypto.randomBytes(32).toString('hex');
+                process.env.FRIGG_ENCRYPTION_WRITE_VERSION = 'v1';
+
+                await expect(new Cryptor({ shouldUseAws: false }).encrypt('x')).rejects.toThrow(
+                    /legacy 32-character AES_KEY/
+                );
+            });
+        });
+    });
+
+    describe('repair of values a pre-v2 core encrypted twice', () => {
+        const dataKey = Buffer.from('mock-plaintext-key-32-bytes-long');
+
+        beforeEach(() => {
+            process.env.KMS_KEY_ARN = 'arn:aws:kms:us-east-1:123456789:key/test-key-id';
+            kmsMock.on(GenerateDataKeyCommand).resolves({
+                KeyId: 'test-key-id',
+                Plaintext: dataKey,
+                CiphertextBlob: Buffer.from('mock-encrypted-key'),
+            });
+            kmsMock.on(DecryptCommand).resolves({ Plaintext: dataKey });
+        });
+
+        it('reads v1(v2(x)) as x and logs the repair', async () => {
+            const cryptor = new Cryptor({ shouldUseAws: true });
+            const inner = await cryptor.encrypt('refresh-token-abc');
+            // A pre-v2 core read `inner` as plaintext and encrypted it again.
+            const nested = buildCiphertext(inner, dataKey);
+
+            expect(await cryptor.decrypt(nested)).toBe('refresh-token-abc');
+            expect(cryptor.needsReencryption(nested)).toBe(true);
+            expect(sink.records.some((r) => r.eventName === 'frigg.encrypt.nested_envelope_repaired')).toBe(true);
+        });
+
+        it('reads v1(JSON(v2(x))) as x: FieldEncryptionService stores every value as JSON', async () => {
+            const cryptor = new Cryptor({ shouldUseAws: true });
+            const inner = await cryptor.encrypt(JSON.stringify('refresh-token-abc'));
+            // A pre-v2 FieldEncryptionService read `inner` as plaintext,
+            // then wrote it back with JSON.stringify and encrypt.
+            const nested = buildCiphertext(JSON.stringify(inner), dataKey);
+
+            expect(await cryptor.decrypt(nested)).toBe(JSON.stringify('refresh-token-abc'));
+        });
+
+        it('returns a v1 plaintext that only looks like the start of an envelope unchanged', async () => {
+            const cryptor = new Cryptor({ shouldUseAws: true });
+            const plaintext = 'v2:not:really:an:envelope:value-that-is-long-enough-1234567890';
+
+            expect(await cryptor.decrypt(buildCiphertext(plaintext, dataKey))).toBe(plaintext);
+        });
+
+        it('fails loudly when the inner envelope cannot be decrypted', async () => {
+            const cryptor = new Cryptor({ shouldUseAws: true });
+            const inner = tamper(await cryptor.encrypt('refresh-token-abc'), V2.TAG);
+
+            await expect(cryptor.decrypt(buildCiphertext(inner, dataKey))).rejects.toThrow(
+                /failed authentication/
+            );
+        });
+    });
 });

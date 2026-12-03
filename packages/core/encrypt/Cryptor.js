@@ -15,8 +15,18 @@
  *
  * Crypto-agility: the version marker names the algorithms. decrypt() reads
  * every version it knows (v1 aes-256-ctr values written before v2 included);
- * encrypt() writes only the current one. needsReencryption() tells a
- * migration which stored values to rewrite.
+ * encrypt() writes the current one. needsReencryption() tells a migration
+ * which stored values to rewrite.
+ *
+ * Upgrade of a running app: a core before v2 reads a v2 value as plaintext.
+ * For the deploy that brings v2 into an app with old functions still
+ * running, set FRIGG_ENCRYPTION_WRITE_VERSION=v1 so new code writes what old
+ * code reads; remove it on the next deploy. decrypt() also repairs a value
+ * that old code already encrypted twice (v1 around v2).
+ *
+ * KMS mode binds v2 data keys to the encryption context
+ * {"frigg:envelope": "v2"}, so a v2 value cannot be rewritten as a v1 value
+ * (which has no authentication tag) and still decrypt.
  *
  * Benefits:
  * - Reduces KMS API calls (unique DEK per operation)
@@ -33,6 +43,7 @@ const {
 const aes = require('./aes');
 const { parseAesKey, KEY_BYTES } = require('./key-material');
 const {
+    CURRENT_ENVELOPE_VERSION,
     getEnvelopeVersion,
     parseEnvelope,
     formatEnvelope,
@@ -47,6 +58,29 @@ const DATA_KEY_CACHE_MAX_ENTRIES = 10000;
 
 const toBase64 = (value) => Buffer.from(value).toString('base64');
 
+/** KMS encryption context of v2 data keys. v1 data keys have none. */
+const KMS_CONTEXT = { v2: { 'frigg:envelope': 'v2' } };
+
+const WRITE_VERSIONS = ['v1', 'v2'];
+
+/** The envelope version encrypt() writes: v2, or v1 during an upgrade. */
+function getWriteVersion() {
+    const value = process.env.FRIGG_ENCRYPTION_WRITE_VERSION;
+    if (value === undefined || value === '') {
+        return CURRENT_ENVELOPE_VERSION;
+    }
+    if (!WRITE_VERSIONS.includes(value)) {
+        throw new Error(
+            `FRIGG_ENCRYPTION_WRITE_VERSION must be v1 or v2 (got "${value}")`
+        );
+    }
+    return value;
+}
+
+/** v1 value: keyId:ivHex:ciphertextHex:encryptedKey (aes-256-ctr). */
+const formatV1 = ({ keyIdB64, text, dataKey, encryptedKey }) =>
+    `${keyIdB64}:${aes.encryptCtr(text, dataKey)}:${encryptedKey}`;
+
 function createKmsDataKeys() {
     let client = null;
     const cache = new Map();
@@ -56,40 +90,50 @@ function createKmsDataKeys() {
         return client;
     };
 
-    const remember = (encryptedKeyB64, promise) => {
-        cache.delete(encryptedKeyB64);
+    // Keyed by envelope version and wrapped key: a v2 data key must never
+    // serve a v1 value (that would skip the KMS context check).
+    const cacheKey = (version, encryptedKeyB64) =>
+        `${version}:${encryptedKeyB64}`;
+
+    const remember = (key, promise) => {
+        cache.delete(key);
         if (cache.size >= DATA_KEY_CACHE_MAX_ENTRIES) {
             cache.delete(cache.keys().next().value);
         }
-        cache.set(encryptedKeyB64, {
+        cache.set(key, {
             promise,
             expiresAt: Date.now() + DATA_KEY_TTL_MS,
         });
     };
 
-    const lookup = (encryptedKeyB64) => {
-        const entry = cache.get(encryptedKeyB64);
+    const lookup = (key) => {
+        const entry = cache.get(key);
         if (!entry) {
             return undefined;
         }
-        cache.delete(encryptedKeyB64);
+        cache.delete(key);
         if (entry.expiresAt <= Date.now()) {
             return undefined;
         }
-        cache.set(encryptedKeyB64, entry);
+        cache.set(key, entry);
         return entry.promise;
     };
 
     return {
-        async generate() {
+        async generate(version = CURRENT_ENVELOPE_VERSION) {
+            const context = KMS_CONTEXT[version];
             const dataKey = await getClient().send(
                 new GenerateDataKeyCommand({
                     KeyId: process.env.KMS_KEY_ARN,
                     KeySpec: 'AES_256',
+                    ...(context && { EncryptionContext: context }),
                 })
             );
             const encryptedKey = toBase64(dataKey.CiphertextBlob);
-            remember(encryptedKey, Promise.resolve(dataKey.Plaintext));
+            remember(
+                cacheKey(version, encryptedKey),
+                Promise.resolve(dataKey.Plaintext)
+            );
             return {
                 keyIdB64: toBase64(dataKey.KeyId),
                 encryptedKey,
@@ -97,25 +141,28 @@ function createKmsDataKeys() {
             };
         },
 
-        /** The same KMS-wrapped data key serves v1 and v2 envelopes. */
-        async decrypt({ keyId, encryptedKey: encryptedKeyB64 }) {
-            const cached = lookup(encryptedKeyB64);
+        /** v2 data keys unwrap only with the v2 context, v1 keys without. */
+        async decrypt({ version, keyId, encryptedKey: encryptedKeyB64 }) {
+            const key = cacheKey(version, encryptedKeyB64);
+            const cached = lookup(key);
             if (cached) {
                 return cached;
             }
 
+            const context = KMS_CONTEXT[version];
             const pending = getClient()
                 .send(
                     new DecryptCommand({
                         KeyId: keyId,
                         CiphertextBlob: Buffer.from(encryptedKeyB64, 'base64'),
+                        ...(context && { EncryptionContext: context }),
                     })
                 )
                 .then((dataKey) => dataKey.Plaintext);
-            remember(encryptedKeyB64, pending);
+            remember(key, pending);
             pending.catch(() => {
-                if (cache.get(encryptedKeyB64)?.promise === pending) {
-                    cache.delete(encryptedKeyB64);
+                if (cache.get(key)?.promise === pending) {
+                    cache.delete(key);
                 }
             });
             return pending;
@@ -148,7 +195,7 @@ function createLocalDataKeys() {
                 }
             );
         }
-        return { keyId: AES_KEY_ID, key };
+        return { keyId: AES_KEY_ID, key, strength };
     };
 
     // Parsed on use, so a bad DEPRECATED_AES_KEY only fails reads of the
@@ -167,9 +214,25 @@ function createLocalDataKeys() {
     };
 
     return {
-        async generate() {
-            const { keyId, key } = currentKey();
+        async generate(version = CURRENT_ENVELOPE_VERSION) {
+            const { keyId, key, strength } = currentKey();
             const keyIdB64 = toBase64(keyId);
+            if (version === 'v1') {
+                if (strength !== 'legacy') {
+                    throw new Error(
+                        'FRIGG_ENCRYPTION_WRITE_VERSION=v1 needs the legacy 32-character AES_KEY: a core before v2 cannot use a full-strength key. Remove FRIGG_ENCRYPTION_WRITE_VERSION, or keep the legacy key until every function runs the new core.'
+                    );
+                }
+                // The pre-v2 reader uses the data key as a 32-character UTF-8
+                // string. 24 random bytes in base64 give 32 characters and
+                // 192 bits (the old 32 hex characters gave 128).
+                const dataKey = crypto.randomBytes(24).toString('base64');
+                return {
+                    keyIdB64,
+                    encryptedKey: toBase64(aes.encryptCtr(dataKey, key)),
+                    plaintext: dataKey,
+                };
+            }
             const dataKey = crypto.randomBytes(KEY_BYTES);
             return {
                 keyIdB64,
@@ -196,6 +259,43 @@ function createLocalDataKeys() {
     };
 }
 
+/** A complete v2 envelope: right marker, part count, IV and tag sizes. */
+function isStrictV2Envelope(value) {
+    if (getEnvelopeVersion(value) !== 'v2') {
+        return false;
+    }
+    try {
+        parseEnvelope(value);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * The v2 envelope inside the plaintext of a v1 value, or null. It is bare
+ * (Cryptor used directly) or a JSON string: FieldEncryptionService stores
+ * every value with JSON.stringify, strings included.
+ */
+function nestedV2Envelope(plaintext) {
+    if (isStrictV2Envelope(plaintext)) {
+        return plaintext;
+    }
+    if (
+        typeof plaintext === 'string' &&
+        plaintext.startsWith('"v2:') &&
+        plaintext.endsWith('"')
+    ) {
+        try {
+            const parsed = JSON.parse(plaintext);
+            return isStrictV2Envelope(parsed) ? parsed : null;
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
 const kmsDataKeys = createKmsDataKeys();
 const localDataKeys = createLocalDataKeys();
 
@@ -207,11 +307,21 @@ class Cryptor {
 
     /**
      * @param {string} text
-     * @returns {Promise<string>} a v2 envelope
+     * @returns {Promise<string>} a v2 envelope (a v1 envelope while
+     *   FRIGG_ENCRYPTION_WRITE_VERSION=v1)
      */
     async encrypt(text) {
+        const version = getWriteVersion();
         const { keyIdB64, encryptedKey, plaintext } =
-            await this.dataKeys.generate();
+            await this.dataKeys.generate(version);
+        if (version === 'v1') {
+            return formatV1({
+                keyIdB64,
+                text,
+                dataKey: this.shouldUseAws ? Buffer.from(plaintext) : plaintext,
+                encryptedKey,
+            });
+        }
         const { iv, ciphertext, tag } = aes.encryptGcm(
             text,
             Buffer.from(plaintext),
@@ -228,6 +338,22 @@ class Cryptor {
      */
     async decrypt(text) {
         const envelope = parseEnvelope(text);
+        const plaintext = await this._decryptEnvelope(envelope);
+        const inner =
+            envelope.version === 'v1' ? nestedV2Envelope(plaintext) : null;
+        if (inner) {
+            // A core before v2 read a v2 value as plaintext and encrypted it
+            // again. Read the inner value; re-encryption rewrites the field.
+            log.warn('Read a v2 value that an older core encrypted again', {
+                eventName: 'frigg.encrypt.nested_envelope_repaired',
+                hint: 'Run the frigg-reencrypt-legacy-fields admin script to rewrite such values.',
+            });
+            return this._decryptEnvelope(parseEnvelope(inner));
+        }
+        return plaintext;
+    }
+
+    async _decryptEnvelope(envelope) {
         const dataKey = await this.dataKeys.decrypt(envelope);
         if (envelope.version === 'v1') {
             return aes.decryptCtr(envelope.encryptedText, dataKey);
