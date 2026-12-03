@@ -102,6 +102,40 @@ describe('bootstrapAdminScripts', () => {
         });
     });
 
+    it('registers the built-in scripts when admin.includeBuiltinScripts is set', () => {
+        loadAppDefinition.mockReturnValue({
+            adminScripts: [TestScript],
+            admin: { includeBuiltinScripts: true },
+        });
+
+        const { scriptFactory } = bootstrapAdminScripts();
+
+        expect(scriptFactory.has('test-script')).toBe(true);
+        expect(scriptFactory.has('refresh-oauth-tokens')).toBe(true);
+    });
+
+    it('does not register the built-in scripts by default', () => {
+        loadAppDefinition.mockReturnValue({ adminScripts: [TestScript] });
+
+        const { scriptFactory } = bootstrapAdminScripts();
+
+        expect(scriptFactory.has('refresh-oauth-tokens')).toBe(false);
+    });
+
+    it('keeps an app script whose name matches a built-in script', () => {
+        class AppRefresh extends AdminScriptBase {
+            static Definition = { name: 'refresh-oauth-tokens', version: '9.9.9', description: 'app' };
+        }
+        loadAppDefinition.mockReturnValue({
+            adminScripts: [AppRefresh],
+            admin: { includeBuiltinScripts: true },
+        });
+
+        const { scriptFactory } = bootstrapAdminScripts();
+
+        expect(scriptFactory.get('refresh-oauth-tokens')).toBe(AppRefresh);
+    });
+
     it('tolerates an app definition with no adminScripts', () => {
         loadAppDefinition.mockReturnValue({});
 

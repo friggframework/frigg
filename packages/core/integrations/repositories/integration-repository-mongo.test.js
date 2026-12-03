@@ -391,3 +391,55 @@ describe('IntegrationRepositoryMongo.appendRateLimitMessage', () => {
         ).rejects.toThrow('validation');
     });
 });
+
+describe('IntegrationRepositoryMongo.findIntegrations', () => {
+    const row = (id, type, status = 'ENABLED') => ({
+        id,
+        userId: 'u1',
+        config: { type },
+        version: '0.0.0',
+        status,
+        messages: {},
+        createdAt: new Date(0),
+        entities: [{ id: `e-${id}` }],
+    });
+
+    function makeFindRepo(rows) {
+        const repo = new IntegrationRepositoryMongo();
+        repo.prisma = { integration: { findMany: jest.fn(async () => rows) } };
+        return repo;
+    }
+
+    // Prisma's MongoDB connector has no JSON path filter: a where on
+    // config.type throws a validation error.
+    it('does not send a JSON path filter to Prisma', async () => {
+        const repo = makeFindRepo([]);
+
+        await repo.findIntegrations({ type: 'hubspot', status: 'ENABLED' });
+
+        const { where } = repo.prisma.integration.findMany.mock.calls[0][0];
+        expect(where).toEqual({ status: 'ENABLED' });
+    });
+
+    it('keeps only the integrations of the requested type', async () => {
+        const repo = makeFindRepo([
+            row('i1', 'hubspot'),
+            row('i2', 'other'),
+            row('i3', 'hubspot'),
+            { ...row('i4', 'hubspot'), config: null },
+        ]);
+
+        const found = await repo.findIntegrations({ type: 'hubspot' });
+
+        expect(found.map(({ id }) => id)).toEqual(['i1', 'i3']);
+        expect(found[0]).toMatchObject({ entitiesIds: ['e-i1'], config: { type: 'hubspot' } });
+    });
+
+    it('returns every integration when no type is given', async () => {
+        const repo = makeFindRepo([row('i1', 'hubspot'), row('i2', 'other')]);
+
+        const found = await repo.findIntegrations({});
+
+        expect(found).toHaveLength(2);
+    });
+});

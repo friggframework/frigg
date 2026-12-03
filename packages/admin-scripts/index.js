@@ -21,6 +21,12 @@ const {
     createReportRunner,
 } = require('./src/application/report-runner');
 
+// Built-in scripts
+const {
+    BUILTIN_SCRIPTS,
+    RefreshOAuthTokensScript,
+} = require('./src/builtin-scripts');
+
 // Infrastructure
 const {
     validateAdminApiKey,
@@ -60,6 +66,10 @@ module.exports = {
     createScriptRunner,
     ReportRunner,
     createReportRunner,
+
+    // Built-in scripts
+    BUILTIN_SCRIPTS,
+    RefreshOAuthTokensScript,
 
     // Infrastructure layer
     validateAdminApiKey,

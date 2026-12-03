@@ -226,6 +226,35 @@ Scheduling requires `admin.enableScheduling: true` in the app definition (so the
 
 ---
 
+## Built-in scripts
+
+Set `admin.includeBuiltinScripts: true` in the app definition to register the scripts that ship with Frigg. A script of the app with the same name replaces the built-in one.
+
+### `refresh-oauth-tokens`
+
+Refreshes the OAuth2 access token of every module that opts in to proactive refresh (`static refreshBeforeExpiryMs` > 0 on its API class, see the API module reference), for every `ENABLED` integration. It refreshes each credential once, even when several integrations share it, and runs 5 refreshes at a time. Modules that do not opt in are never refreshed. This is important for providers whose refresh token is single-use.
+
+Input (all optional):
+
+| Field | Type | Effect |
+|---|---|---|
+| `dryRun` | boolean | Count the work and refresh nothing |
+| `type` | string | Only integrations of this type |
+| `moduleKey` | string | Only the module with this key |
+
+Output: `{ dryRun, integrations, credentials, refreshed, dead, skipped, failed }`. `dead` counts refreshes the provider rejected (the credential is marked invalid, as a 401 does). `failed` counts other errors by status code (and `load` for an integration that did not load).
+
+Run it on a schedule shorter than the access token lifetime, for example every 25 minutes for 30-minute tokens:
+
+```bash
+curl -X PUT https://<your-app>/admin/scripts/refresh-oauth-tokens/schedule \
+  -H "x-frigg-admin-api-key: $ADMIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "enabled": true, "cronExpression": "cron(0/25 * * * ? *)", "timezone": "UTC" }'
+```
+
+---
+
 ## Script chaining
 
 A script can enqueue follow-up scripts via `queueScript()` / `queueScriptBatch()`. Each continuation runs **asynchronously** in the executor Lambda (trigger `QUEUE`) with its `parentExecutionId` set to the queuing execution, so you can trace the lineage (and query children by `parentExecutionId`).

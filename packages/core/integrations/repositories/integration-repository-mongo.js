@@ -66,10 +66,9 @@ class IntegrationRepositoryMongo extends IntegrationRepositoryInterface {
      * @returns {Promise<Array>} Array of integration objects (possibly empty)
      */
     async findIntegrations({ type, status } = {}) {
+        // Prisma's MongoDB connector has no JSON path filter, so a where on
+        // config.type throws. The type is filtered after the read.
         const where = {};
-        if (type) {
-            where.config = { path: ['type'], equals: type };
-        }
         if (status) {
             where.status = status;
         }
@@ -81,7 +80,9 @@ class IntegrationRepositoryMongo extends IntegrationRepositoryInterface {
             },
         });
 
-        return integrations.map((integration) => ({
+        return integrations
+            .filter((integration) => !type || integration.config?.type === type)
+            .map((integration) => ({
             id: integration.id,
             entitiesIds: integration.entities.map((e) => e.id),
             userId: integration.userId,

@@ -32,6 +32,11 @@ describe('app-definition schema: admin scripts and reports', () => {
         ).toBe(true);
     });
 
+    it('accepts the built-in scripts option', () => {
+        expect(validate({ admin: { includeBuiltinScripts: true } }).valid).toBe(true);
+        expect(validate({ admin: { includeBuiltinScripts: 'yes' } }).valid).toBe(false);
+    });
+
     it('rejects unknown or mistyped admin options', () => {
         expect(validate({ admin: { scheduling: true } }).valid).toBe(false);
         expect(validate({ admin: { enableScheduling: 'yes' } }).valid).toBe(false);

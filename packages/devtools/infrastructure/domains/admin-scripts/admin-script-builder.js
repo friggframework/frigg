@@ -33,7 +33,9 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             appDefinition.reports.length > 0;
         const hasBuiltinReports =
             appDefinition.admin?.includeBuiltinReports === true;
-        return hasScripts || hasReports || hasBuiltinReports;
+        const hasBuiltinScripts =
+            appDefinition.admin?.includeBuiltinScripts === true;
+        return hasScripts || hasReports || hasBuiltinReports || hasBuiltinScripts;
     }
 
     getDependencies() {
@@ -83,6 +85,10 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             : [];
         const hasReports =
             reports.length > 0 || adminConfig.includeBuiltinReports === true;
+        // The built-in scripts (registered at runtime by the admin-scripts
+        // bootstrap) need the same queue, executor and routes as app scripts.
+        const hasScripts =
+            adminScripts.length > 0 || adminConfig.includeBuiltinScripts === true;
 
         // Only non-JSON report output is stored in S3, so provision the bucket
         // only for that. Built-in reports emit JSON, so they don't trigger it.
@@ -99,7 +105,7 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             iamStatements: [],
         };
 
-        if (adminScripts.length > 0) {
+        if (hasScripts) {
             console.log(`  Processing ${adminScripts.length} scripts...`);
             this.createAdminScriptQueue(result, appDefinition);
             this.createScriptExecutorFunction(appDefinition, result, usePrismaLayer);
@@ -109,6 +115,9 @@ class AdminScriptBuilder extends InfrastructureBuilder {
                 const name = script.Definition?.name || 'unknown';
                 console.log(`    ✓ Registered script: ${name}`);
             });
+            if (adminConfig.includeBuiltinScripts) {
+                console.log('    ✓ Built-in scripts enabled');
+            }
         }
 
         if (hasReports) {
@@ -127,12 +136,9 @@ class AdminScriptBuilder extends InfrastructureBuilder {
             }
         }
 
-        if (
-            adminConfig.enableScheduling &&
-            (adminScripts.length > 0 || hasReports)
-        ) {
+        if (adminConfig.enableScheduling && (hasScripts || hasReports)) {
             this.createSchedulerResources(appDefinition, result, {
-                scriptsPresent: adminScripts.length > 0,
+                scriptsPresent: hasScripts,
                 hasReports,
             });
         }
