@@ -477,6 +477,12 @@ class Api extends OAuth2Requester {
 - A failed proactive refresh does not fail the request. The request goes out
   with the current token, the 401 path stays the fallback, and no proactive
   refresh runs for 60 s.
+- If the new token also expires inside the window (no `expires_in`, or a
+  lifetime shorter than the window), the requester logs a warning and waits
+  60 s before the next proactive refresh. Keep the window shorter than the
+  token lifetime.
+- A call to `tokenUri` itself never starts a proactive refresh, and the
+  `client_credentials` grant is left out.
 - A constructor param `refreshBeforeExpiryMs` overrides the class value. `0`
   turns it off.
 - Opt in only when the provider's refresh token survives a refresh (HubSpot,

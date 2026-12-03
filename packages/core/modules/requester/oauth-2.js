@@ -142,17 +142,26 @@ class OAuth2Requester extends Requester {
      * string from the credential store. An unknown or unreadable expiry
      * returns false: the 401 path handles that token.
      *
+     * Only for a grant with a refresh token. The client_credentials grant is
+     * left out: getTokenFromClientCredentials() reports any failure,
+     * a 503 too, as invalid auth, which would disable a working credential.
+     *
      * @returns {boolean}
      */
     _isTokenExpiringSoon() {
         if (!this.refreshBeforeExpiryMs) return false;
         if (!this.accessTokenExpire) return false;
-        if (this.grant_type !== 'client_credentials' && !this.refresh_token) {
-            return false;
-        }
+        if (this.grant_type === 'client_credentials') return false;
+        if (!this.refresh_token) return false;
         const expiresAt = new Date(this.accessTokenExpire).getTime();
         if (Number.isNaN(expiresAt)) return false;
         return expiresAt - Date.now() <= this.refreshBeforeExpiryMs;
+    }
+
+    /** True when the URL, without its query, is `tokenUri`. */
+    _isTokenRequest(url) {
+        if (!this.tokenUri || typeof url !== 'string') return false;
+        return url.split('?')[0] === String(this.tokenUri).split('?')[0];
     }
 
     /**

@@ -257,7 +257,7 @@ class Requester extends Delegate {
         }
 
         if (attempt === 0) {
-            await this._refreshIfExpiringSoon();
+            await this._refreshIfExpiringSoon(url);
         }
 
         options.headers = await this.addAuthHeaders(options.headers);
@@ -789,11 +789,18 @@ class Requester extends Delegate {
      * A failure here does not fail the request. The request goes out with
      * the current token, and the 401 path stays the fallback. After a
      * failure, no proactive refresh runs for PROACTIVE_REFRESH_COOLDOWN_MS.
+     * The same cooldown applies after a refresh whose new token still
+     * expires inside the window (no `expires_in`, or a lifetime shorter
+     * than the window). Without it, every request would refresh.
      * Concurrent callers share one refresh through _refreshAuthOnce().
+     *
+     * @param {string} url - The request URL. A call to the token endpoint
+     *   itself never starts a proactive refresh.
      */
-    async _refreshIfExpiringSoon() {
+    async _refreshIfExpiringSoon(url) {
         if (this._isInsideRefreshFlow()) return;
         if (Date.now() < this._proactiveRefreshNotBefore) return;
+        if (this._isTokenRequest(url)) return;
         if (!this._isTokenExpiringSoon()) return;
 
         const tokenBefore = this.access_token;
@@ -810,7 +817,19 @@ class Requester extends Delegate {
                 }
             );
         }
-        if (refreshed) return;
+        if (refreshed) {
+            if (this._isTokenExpiringSoon()) {
+                this.logger.warn(
+                    'The refreshed token expires inside the proactive refresh window',
+                    {
+                        eventName: `${this.logger.name}.proactive_refresh_window_too_long`,
+                    }
+                );
+                this._proactiveRefreshNotBefore =
+                    Date.now() + PROACTIVE_REFRESH_COOLDOWN_MS;
+            }
+            return;
+        }
 
         this._proactiveRefreshNotBefore =
             Date.now() + PROACTIVE_REFRESH_COOLDOWN_MS;
@@ -831,6 +850,18 @@ class Requester extends Delegate {
      * @returns {boolean}
      */
     _isTokenExpiringSoon() {
+        return false;
+    }
+
+    /**
+     * Hook: true when the URL is this requester's token endpoint. A token
+     * request (code exchange, client credentials) must not first refresh
+     * the old token.
+     *
+     * @param {string} _url
+     * @returns {boolean}
+     */
+    _isTokenRequest(_url) {
         return false;
     }
 

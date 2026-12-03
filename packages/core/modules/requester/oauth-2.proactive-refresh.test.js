@@ -268,6 +268,81 @@ describe('OAuth2Requester proactive refresh', () => {
         );
     });
 
+    it('does not refresh before every request when the token response has no expires_in', async () => {
+        const { fetch, upstream } = makeFetch({
+            tokenResponse: (up) => {
+                up.validAccessToken = `access-new-${up.tokenCalls}`;
+                return jsonResponse(200, {
+                    access_token: up.validAccessToken,
+                });
+            },
+        });
+        const { requester } = makeRequester({
+            RequesterClass: OptedInRequester,
+            fetch,
+            accessTokenExpire: inMinutes(1),
+        });
+
+        for (let i = 0; i < 5; i++) await requester._get({ url: API_URL });
+
+        expect(upstream.tokenCalls).toBe(1);
+        expect(upstream.apiCalls).toHaveLength(5);
+    });
+
+    it('does not refresh before every request when the new token also expires inside the window', async () => {
+        const { fetch, upstream } = makeFetch({
+            tokenResponse: (up) => {
+                up.validAccessToken = `access-new-${up.tokenCalls}`;
+                return jsonResponse(200, {
+                    access_token: up.validAccessToken,
+                    expires_in: 120,
+                });
+            },
+        });
+        const { requester } = makeRequester({
+            RequesterClass: OptedInRequester,
+            fetch,
+            accessTokenExpire: inMinutes(1),
+        });
+
+        for (let i = 0; i < 5; i++) await requester._get({ url: API_URL });
+
+        expect(upstream.tokenCalls).toBe(1);
+    });
+
+    it('is off for the client_credentials grant', async () => {
+        const { fetch, upstream } = makeFetch();
+        const { requester } = makeRequester({
+            RequesterClass: OptedInRequester,
+            fetch,
+            grant_type: 'client_credentials',
+            refresh_token: null,
+            accessTokenExpire: inMinutes(1),
+        });
+
+        await requester._get({ url: API_URL });
+
+        expect(upstream.tokenCalls).toBe(0);
+        expect(upstream.apiCalls).toEqual(['Bearer access-old']);
+    });
+
+    it('does not refresh before a call to the token endpoint itself', async () => {
+        const { fetch, upstream } = makeFetch();
+        const { requester } = makeRequester({
+            RequesterClass: OptedInRequester,
+            fetch,
+            accessTokenExpire: inMinutes(1),
+            redirect_uri: 'https://app.example.com/callback',
+        });
+
+        await requester.getTokenFromCode('the-code');
+
+        // Only the code exchange. No refresh of the old token before it.
+        expect(upstream.tokenCalls).toBe(1);
+        const body = String(fetch.mock.calls[0][1].body);
+        expect(body).toContain('grant_type=authorization_code');
+    });
+
     describe('when the refresh fails', () => {
         const failingTokenEndpoint = (status) => () =>
             jsonResponse(status, { error: 'unavailable' });
@@ -309,7 +384,7 @@ describe('OAuth2Requester proactive refresh', () => {
             expect(upstream.apiCalls).toHaveLength(3);
         });
 
-        it('keeps the 401 path when the provider rejects the grant', async () => {
+        it('marks the credential invalid and fails the request when the provider rejects the grant', async () => {
             const { fetch, upstream } = makeFetch({
                 tokenResponse: failingTokenEndpoint(400),
             });
