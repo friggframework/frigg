@@ -52,6 +52,7 @@ async function generateIamCommand(options = {}) {
         console.log(`   ${summary.features.kms ? '✅' : '❌'} KMS encryption`);
         console.log(`   ${summary.features.ssm ? '✅' : '❌'} SSM Parameter Store`);
         console.log(`   ${summary.features.websockets ? '✅' : '❌'} WebSocket support`);
+        console.log(`   ${summary.features.cloudFront ? '✅' : '❌'} CloudFront edge (post-quantum TLS)`);
 
         // Generate the CloudFormation template
         console.log('\\n🏗️  Generating IAM CloudFormation template...');

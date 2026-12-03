@@ -148,6 +148,7 @@ class BuilderOrchestrator {
             layers: {},
             plugins: [],
             custom: {},
+            outputs: {},
             vpcConfig: null,
         };
 
@@ -202,6 +203,11 @@ class BuilderOrchestrator {
             }
             if (result.custom) {
                 Object.assign(merged.custom, result.custom);
+            }
+
+            // Merge CloudFormation stack outputs
+            if (result.outputs) {
+                Object.assign(merged.outputs, result.outputs);
             }
 
             // Capture VPC config (from VpcBuilder)
