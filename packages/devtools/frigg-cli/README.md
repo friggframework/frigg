@@ -473,6 +473,45 @@ Next steps:
 
 ---
 
+### Post-Quantum TLS Check
+
+#### `frigg tls-check <endpoint...> [options]`
+
+Checks whether each endpoint accepts hybrid post-quantum TLS key exchange
+(`X25519MLKEM768`, ML-KEM-768 with X25519). The command offers only that
+group, over TLS 1.3. Use it on your deployed API, on the CloudFront URL of
+the `cloudFront` option, on AWS endpoints, or on partner APIs.
+
+**Usage:**
+```bash
+frigg tls-check https://abc123.execute-api.us-east-1.amazonaws.com
+frigg tls-check https://d111111abcdef8.cloudfront.net kms.us-east-1.amazonaws.com
+frigg tls-check api.example.com:8443 --timeout 5000 --json
+```
+
+**Options:**
+- `-t, --timeout <ms>` - Handshake timeout (default: 10000)
+- `--json` - Print the result as JSON
+
+**Results:**
+- `accepted` - The endpoint supports hybrid post-quantum key exchange. A
+  certificate warning can show (TLS 1.3 checks the certificate after the key
+  exchange).
+- `refused` - The endpoint gives clients classical key exchange only (or has
+  no TLS 1.3).
+- `unreachable` - No connection or no handshake within the timeout.
+- `unsupported-client` - The local Node.js cannot offer the group. Use
+  Node.js 22.20 or later, or Node.js 24 (OpenSSL 3.5).
+
+**Exit codes:** 0 all endpoints accept, 1 one or more do not, 2 the local
+Node.js cannot offer the group.
+
+The check connects directly and does not use `HTTPS_PROXY`. Behind a proxy
+that intercepts TLS, it measures the proxy. See
+[Post-Quantum Readiness](../../../docs/reference/post-quantum-readiness.md).
+
+---
+
 ### New Infrastructure Health Commands
 
 #### `frigg doctor [options]`
