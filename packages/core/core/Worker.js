@@ -168,7 +168,8 @@ class Worker {
     // The RATE_LIMITED event of ADR-049 section 3. The same object is meant to
     // become the input of the ADR-047 orchestrator's reducer.
     _rateLimitedEvent(record, body, error, delivery) {
-        const { deferrals, firstDeferredAt } = readDeferral(body);
+        const { deferrals, pacedDeferrals, firstDeferredAt } =
+            readDeferral(body);
         return {
             retryAt: validDate(error.retryAt) ?? undefined,
             waitMs: error.waitMs,
@@ -180,6 +181,7 @@ class Worker {
                 messageId: record.messageId,
                 receiveCount: delivery.receiveCount,
                 deferrals,
+                pacedDeferrals: pacedDeferrals ?? 0,
                 deferredMs: firstDeferredAt
                     ? Date.now() - Date.parse(firstDeferredAt)
                     : 0,
@@ -231,11 +233,12 @@ class Worker {
             : jitteredRetryAt(
                   earliest,
                   Math.max(0, earliest.getTime() - now),
-                  limits,
+                  { ...limits, now },
                   this._random
               );
         const counters = nextDeferral(body, now, record.messageId, {
             preempted: error.preempted === true,
+            maxPacedDeferrals: limits.maxPacedDeferrals,
         });
         const deferral = {
             record,
@@ -439,8 +442,8 @@ class Worker {
 
     async _clearDeferredState(record, body, delivery) {
         const redelivered = delivery.receiveCount > 1;
-        const { deferrals, deferralId } = readDeferral(body);
-        if (deferrals === 0 && !redelivered) return;
+        const { deferrals, pacedDeferrals, deferralId } = readDeferral(body);
+        if (deferrals === 0 && !pacedDeferrals && !redelivered) return;
         await this._clearWait(body, deferralId ?? record.messageId);
     }
 

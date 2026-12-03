@@ -41,6 +41,7 @@ const ENV_KEYS = [
     MAX_DEFERRALS_ENV,
     MAX_DEFERRED_MS_ENV,
     RATE_LIMIT_PROBE_MS_ENV,
+    'FRIGG_QUEUE_MAX_PACED_DEFERRALS',
 ];
 
 function rateLimited(waitMs, { reason = 'burst', module = 'hubspot' } = {}) {
@@ -287,13 +288,11 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
         });
 
         it('takes a schedule that exists already as scheduled', async () => {
-            schedulerMock
-                .on(CreateScheduleCommand)
-                .rejects(
-                    Object.assign(new Error('exists'), {
-                        name: 'ConflictException',
-                    })
-                );
+            schedulerMock.on(CreateScheduleCommand).rejects(
+                Object.assign(new Error('exists'), {
+                    name: 'ConflictException',
+                })
+            );
             worker._run.mockRejectedValue(rateLimited(20 * MINUTE));
 
             const result = await run();
@@ -458,6 +457,45 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             });
         });
 
+        it('keeps a wait inside the SQS delay range in that range', async () => {
+            worker._run.mockRejectedValue(rateLimited(800 * SECOND));
+            await run();
+            // 0.5 * min(800 s, 5 min) would give 950 s: past the 900 s delay.
+            // The spread stops at 900 s: 800 s + 0.5 * 100 s.
+            expect(sent()[0].DelaySeconds).toBe(850);
+            expect(visibility()).toEqual([]);
+        });
+
+        it('counts a deferral that sent no call after FRIGG_QUEUE_MAX_PACED_DEFERRALS of them', async () => {
+            process.env.FRIGG_QUEUE_MAX_PACED_DEFERRALS = '3';
+            const error = rateLimited(2 * SECOND);
+            error.paced = true;
+            error.preempted = true;
+            worker._run.mockRejectedValue(error);
+            const body = deferredBody(1);
+            body._frigg.pacedDeferrals = 3;
+
+            await run(sqsRecord({ body: JSON.stringify(body) }));
+
+            expect(sentBody()._frigg).toMatchObject({
+                deferrals: 2,
+                pacedDeferrals: 3,
+            });
+        });
+
+        it('clears the wait of a message that only the pacer deferred', async () => {
+            worker.clearRateLimitWait = jest.fn().mockResolvedValue(undefined);
+            worker._run.mockResolvedValue(undefined);
+            const body = deferredBody(0);
+            body._frigg.pacedDeferrals = 2;
+
+            await run(sqsRecord({ body: JSON.stringify(body) }));
+
+            expect(worker.clearRateLimitWait).toHaveBeenCalledWith(body, {
+                deferralId: 'msg-1',
+            });
+        });
+
         it('still applies the time cap to a deferral that sent no call', async () => {
             const error = rateLimited(2 * SECOND);
             error.paced = true;
@@ -600,7 +638,11 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             new RateLimitError({
                 resource: 'https://api.example.com/v1/items',
                 response: { status: 429, bodyUsed: true },
-                hint: { waitMs: 60 * SECOND, reason: 'daily', source: 'header' },
+                hint: {
+                    waitMs: 60 * SECOND,
+                    reason: 'daily',
+                    source: 'header',
+                },
                 waitMs: 60 * SECOND,
                 module: 'hubspot',
                 scopeKey: 'hubspot:entity:9',
@@ -626,6 +668,7 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
                     messageId: 'msg-1',
                     receiveCount: 2,
                     deferrals: 0,
+                    pacedDeferrals: 0,
                     deferredMs: 0,
                 },
             });
@@ -637,14 +680,13 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
 
             await run(deferredRecord(2, firstDeferredAt));
 
-            expect(worker.decideRateLimited.mock.calls[0][0].delivery).toEqual(
-                {
-                    messageId: 'msg-1',
-                    receiveCount: 1,
-                    deferrals: 2,
-                    deferredMs: 10 * MINUTE,
-                }
-            );
+            expect(worker.decideRateLimited.mock.calls[0][0].delivery).toEqual({
+                messageId: 'msg-1',
+                receiveCount: 1,
+                deferrals: 2,
+                pacedDeferrals: 0,
+                deferredMs: 10 * MINUTE,
+            });
         });
 
         it('leaves retryAt and waitMs undefined when the time is unknown', async () => {
@@ -1189,7 +1231,10 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
                 {
                     body: BODY,
                     error: expect.any(RateLimitError),
-                    limit: { retryAt: new Date(NOW + 20 * MINUTE), capped: false },
+                    limit: {
+                        retryAt: new Date(NOW + 20 * MINUTE),
+                        capped: false,
+                    },
                 },
             ]);
         });
@@ -1222,9 +1267,7 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             process.env[MAX_DEFERRALS_ENV] = '2';
             worker._run.mockRejectedValue(rateLimited(60 * SECOND));
 
-            await run(
-                deferredRecord(2, new Date(NOW - MINUTE).toISOString())
-            );
+            await run(deferredRecord(2, new Date(NOW - MINUTE).toISOString()));
 
             expect(messageCalls()[0].limit).toEqual({
                 retryAt: new Date(NOW + 60 * SECOND),

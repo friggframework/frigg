@@ -20,6 +20,11 @@ const RATE_LIMIT_PROBE_MS_ENV = 'FRIGG_QUEUE_RATE_LIMIT_PROBE_MS';
 // second (a thundering herd).
 const DEFERRAL_JITTER_MAX_MS = 5 * 60 * 1000;
 const DEFERRAL_JITTER_MAX_MS_ENV = 'FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS';
+// A pacer deferral (no call sent) does not use the deferral count, up to this
+// number. Past it, each one counts: a key that never gets free must not hold
+// a message for the full time cap with no end.
+const MAX_PACED_DEFERRALS = 100;
+const MAX_PACED_DEFERRALS_ENV = 'FRIGG_QUEUE_MAX_PACED_DEFERRALS';
 
 const readDeferralLimits = (env = process.env) => ({
     maxDeferrals: toPositiveInteger(env[MAX_DEFERRALS_ENV]) ?? MAX_DEFERRALS,
@@ -28,6 +33,8 @@ const readDeferralLimits = (env = process.env) => ({
     probeMs:
         toPositiveInteger(env[RATE_LIMIT_PROBE_MS_ENV]) ?? RATE_LIMIT_PROBE_MS,
     jitterMaxMs: readJitterMaxMs(env),
+    maxPacedDeferrals:
+        toPositiveInteger(env[MAX_PACED_DEFERRALS_ENV]) ?? MAX_PACED_DEFERRALS,
 });
 
 function readJitterMaxMs(env) {
@@ -39,15 +46,26 @@ function readJitterMaxMs(env) {
 /**
  * @param {Date} retryAt the earliest time the provider allows
  * @param {number} waitMs the wait until retryAt
+ * @param {Object} limits
+ * @param {number} limits.jitterMaxMs
+ * @param {number} [limits.now] when retryAt is in the SQS delay range from
+ *   `now`, the result stays in it: the jitter must not move a short wait to
+ *   the scheduler or to the visibility timeout.
  * @returns {Date} retryAt plus a random part of min(waitMs, jitterMaxMs)
  */
 const jitteredRetryAt = (
     retryAt,
     waitMs,
-    { jitterMaxMs },
+    { jitterMaxMs, now },
     random = Math.random
 ) => {
-    const spread = Math.min(Math.max(0, waitMs), jitterMaxMs);
+    let spread = Math.min(Math.max(0, waitMs), jitterMaxMs);
+    if (Number.isFinite(now)) {
+        const delayEnd = now + MAX_DELAY_SECONDS * 1000;
+        if (retryAt.getTime() <= delayEnd) {
+            spread = Math.min(spread, delayEnd - retryAt.getTime());
+        }
+    }
     return new Date(retryAt.getTime() + Math.floor(random() * spread));
 };
 
@@ -81,18 +99,21 @@ const readDeferral = (body) => {
 /**
  * A deferral by the pacer (`preempted`: no call was sent) does not count
  * against maxDeferrals. The key was known to be busy, so the message did not
- * fail. The time cap still applies to it.
+ * fail. The time cap still applies to it. After `maxPacedDeferrals` of them,
+ * a pacer deferral counts as a normal one.
  */
 const nextDeferral = (
     body,
     now = Date.now(),
     messageId,
-    { preempted = false } = {}
+    { preempted = false, maxPacedDeferrals = MAX_PACED_DEFERRALS } = {}
 ) => {
     const current = readDeferral(body);
-    const paced = (current.pacedDeferrals ?? 0) + (preempted ? 1 : 0);
+    const pacedBefore = current.pacedDeferrals ?? 0;
+    const free = preempted && pacedBefore < maxPacedDeferrals;
+    const paced = pacedBefore + (free ? 1 : 0);
     return {
-        deferrals: current.deferrals + (preempted ? 0 : 1),
+        deferrals: current.deferrals + (free ? 0 : 1),
         ...(paced > 0 && { pacedDeferrals: paced }),
         firstDeferredAt: current.firstDeferredAt ?? new Date(now).toISOString(),
         deferralId: current.deferralId ?? messageId,
@@ -115,6 +136,8 @@ module.exports = {
     DEFERRAL_JITTER_MAX_MS_ENV,
     MAX_DEFERRALS,
     MAX_DEFERRALS_ENV,
+    MAX_PACED_DEFERRALS,
+    MAX_PACED_DEFERRALS_ENV,
     MAX_DEFERRED_MS,
     MAX_DEFERRED_MS_ENV,
     MAX_DEFERRED_VISIBILITY_SECONDS,

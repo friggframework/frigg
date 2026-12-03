@@ -261,4 +261,69 @@ describe('Requester pacing (ADR-049 section 6)', () => {
 
         expect(fetch).toHaveBeenCalledTimes(2);
     });
+    it("blocks the key for the provider's wait, not for minRetryAfterMs", async () => {
+        class SlowRetryApi extends IetfApi {
+            static rateLimit = {
+                scope: 'credential',
+                minRetryAfterMs: 120_000,
+            };
+        }
+        const fetch = jest
+            .fn()
+            .mockResolvedValueOnce(response(429, { 'retry-after': '2' }))
+            .mockResolvedValue(response(200));
+
+        const error = await inQueueWorker(() =>
+            make(fetch, SlowRetryApi)._get({ url })
+        ).catch((e) => e);
+        // The 429 message itself waits at least minRetryAfterMs.
+        expect(error.waitMs).toBeGreaterThanOrEqual(120_000);
+
+        // The key is blocked for the 2 s of Retry-After only.
+        const gate = await pacer.acquire({
+            scopeKey: 'acme:credential:c1',
+            policy: SlowRetryApi.rateLimit,
+        });
+        expect(gate.granted).toBe(false);
+        expect(gate.waitMs).toBeLessThanOrEqual(2_000);
+    });
+
+    it('does not read the headers of a token response inside a refresh', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+        const requester = make(fetch);
+        jest.spyOn(requester, '_isInsideRefreshFlow').mockReturnValue(true);
+        await inQueueWorker(() => requester._get({ url }));
+        requester._isInsideRefreshFlow.mockRestore();
+
+        await inQueueWorker(() => requester._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("counts a call the pacer did not send with status 'paced'", async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+        const count = jest.fn();
+        const telemetry = {
+            count,
+            span: (_name, fn) => fn({ setAttributes() {}, setAttribute() {} }),
+        };
+        const requester = make(fetch);
+        requester.telemetry = telemetry;
+
+        await inQueueWorker(() => requester._request(url, { method: 'GET' }));
+        await inQueueWorker(() =>
+            requester._request(url, { method: 'GET' })
+        ).catch(() => {});
+
+        const statuses = count.mock.calls
+            .filter(([name]) => name === 'frigg.apimodule.requests')
+            .map(([, , labels]) => labels.status);
+        expect(statuses).toEqual(['ok', 'paced']);
+    });
 });

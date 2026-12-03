@@ -2,6 +2,7 @@ const {
     RateLimitPacer,
     TokenBucket,
     getRateLimitPacer,
+    hashRateLimitScope,
     intervalFromPolicyHeader,
     maxPacingWaitMs,
     pacingEnabled,
@@ -63,11 +64,11 @@ describe('RateLimitPacer', () => {
             expect(intervalFromPolicyHeader(ietfHeaders(9))).toBe(100);
         });
 
-        it('takes the slowest of several policies', () => {
+        it('takes the policy with the shortest window (the burst rate)', () => {
             const headers = new Map([
-                ['ratelimit-policy', '"s"; q=10; w=1, "h"; q=1000; w=3600'],
+                ['ratelimit-policy', '"h"; q=1000; w=3600, "s"; q=10; w=1'],
             ]);
-            expect(intervalFromPolicyHeader(headers)).toBe(3_600);
+            expect(intervalFromPolicyHeader(headers)).toBe(100);
         });
 
         it('returns undefined without the header', () => {
@@ -456,6 +457,185 @@ describe('RateLimitPacer', () => {
                 await pacer.acquire({ scopeKey: KEY, policy: shared })
             ).toEqual({ granted: true, waitMs: 0 });
             expect(pacer.logger.warn).toHaveBeenCalled();
+        });
+    });
+    describe('review fixes', () => {
+        it('caps a spread without a known rate at the deferral jitter maximum', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({
+                now,
+                random: () => 0.5,
+                env: { FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS: '60000' },
+            });
+            const notBefore = new Date(now() + 26 * 3_600_000);
+            const retryAt = await pacer.reserveRetry({
+                scopeKey: KEY,
+                notBefore,
+                waitMs: 26 * 3_600_000,
+            });
+            expect(retryAt.getTime() - notBefore.getTime()).toBe(30_000);
+        });
+
+        it('caps a block at FRIGG_RATE_LIMIT_MAX_BLOCK_MS', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({
+                now,
+                env: { FRIGG_RATE_LIMIT_MAX_BLOCK_MS: '60000' },
+            });
+            await pacer.block({
+                scopeKey: KEY,
+                until: new Date(now() + 366 * 24 * 3_600_000),
+            });
+            expect(await pacer.acquire({ scopeKey: KEY })).toMatchObject({
+                granted: false,
+                waitMs: 60_000,
+            });
+        });
+
+        it('caps a block at 15 minutes by default', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({ now, env: {} });
+            await pacer.block({
+                scopeKey: KEY,
+                until: new Date(now() + 24 * 3_600_000),
+            });
+            expect((await pacer.acquire({ scopeKey: KEY })).waitMs).toBe(
+                15 * 60_000
+            );
+        });
+
+        it('ends a block when a 2xx says requests remain', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({ now, env: {} });
+            await pacer.observe({
+                scopeKey: KEY,
+                headers: ietfHeaders(0),
+                status: 200,
+            });
+            expect((await pacer.acquire({ scopeKey: KEY })).granted).toBe(
+                false
+            );
+
+            await pacer.observe({
+                scopeKey: KEY,
+                headers: ietfHeaders(5),
+                status: 200,
+            });
+            expect(await pacer.acquire({ scopeKey: KEY })).toEqual({
+                granted: true,
+                waitMs: 0,
+            });
+        });
+
+        it('keeps a block when an error response says requests remain', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({ now, env: {} });
+            await pacer.block({
+                scopeKey: KEY,
+                until: new Date(now() + 5_000),
+            });
+            await pacer.observe({
+                scopeKey: KEY,
+                headers: ietfHeaders(5),
+                status: 503,
+            });
+            expect((await pacer.acquire({ scopeKey: KEY })).granted).toBe(
+                false
+            );
+        });
+
+        it('spaces retry slots by the window with the shortest period', () => {
+            const pacer = new RateLimitPacer({ env: {} });
+            expect(
+                pacer.intervalMs({
+                    scopeKey: KEY,
+                    policy: {
+                        windows: [
+                            { limit: 1_000, perMs: 3_600_000 },
+                            { limit: 10, perMs: 1_000 },
+                        ],
+                    },
+                })
+            ).toBe(100);
+        });
+
+        it('logs and counts a store failure with the default logger names', async () => {
+            const logger = { warn: jest.fn() };
+            const telemetry = { count: jest.fn() };
+            const pacer = new RateLimitPacer({
+                sharedStore: {
+                    read: jest.fn().mockRejectedValue(new Error('db down')),
+                },
+                logger,
+                telemetry,
+                env: {},
+            });
+            await pacer.acquire({ scopeKey: KEY, policy: { shared: true } });
+            expect(logger.warn).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.objectContaining({
+                    eventName: 'frigg.rate_limit.shared_state_failed',
+                    operation: 'read',
+                })
+            );
+            expect(telemetry.count).toHaveBeenCalledWith(
+                'frigg.rate_limit.shared_state_failures',
+                1,
+                { operation: 'read' }
+            );
+        });
+
+        it('uses the frigg.rate_limit logger when none is given', () => {
+            expect(new RateLimitPacer().logger.name).toBe('frigg.rate_limit');
+        });
+
+        it('fails open when the store is slower than FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS', async () => {
+            const logger = { warn: jest.fn() };
+            const pacer = new RateLimitPacer({
+                sharedStore: { read: () => new Promise(() => {}) },
+                logger,
+                telemetry: { count: jest.fn() },
+                env: { FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS: '20' },
+            });
+            expect(
+                await pacer.acquire({ scopeKey: KEY, policy: { shared: true } })
+            ).toEqual({ granted: true, waitMs: 0 });
+            expect(logger.warn.mock.calls[0][1].error.name).toBe(
+                'StoreTimeoutError'
+            );
+        });
+
+        it('keeps honouring a shared block it read while the store is paused', async () => {
+            const now = clock();
+            const store = new RateLimitStateRepositoryMemory();
+            await store.block(KEY, new Date(now() + 10_000));
+            const read = jest.spyOn(store, 'read');
+            const pacer = new RateLimitPacer({
+                now,
+                sharedStore: store,
+                logger: { warn: jest.fn() },
+                telemetry: { count: jest.fn() },
+                env: {},
+            });
+            const policy = { shared: true };
+            await pacer.acquire({ scopeKey: KEY, policy });
+            read.mockRejectedValue(new Error('db down'));
+            now.advance(2_000);
+            await pacer.acquire({ scopeKey: KEY, policy });
+
+            now.advance(1_000);
+            expect(
+                await pacer.acquire({ scopeKey: KEY, policy })
+            ).toMatchObject({ granted: false, waitMs: 7_000 });
+        });
+
+        it('makes a short one-way scope id from an API key', () => {
+            const id = hashRateLimitScope('sk_live_secret');
+            expect(id).toMatch(/^[0-9a-f]{32}$/);
+            expect(id).toBe(hashRateLimitScope('sk_live_secret'));
+            expect(id).not.toBe(hashRateLimitScope('sk_live_other'));
+            expect(hashRateLimitScope(undefined)).toBeUndefined();
+            expect(hashRateLimitScope('')).toBeUndefined();
         });
     });
 });

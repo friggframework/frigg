@@ -2,79 +2,25 @@ const {
     RateLimitStateRepositoryMemory,
 } = require('./rate-limit-state-repository-memory');
 const {
-    RateLimitStateRepositoryPrisma,
-} = require('./rate-limit-state-repository-prisma');
+    RateLimitStateRepositoryMongo,
+} = require('./rate-limit-state-repository-mongo');
 const {
-    RateLimitStateRepositoryDocumentDB,
-} = require('./rate-limit-state-repository-documentdb');
+    RateLimitStateRepositoryPostgres,
+} = require('./rate-limit-state-repository-postgres');
 const {
     createRateLimitStateRepository,
 } = require('./rate-limit-state-repository-factory');
 
+// The parallel behaviour of the database adapters is tested against real
+// databases in rate-limit-state-repository.db.test.js.
+
 const KEY = 'acme:credential:c1';
 const at = (ms) => new Date(ms);
 
-/** A Prisma model double with the query shapes the repository sends. */
-function fakePrismaModel() {
-    const rows = new Map();
-    const matches = (row, where) =>
-        Object.entries(where).every(([field, cond]) => {
-            if (field === 'OR') return cond.some((c) => matches(row, c));
-            const value = row[field];
-            if (cond && typeof cond === 'object' && 'lt' in cond) {
-                return value !== null && value < cond.lt;
-            }
-            if (cond instanceof Date)
-                return value?.getTime() === cond.getTime();
-            return value === cond;
-        });
-    const conflict = () =>
-        Object.assign(new Error('unique'), { code: 'P2002' });
-    return {
-        rows,
-        findUnique: jest.fn(
-            async ({ where }) => rows.get(where.scopeKey) ?? null
-        ),
-        create: jest.fn(async ({ data }) => {
-            if (rows.has(data.scopeKey)) throw conflict();
-            rows.set(data.scopeKey, { ...data });
-            return { ...data };
-        }),
-        updateMany: jest.fn(async ({ where, data }) => {
-            let count = 0;
-            for (const row of rows.values()) {
-                if (matches(row, where)) {
-                    Object.assign(row, data);
-                    count++;
-                }
-            }
-            return { count };
-        }),
-        upsert: jest.fn(async ({ where, create, update }) => {
-            const row = rows.get(where.scopeKey);
-            if (!row) {
-                rows.set(create.scopeKey, { ...create });
-                return { ...create };
-            }
-            row.slotCount += update.slotCount.increment;
-            return { ...row };
-        }),
-    };
-}
-
-describe.each([
-    ['memory', () => new RateLimitStateRepositoryMemory()],
-    [
-        'prisma',
-        () =>
-            new RateLimitStateRepositoryPrisma({
-                prisma: { rateLimitScope: fakePrismaModel() },
-            }),
-    ],
-])('rate-limit state (%s)', (_name, make) => {
+describe('RateLimitStateRepositoryMemory', () => {
     let repo;
     beforeEach(() => {
-        repo = make();
+        repo = new RateLimitStateRepositoryMemory();
     });
 
     it('reads nothing for an unknown key', async () => {
@@ -124,78 +70,25 @@ describe.each([
         ).toEqual(at(90_100));
     });
 
-    it('keeps the block and the slots apart', async () => {
-        await repo.reserveSlot(KEY, { notBefore: at(10_000), intervalMs: 100 });
-        await repo.block(KEY, at(20_000));
-        expect(await repo.read(KEY)).toEqual({ blockedUntil: at(20_000) });
+    it('rounds a fractional interval up to whole milliseconds', async () => {
+        const options = { notBefore: at(0), intervalMs: 1000 / 3 };
+        await repo.reserveSlot(KEY, options);
+        expect(await repo.reserveSlot(KEY, options)).toEqual(at(334));
     });
 });
 
-describe('RateLimitStateRepositoryPrisma', () => {
-    it('settles a parallel first insert of a block', async () => {
-        const model = fakePrismaModel();
-        const repo = new RateLimitStateRepositoryPrisma({
-            prisma: { rateLimitScope: model },
-        });
-        // Another writer creates the row between the update and the create.
-        model.updateMany.mockImplementationOnce(async () => {
-            model.rows.set(KEY, {
-                scopeKey: KEY,
-                blockedUntil: null,
-                slotEpoch: null,
-                slotCount: 0,
-            });
-            return { count: 0 };
-        });
-
-        await repo.block(KEY, at(5_000));
-
-        expect(await repo.read(KEY)).toEqual({ blockedUntil: at(5_000) });
-    });
-
-    it('retries the upsert after a unique conflict', async () => {
-        const model = fakePrismaModel();
-        const repo = new RateLimitStateRepositoryPrisma({
-            prisma: { rateLimitScope: model },
-        });
-        model.upsert.mockRejectedValueOnce(
-            Object.assign(new Error('unique'), { code: 'P2002' })
-        );
-        expect(
-            await repo.reserveSlot(KEY, {
-                notBefore: at(1_000),
-                intervalMs: 100,
-            })
-        ).toEqual(at(1_000));
-    });
-
-    it('rethrows other errors', async () => {
-        const model = fakePrismaModel();
-        model.upsert.mockRejectedValue(new Error('down'));
-        const repo = new RateLimitStateRepositoryPrisma({
-            prisma: { rateLimitScope: model },
-        });
-        await expect(
-            repo.reserveSlot(KEY, { notBefore: at(1_000), intervalMs: 100 })
-        ).rejects.toThrow('down');
-    });
-});
-
-describe('RateLimitStateRepositoryDocumentDB', () => {
+describe('RateLimitStateRepositoryMongo', () => {
     function repoWith(handler) {
         const prisma = { $runCommandRaw: jest.fn(handler) };
-        return {
-            repo: new RateLimitStateRepositoryDocumentDB({ prisma }),
-            prisma,
-        };
+        return { repo: new RateLimitStateRepositoryMongo({ prisma }), prisma };
     }
 
-    it('reads an extended-JSON date', async () => {
-        const { repo } = repoWith(async () => ({
+    it('reads an extended-JSON date by _id', async () => {
+        const { repo, prisma } = repoWith(async () => ({
             cursor: {
                 firstBatch: [
                     {
-                        scopeKey: KEY,
+                        _id: KEY,
                         blockedUntil: { $date: '2026-12-02T23:00:00.000Z' },
                     },
                 ],
@@ -204,78 +97,103 @@ describe('RateLimitStateRepositoryDocumentDB', () => {
         expect(await repo.read(KEY)).toEqual({
             blockedUntil: new Date('2026-12-02T23:00:00.000Z'),
         });
+        expect(prisma.$runCommandRaw.mock.calls[0][0].filter).toEqual({
+            _id: KEY,
+        });
     });
 
-    it('takes a slot with one findAndModify', async () => {
+    it('advances a sequence that is still ahead with one findAndModify', async () => {
         const { repo, prisma } = repoWith(async () => ({
-            value: {
-                scopeKey: KEY,
-                slotEpoch: { $date: at(10_000).toISOString() },
-                slotCount: 3,
-            },
+            value: { _id: KEY, nextSlotMs: 10_300 },
         }));
         expect(
             await repo.reserveSlot(KEY, {
                 notBefore: at(10_000),
                 intervalMs: 100,
             })
-        ).toEqual(at(10_200));
-        expect(prisma.$runCommandRaw).toHaveBeenCalledWith(
-            expect.objectContaining({
-                findAndModify: 'RateLimitScope',
-                query: { scopeKey: KEY },
-                upsert: true,
-                new: true,
-            })
-        );
+        ).toEqual(at(10_300));
+        expect(prisma.$runCommandRaw).toHaveBeenCalledTimes(1);
+        expect(prisma.$runCommandRaw.mock.calls[0][0]).toMatchObject({
+            findAndModify: 'RateLimitScope',
+            query: { _id: KEY, nextSlotMs: { $gte: 10_000 } },
+            update: { $inc: { nextSlotMs: 100 } },
+            new: false,
+        });
     });
 
-    it('restarts a stale sequence with a conditional update', async () => {
-        const commands = [];
-        const { repo } = repoWith(async (command) => {
-            commands.push(command);
-            if (command.findAndModify) {
-                return {
-                    value: {
-                        slotEpoch: { $date: at(1_000).toISOString() },
-                        slotCount: 2,
-                    },
-                };
-            }
-            return { n: 1, nModified: 1 };
-        });
+    it('restarts a stale or missing sequence at notBefore', async () => {
+        const { repo, prisma } = repoWith(async (command) =>
+            command.upsert ? { value: null } : { value: null }
+        );
         expect(
             await repo.reserveSlot(KEY, {
                 notBefore: at(50_000),
                 intervalMs: 100,
             })
         ).toEqual(at(50_000));
-        expect(commands[1].updates[0].q).toMatchObject({
-            scopeKey: KEY,
-            slotCount: 2,
+        expect(prisma.$runCommandRaw.mock.calls[1][0]).toMatchObject({
+            upsert: true,
+            update: { $set: { nextSlotMs: 50_100 } },
         });
     });
 
-    it('writes a block as an upsert, then a conditional set', async () => {
-        const commands = [];
+    it('takes the next slot when another worker restarted the sequence first', async () => {
+        let calls = 0;
         const { repo } = repoWith(async (command) => {
-            commands.push(command);
-            return { n: 1 };
+            calls += 1;
+            if (calls === 1) return { value: null };
+            if (calls === 2) {
+                throw Object.assign(new Error('E11000 duplicate key'), {
+                    code: 11000,
+                });
+            }
+            return { value: { nextSlotMs: 50_100 } };
         });
+        expect(
+            await repo.reserveSlot(KEY, {
+                notBefore: at(50_000),
+                intervalMs: 100,
+            })
+        ).toEqual(at(50_100));
+    });
+
+    it('treats a duplicate key on a block as "already later"', async () => {
+        const { repo } = repoWith(async () => ({
+            ok: 1,
+            writeErrors: [{ code: 11000, errmsg: 'E11000 duplicate key' }],
+        }));
+        await expect(repo.block(KEY, at(5_000))).resolves.toBeUndefined();
+    });
+
+    it('rethrows other write errors', async () => {
+        const { repo } = repoWith(async () => ({
+            ok: 1,
+            writeErrors: [{ code: 13, errmsg: 'not authorized' }],
+        }));
+        await expect(repo.block(KEY, at(5_000))).rejects.toThrow(
+            'not authorized'
+        );
+    });
+
+    it('stamps updatedAt and createdAt on every write', async () => {
+        const { repo, prisma } = repoWith(async () => ({ value: null }));
         await repo.block(KEY, at(5_000));
-        expect(commands).toHaveLength(2);
-        expect(commands[0].updates[0].upsert).toBe(true);
-        expect(commands[1].updates[0].u.$set.blockedUntil).toEqual({
-            $date: at(5_000).toISOString(),
-        });
+        await repo.reserveSlot(KEY, { notBefore: at(1_000), intervalMs: 100 });
+        const [blockCall, , restartCall] = prisma.$runCommandRaw.mock.calls.map(
+            ([command]) => command
+        );
+        expect(blockCall.updates[0].u.$set.updatedAt).toBeDefined();
+        expect(blockCall.updates[0].u.$setOnInsert.createdAt).toBeDefined();
+        expect(restartCall.update.$set.updatedAt).toBeDefined();
+        expect(restartCall.update.$setOnInsert.createdAt).toBeDefined();
     });
 });
 
 describe('createRateLimitStateRepository', () => {
     it.each([
-        ['mongodb', RateLimitStateRepositoryDocumentDB],
-        ['postgresql', RateLimitStateRepositoryPrisma],
-        ['documentdb', RateLimitStateRepositoryDocumentDB],
+        ['mongodb', RateLimitStateRepositoryMongo],
+        ['documentdb', RateLimitStateRepositoryMongo],
+        ['postgresql', RateLimitStateRepositoryPostgres],
     ])('makes the store for %s', (dbType, Store) => {
         const store = createRateLimitStateRepository({ dbType });
         expect(store).toBeInstanceOf(Store);

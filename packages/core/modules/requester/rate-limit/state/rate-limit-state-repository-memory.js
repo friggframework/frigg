@@ -23,7 +23,7 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
             if (this.rows.size >= this.maxKeys) {
                 this.rows.delete(this.rows.keys().next().value);
             }
-            row = { blockedUntil: null, slotEpoch: null, slotCount: 0 };
+            row = { blockedUntil: null, nextSlotMs: null };
             this.rows.set(scopeKey, row);
         }
         return row;
@@ -42,25 +42,16 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
     }
 
     async reserveSlot(scopeKey, { notBefore, intervalMs }) {
-        return reserveSlotSync(this._row(scopeKey), { notBefore, intervalMs });
+        const row = this._row(scopeKey);
+        const slot = Math.max(row.nextSlotMs ?? 0, notBefore.getTime());
+        row.nextSlotMs = slot + slotStepMs(intervalMs);
+        return new Date(slot);
     }
 }
 
-function nextSlotMs({ slotEpoch, slotCount }, intervalMs) {
-    return slotEpoch === null || slotEpoch === undefined
-        ? null
-        : slotEpoch.getTime() + slotCount * intervalMs;
+/** Whole milliseconds, at least 1, so slots stay apart. */
+function slotStepMs(intervalMs) {
+    return Math.max(1, Math.ceil(intervalMs));
 }
 
-function reserveSlotSync(row, { notBefore, intervalMs }) {
-    const next = nextSlotMs(row, intervalMs);
-    if (next === null || next < notBefore.getTime()) {
-        row.slotEpoch = new Date(notBefore.getTime());
-        row.slotCount = 1;
-        return new Date(notBefore.getTime());
-    }
-    row.slotCount += 1;
-    return new Date(next);
-}
-
-module.exports = { RateLimitStateRepositoryMemory, nextSlotMs };
+module.exports = { RateLimitStateRepositoryMemory, slotStepMs };

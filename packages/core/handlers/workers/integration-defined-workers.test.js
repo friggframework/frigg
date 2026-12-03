@@ -506,6 +506,7 @@ describe('Webhook Queue Worker', () => {
                             messageId: 'msg-1',
                             receiveCount: 1,
                             deferrals: 0,
+                            pacedDeferrals: 0,
                             deferredMs: 0,
                         },
                     },

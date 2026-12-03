@@ -949,6 +949,13 @@ Use test doubles from `@friggframework/test` package for consistent mocking.
 - `FRIGG_QUEUE_MAX_DEFERRALS` - Most rate-limit deferrals of one message (default 30)
 - `FRIGG_QUEUE_MAX_DEFERRED_MS` - Most time in ms from a message's first rate-limit deferral to its retry time (default 26 h)
 - `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` - Time in ms until the retry of a rate-limited message whose `retryAt` is unknown (default 1 h)
+- `FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS` - Most random spread in ms added to a rate-limit deferral (default 5 min; `0` turns it off). A wait in the 900 s SQS delay range stays in it
+- `FRIGG_QUEUE_MAX_PACED_DEFERRALS` - Pacer deferrals (no call sent) of one message that do not count against `FRIGG_QUEUE_MAX_DEFERRALS` (default 100)
+- `FRIGG_RATE_LIMIT_PACING` - `off` turns off pacing before a call (ADR-049 section 6) in all modules
+- `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS` - Longest pacing sleep in ms before the call defers instead (default 2 s)
+- `FRIGG_RATE_LIMIT_MAX_BLOCK_MS` - Longest block of a scope key in ms (default 15 min)
+- `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` - How long in ms a worker keeps the shared block it read (default 1 s)
+- `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` - Longest wait in ms for the shared rate-limit store before pacing goes on in process (default 250 ms)
 
 ## Version Information
 

@@ -369,41 +369,87 @@ message sees what the last one learned.
 
 1. **Headers on every response.** After each response, a 2xx too, the pacer
    reads the `ietf` and `resetHeaders` parsers that `parsers` names. When
-   `remaining` is 0, it blocks the key until the reset. It also learns the
-   quota from `RateLimit-Policy` (`q=10; w=1` is one call per 100 ms).
+   `remaining` is 0, it blocks the key until the reset. A 2xx that says calls
+   remain ends the block in this process. The pacer also learns the burst
+   quota from `RateLimit-Policy`: `q=10; w=1` is one call per 100 ms. With
+   several policies, the one with the shortest window sets the rate.
 2. **A check before each call.** When the key is blocked, or a `windows` token
    bucket is empty, the Requester sleeps when the wait fits its pacing budget:
    the larger of the caller's budget and `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`
    (default 2 s), within the time left in the invocation. A short sleep costs
    less than a deferral, also in a queue worker. A longer wait throws
    `RateLimitError` without a call, with `preempted: true` and `statusCode`
-   429.
-3. **A 429 blocks the key** for the wait that the Requester computed, so other
-   calls on the key wait or defer without a call.
-4. **Spread retries.** A `RateLimitError` that the pacer made, or that a 429
-   gave, gets its own retry slot (`paced: true`): the slots of a key are one
-   call apart at the known rate (`windows`, else the learned quota), and each
-   retry lands at a random point in its slot. With no known rate, the retry
-   lands at a random point in `[retryAt, retryAt + max(wait, 1 s)]`. A
-   backlog then drains at the provider's rate, not all in one second.
-5. **Shared state.** With `shared: true`, the block and the retry slots live in
-   the `RateLimitScope` table of the app database (MongoDB, PostgreSQL or
-   DocumentDB). A row holds only the scope key (module label and a database
-   id), `blockedUntil`, `slotEpoch`, `slotCount` and timestamps. Each process
-   reads the block at most once per `FRIGG_RATE_LIMIT_SHARED_CACHE_MS`
-   (default 1 s). A store error never stops a call: the pacer logs it, uses
-   its process state, and tries the store again after 30 s.
+   429. The `frigg.apimodule.requests` counter shows it with status `paced`.
+3. **A 429 blocks the key** for the provider's wait (`Retry-After`, the reset
+   headers or `classify`), at least 1 s. `minRetryAfterMs` and the jitter
+   delay only the message that got the 429, not the other calls on the key.
+4. **Maximum block.** No block is longer than `FRIGG_RATE_LIMIT_MAX_BLOCK_MS`
+   (default 15 minutes). A longer limit, such as a daily quota, is left to
+   the next call: its 429 defers that one message for the provider's time.
+5. **Spread retries.** A `RateLimitError` that the pacer made, or that a 429
+   gave, gets its own retry slot (`paced: true`). The slots of a key are one
+   call apart at the known rate (the `windows` entry with the shortest
+   `perMs`, else the learned quota), and each retry lands at a random point
+   in its slot. With no known rate, the retry lands at a random point in
+   `[retryAt, retryAt + spread]`, where the spread is `max(wait, 1 s)` but
+   never more than `FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS`. A backlog then drains
+   at the provider's rate, not all in one second.
+6. **Shared state.** With `shared: true`, the block and the retry slots live in
+   the `RateLimitScope` table (collection in MongoDB and DocumentDB) of the app
+   database. A row holds only the scope key, `blockedUntil`, `nextSlotMs` and
+   timestamps. Each write is one atomic statement (PostgreSQL `INSERT ... ON
+   CONFLICT DO UPDATE`, MongoDB `findAndModify` on `_id`), so parallel workers
+   never get the same slot. Each process reads the block at most once per
+   `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (default 1 s). A store call that fails,
+   or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 250 ms),
+   never stops a call: the pacer logs `frigg.rate_limit.shared_state_failed`,
+   counts `frigg.rate_limit.shared_state_failures`, uses its process state,
+   and tries the store again after 30 s.
 
-`FRIGG_RATE_LIMIT_PACING=off` turns pacing off in the whole app. A token
-request inside an OAuth refresh is never paced. The package exports
-`RateLimitPacer`, `getRateLimitPacer()` and `setRateLimitPacer(pacer)`, for
-example to give the pacer another store.
+The `windows` token buckets are in each process. N parallel workers can each
+use the full burst, so the total can be N times the window. Only the block
+and the retry slots are shared. Each bucket starts full, so a new process can
+send a full burst at once.
+
+`FRIGG_RATE_LIMIT_PACING=off` turns pacing off in the whole app, and
+`pacing: false` turns it off for one module. A token request inside an OAuth
+refresh is never paced, and its response headers do not block the key. The
+package exports `RateLimitPacer`, `getRateLimitPacer()` and
+`setRateLimitPacer(pacer)`, for example to give the pacer another store.
+
+#### Scope for a provider that counts per API key
+
+`scope: 'credential'` keys the limit on the id of the Frigg credential row.
+When the provider counts per API key and two credential rows can hold the same
+key, give a function that returns a one-way id of the key:
+
+```javascript
+const { ApiKeyRequester, hashRateLimitScope } = require('@friggframework/core');
+
+class Api extends ApiKeyRequester {
+    static rateLimit = {
+        scope: (api) => hashRateLimitScope(api.api_key),
+        shared: true,
+        windows: [{ name: 'burst', limit: 10, perMs: 1_000 }],
+    };
+}
+```
+
+`hashRateLimitScope(value)` returns the first 32 hex characters of the SHA-256
+of the value. Never return the raw key from `scope`: the scope key goes into
+logs, errors and the `RateLimitScope` table.
+
+#### The queue worker
 
 The queue worker adds full jitter to a deferral that the Requester did not
 pace: `retryAt` plus a random part of `min(wait, FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS)`
-(default 5 minutes, `0` turns it off). A deferral with `preempted: true` sent
-no call, so it does not count against `FRIGG_QUEUE_MAX_DEFERRALS`. It counts
-in `_frigg.pacedDeferrals`, and `FRIGG_QUEUE_MAX_DEFERRED_MS` still applies.
+(default 5 minutes, `0` turns it off). When `retryAt` is in the 900 s SQS
+delay range, the jitter keeps it in that range. A deferral with
+`preempted: true` sent no call, so it does not count against
+`FRIGG_QUEUE_MAX_DEFERRALS`. It counts in `_frigg.pacedDeferrals` (also in
+`delivery.pacedDeferrals` of the `RATE_LIMITED` event). After
+`FRIGG_QUEUE_MAX_PACED_DEFERRALS` (default 100) of them, each one counts as a
+normal deferral. `FRIGG_QUEUE_MAX_DEFERRED_MS` always applies.
 
 ### A client that is not the Requester
 

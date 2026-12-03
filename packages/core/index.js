@@ -111,6 +111,7 @@ const {
     parseIetfRateLimit,
     RateLimitPacer,
     getRateLimitPacer,
+    hashRateLimitScope,
     setRateLimitPacer,
 } = require('./modules/requester/rate-limit');
 const application = require('./application');
@@ -169,6 +170,7 @@ module.exports = {
     parseIetfRateLimit,
     RateLimitPacer,
     getRateLimitPacer,
+    hashRateLimitScope,
     setRateLimitPacer,
 
     // integrations

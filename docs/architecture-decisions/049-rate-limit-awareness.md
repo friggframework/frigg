@@ -465,11 +465,17 @@ newest 50 items. The stored messages append, and `testAuth` and
 from a production incident (one provider, 10 calls per second per key, about
 50 parallel workers on one key): pacing also reads the headers of a 2xx
 (`remaining` of 0 blocks the key), and the shared row also holds a ticket
-counter (`slotEpoch`, `slotCount`) that gives each deferred message its own
-retry slot. Without the slots, every deferred message came back in the same
-second. The shared row is a separate `RateLimitScope` table (question 14),
-opt-in per module with `shared: true`. Still not built: a shared bucket for
-each call.
+(`nextSlotMs`) that gives each deferred message its own retry slot. Without
+the slots, every deferred message came back in the same second. The shared
+row is a separate `RateLimitScope` table (question 14), opt-in per module
+with `shared: true`. Each write is one atomic statement: PostgreSQL
+`INSERT ... ON CONFLICT DO UPDATE ... RETURNING`, MongoDB and DocumentDB
+`findAndModify` with `$inc` on `_id = scopeKey`. A read-then-write would give
+two workers the same slot. A 429 blocks the key for the provider's time only
+(not `minRetryAfterMs`), and no block is longer than
+`FRIGG_RATE_LIMIT_MAX_BLOCK_MS` (15 minutes by default). A store call that
+fails or takes more than 250 ms fails open, with a log and a counter. Still
+not built: a shared bucket for each call.
 
 Pacing runs in the caller, from the module's `windows`, and the module stays
 descriptive. ADR-063 §19 plans the same pacing as "a token bucket per module

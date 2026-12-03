@@ -6,12 +6,13 @@
  *
  * The row holds:
  * - `blockedUntil`: no call on the key before this time. It only moves later.
- * - `slotEpoch` + `slotCount`: a ticket counter that gives each deferred
- *   message its own retry slot, `slotEpoch + n * intervalMs`, so a backlog
- *   drains at the provider's rate and not all in the same second.
+ * - `nextSlotMs`: the next free retry slot (epoch ms). Each deferred message
+ *   takes one slot, so a backlog drains at the provider's rate and not all in
+ *   the same second.
  *
- * Every method must be safe under concurrent callers. The pacer treats every
- * error as "no shared state" and goes on (fail open).
+ * Every method is one atomic database operation, safe under concurrent
+ * callers: no read-then-write. The pacer treats every error as "no shared
+ * state" and goes on (fail open).
  */
 class RateLimitStateRepositoryInterface {
     /**
@@ -32,8 +33,9 @@ class RateLimitStateRepositoryInterface {
     }
 
     /**
-     * Take the next retry slot for the key. Slots are `intervalMs` apart. A
-     * sequence whose next slot is before `notBefore` restarts at `notBefore`.
+     * Take the next retry slot of the key, in one atomic step:
+     * `slot = max(nextSlotMs, notBefore)`, then `nextSlotMs = slot + intervalMs`.
+     * Two callers never get the same slot.
      * @param {string} scopeKey
      * @param {{ notBefore: Date, intervalMs: number }} options
      * @returns {Promise<Date>} the start of the slot

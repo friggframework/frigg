@@ -8,6 +8,7 @@ const {
     MAX_DELAY_SECONDS,
     MAX_VISIBILITY_TIMEOUT_SECONDS,
     isDeferralCapped,
+    jitteredRetryAt,
     nextDeferral,
     readDeferral,
     readDeferralLimits,
@@ -36,6 +37,7 @@ describe('queue-deferral', () => {
                 maxDeferredMs: 26 * HOUR,
                 probeMs: HOUR,
                 jitterMaxMs: 5 * 60 * 1000,
+                maxPacedDeferrals: 100,
             });
         });
 
@@ -46,12 +48,14 @@ describe('queue-deferral', () => {
                     [MAX_DEFERRED_MS_ENV]: '7200000',
                     [RATE_LIMIT_PROBE_MS_ENV]: '600000',
                     FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS: '30000',
+                    FRIGG_QUEUE_MAX_PACED_DEFERRALS: '7',
                 })
             ).toEqual({
                 maxDeferrals: 3,
                 maxDeferredMs: 7_200_000,
                 probeMs: 600_000,
                 jitterMaxMs: 30_000,
+                maxPacedDeferrals: 7,
             });
         });
 
@@ -69,6 +73,7 @@ describe('queue-deferral', () => {
                     maxDeferredMs: 26 * HOUR,
                     probeMs: HOUR,
                     jitterMaxMs: 5 * 60 * 1000,
+                    maxPacedDeferrals: 100,
                 });
             }
         );
@@ -132,6 +137,74 @@ describe('queue-deferral', () => {
             expect(
                 nextDeferral({ _frigg: { deferrals: 2, firstDeferredAt } }, NOW)
             ).toEqual({ deferrals: 3, firstDeferredAt });
+        });
+    });
+
+    describe('nextDeferral of the pacer (preempted)', () => {
+        it('does not count it, and counts it as paced', () => {
+            expect(
+                nextDeferral({ event: 'X' }, NOW, 'm-1', { preempted: true })
+            ).toEqual({
+                deferrals: 0,
+                pacedDeferrals: 1,
+                firstDeferredAt: new Date(NOW).toISOString(),
+                deferralId: 'm-1',
+            });
+        });
+
+        it('counts it as a normal deferral past maxPacedDeferrals', () => {
+            const firstDeferredAt = new Date(NOW - HOUR).toISOString();
+            expect(
+                nextDeferral(
+                    {
+                        _frigg: {
+                            deferrals: 1,
+                            pacedDeferrals: 2,
+                            firstDeferredAt,
+                        },
+                    },
+                    NOW,
+                    'm-1',
+                    { preempted: true, maxPacedDeferrals: 2 }
+                )
+            ).toMatchObject({ deferrals: 2, pacedDeferrals: 2 });
+        });
+    });
+
+    describe('jitteredRetryAt', () => {
+        const retryAt = (ms) => new Date(NOW + ms);
+
+        it('adds a random part of min(wait, jitterMaxMs)', () => {
+            expect(
+                jitteredRetryAt(
+                    retryAt(HOUR),
+                    HOUR,
+                    { jitterMaxMs: 60_000 },
+                    () => 0.5
+                )
+            ).toEqual(retryAt(HOUR + 30_000));
+        });
+
+        it('keeps a retry inside the 900 s delay range in that range', () => {
+            expect(
+                jitteredRetryAt(
+                    retryAt(890_000),
+                    890_000,
+                    { jitterMaxMs: 300_000, now: NOW },
+                    () => 0.999
+                ).getTime()
+            ).toBeLessThanOrEqual(NOW + 900_000);
+        });
+
+        it('does not clamp a retry already past the delay range', () => {
+            expect(
+                jitteredRetryAt(
+                    retryAt(HOUR),
+                    HOUR,
+                    { jitterMaxMs: 300_000, now: NOW },
+                    () => 0.5
+                )
+            ).toEqual(retryAt(HOUR + 150_000));
         });
     });
 

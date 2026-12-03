@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const { BUILT_IN_PARSERS, headerValue } = require('./parsers');
 const {
     RateLimitStateRepositoryMemory,
@@ -9,9 +10,17 @@ const {
 
 const PACING_ENV = 'FRIGG_RATE_LIMIT_PACING';
 const SHARED_CACHE_MS_ENV = 'FRIGG_RATE_LIMIT_SHARED_CACHE_MS';
+const SHARED_TIMEOUT_MS_ENV = 'FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS';
 const MAX_PACING_WAIT_MS_ENV = 'FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS';
+const MAX_BLOCK_MS_ENV = 'FRIGG_RATE_LIMIT_MAX_BLOCK_MS';
+const JITTER_MAX_MS_ENV = 'FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS';
 const DEFAULT_SHARED_CACHE_MS = 1_000;
+const DEFAULT_SHARED_TIMEOUT_MS = 250;
 const DEFAULT_MAX_PACING_WAIT_MS = 2_000;
+// A block stops every call on a key. A longer limit (a daily quota) is left to
+// the next call: its 429 defers that one message with the provider's time.
+const DEFAULT_MAX_BLOCK_MS = 15 * 60 * 1000;
+const DEFAULT_JITTER_MAX_MS = 5 * 60 * 1000;
 const SHARED_FAILURE_PAUSE_MS = 30_000;
 // A block that moves by less than this is not written again to the store.
 const MIN_SHARED_BLOCK_STEP_MS = 250;
@@ -19,29 +28,44 @@ const MIN_SHARED_BLOCK_STEP_MS = 250;
 const MIN_RETRY_SPREAD_MS = 1_000;
 const HEADER_PARSERS = ['ietf', 'resetHeaders'];
 const MAX_SCOPES = 10_000;
+const FAILURE_METRIC = 'frigg.rate_limit.shared_state_failures';
 
 const toNonNegativeInteger = (value) => {
+    if (value === undefined || value === null || value === '') return undefined;
     const number = Number(value);
     return Number.isInteger(number) && number >= 0 ? number : undefined;
 };
+
+const readMs = (env, name, fallback) =>
+    toNonNegativeInteger(env[name]) ?? fallback;
 
 function pacingEnabled(env = process.env) {
     const value = String(env[PACING_ENV] ?? '').toLowerCase();
     return !['off', 'false', '0', 'disabled'].includes(value);
 }
 
-function maxPacingWaitMs(env = process.env) {
-    return (
-        toNonNegativeInteger(env[MAX_PACING_WAIT_MS_ENV]) ??
-        DEFAULT_MAX_PACING_WAIT_MS
-    );
-}
+const maxPacingWaitMs = (env = process.env) =>
+    readMs(env, MAX_PACING_WAIT_MS_ENV, DEFAULT_MAX_PACING_WAIT_MS);
+const sharedCacheMs = (env = process.env) =>
+    readMs(env, SHARED_CACHE_MS_ENV, DEFAULT_SHARED_CACHE_MS);
+const sharedTimeoutMs = (env = process.env) =>
+    readMs(env, SHARED_TIMEOUT_MS_ENV, DEFAULT_SHARED_TIMEOUT_MS);
+const maxBlockMs = (env = process.env) =>
+    readMs(env, MAX_BLOCK_MS_ENV, DEFAULT_MAX_BLOCK_MS);
+const jitterMaxMs = (env = process.env) =>
+    readMs(env, JITTER_MAX_MS_ENV, DEFAULT_JITTER_MAX_MS);
 
-function sharedCacheMs(env = process.env) {
-    return (
-        toNonNegativeInteger(env[SHARED_CACHE_MS_ENV]) ??
-        DEFAULT_SHARED_CACHE_MS
-    );
+/**
+ * A stable, short, one-way id for a scope value that must not be stored or
+ * logged, such as an API key. For a module whose provider counts per key:
+ * `scope: (api) => hashRateLimitScope(api.api_key)`.
+ */
+function hashRateLimitScope(value) {
+    if (value === undefined || value === null || value === '') return undefined;
+    return createHash('sha256')
+        .update(String(value))
+        .digest('hex')
+        .slice(0, 32);
 }
 
 /** The windows of a policy that a token bucket can enforce. */
@@ -58,23 +82,32 @@ function bucketWindows(policy) {
 }
 
 /**
- * The provider's quota from an IETF `RateLimit-Policy` header, as the time
- * one request uses: `w` seconds over `q` requests. With several policies the
- * slowest one wins. Example: `"per-second"; q=10; w=1` gives 100 ms.
+ * The provider's burst quota from an IETF `RateLimit-Policy` header, as the
+ * time one request uses: `w` seconds over `q` requests. With several policies
+ * the shortest window wins: retry slots follow the burst rate, and a longer
+ * quota shows up as `remaining: 0` and a block. Example:
+ * `"per-second"; q=10; w=1` gives 100 ms.
  */
 function intervalFromPolicyHeader(headers) {
     const raw = headerValue(headers, 'ratelimit-policy');
     if (raw === undefined) return undefined;
-    let interval;
+    let best;
     for (const item of raw.split(',')) {
         const q = Number(/(?:^|;)\s*q\s*=\s*(\d+(?:\.\d+)?)/.exec(item)?.[1]);
         const w = Number(/(?:^|;)\s*w\s*=\s*(\d+(?:\.\d+)?)/.exec(item)?.[1]);
-        if (q > 0 && w > 0) {
-            const ms = (w * 1000) / q;
-            interval = interval === undefined ? ms : Math.max(interval, ms);
+        if (q > 0 && w > 0 && (best === undefined || w < best.w)) {
+            best = { q, w };
         }
     }
-    return interval;
+    return best ? (best.w * 1000) / best.q : undefined;
+}
+
+/** The interval of the window with the shortest period. */
+function intervalFromWindows(policy) {
+    const windows = bucketWindows(policy);
+    if (windows.length === 0) return undefined;
+    const shortest = windows.reduce((a, b) => (b.perMs < a.perMs ? b : a));
+    return shortest.perMs / shortest.limit;
 }
 
 class TokenBucket {
@@ -86,10 +119,10 @@ class TokenBucket {
     }
 
     _refill(now) {
-        const elapsed = Math.max(0, now - this.updatedAt);
+        if (now <= this.updatedAt) return;
         this.tokens = Math.min(
             this.capacity,
-            this.tokens + elapsed * this.ratePerMs
+            this.tokens + (now - this.updatedAt) * this.ratePerMs
         );
         this.updatedAt = now;
     }
@@ -107,6 +140,34 @@ class TokenBucket {
     }
 }
 
+class StoreTimeoutError extends Error {
+    constructor(operation, ms) {
+        super(`rate-limit store ${operation} took more than ${ms} ms`);
+        this.name = 'StoreTimeoutError';
+    }
+}
+
+function withTimeout(promise, ms, operation) {
+    if (!(ms > 0)) return promise;
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(
+            () => reject(new StoreTimeoutError(operation, ms)),
+            ms
+        );
+        timer.unref?.();
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function defaultLogger() {
+    return require('../../../logs').getLogger('frigg.rate_limit');
+}
+
+function defaultTelemetry() {
+    return require('../../../telemetry/telemetry-runtime').getTelemetry();
+}
+
 class RateLimitPacer {
     /**
      * @param {Object} [options]
@@ -115,7 +176,8 @@ class RateLimitPacer {
      *   factory that makes it on first use. Default: the app database.
      * @param {Function} [options.now]
      * @param {Function} [options.random]
-     * @param {Object} [options.logger]
+     * @param {Object} [options.logger] default: the `frigg.rate_limit` logger
+     * @param {Object} [options.telemetry] default: the process telemetry
      * @param {Object} [options.env]
      */
     constructor({
@@ -124,6 +186,7 @@ class RateLimitPacer {
         now = Date.now,
         random = Math.random,
         logger,
+        telemetry,
         env = process.env,
     } = {}) {
         this.localStore = localStore;
@@ -131,18 +194,22 @@ class RateLimitPacer {
         this._sharedStore = undefined;
         this.now = now;
         this.random = random;
-        this.logger = logger;
+        this._logger = logger;
+        this._telemetry = telemetry;
         this.env = env;
         this.scopes = new Map();
         this._sharedPausedUntil = 0;
     }
 
+    get logger() {
+        this._logger ??= defaultLogger();
+        return this._logger;
+    }
+
     _scope(scopeKey) {
         let scope = this.scopes.get(scopeKey);
         if (!scope) {
-            if (this.scopes.size >= MAX_SCOPES) {
-                this.scopes.delete(this.scopes.keys().next().value);
-            }
+            if (this.scopes.size >= MAX_SCOPES) this._evictOne();
             scope = {
                 buckets: new Map(),
                 learnedIntervalMs: undefined,
@@ -155,6 +222,21 @@ class RateLimitPacer {
             this.scopes.set(scopeKey, scope);
         }
         return scope;
+    }
+
+    // Drop the oldest key that is not blocked now, else the oldest key.
+    _evictOne() {
+        const now = this.now();
+        for (const [key, scope] of this.scopes) {
+            if (
+                scope.localBlockedUntil <= now &&
+                scope.sharedBlockedUntil <= now
+            ) {
+                this.scopes.delete(key);
+                return;
+            }
+        }
+        this.scopes.delete(this.scopes.keys().next().value);
     }
 
     _buckets(scope, policy, now) {
@@ -185,23 +267,55 @@ class RateLimitPacer {
             }
         } catch (error) {
             this._sharedStore = null;
-            this._warn('Shared rate-limit state not available', error);
+            this._reportFailure('create', error);
         }
         return this._sharedStore;
     }
 
-    _sharedFailed(error) {
-        this._sharedPausedUntil = this.now() + SHARED_FAILURE_PAUSE_MS;
-        this._warn(
-            'Shared rate-limit state failed; pacing goes on in process',
-            error
-        );
+    // Every store call is bounded: a slow database must not hold the API call.
+    _storeCall(operation, call) {
+        return withTimeout(
+            Promise.resolve().then(call),
+            sharedTimeoutMs(this.env),
+            operation
+        ).catch((error) => {
+            this._sharedPausedUntil = this.now() + SHARED_FAILURE_PAUSE_MS;
+            this._reportFailure(operation, error);
+            return undefined;
+        });
+    }
+
+    _reportFailure(operation, error) {
+        try {
+            this.logger?.warn?.(
+                'Shared rate-limit state failed; pacing goes on in process',
+                {
+                    eventName: 'frigg.rate_limit.shared_state_failed',
+                    operation,
+                    pausedMs: SHARED_FAILURE_PAUSE_MS,
+                    error,
+                }
+            );
+        } catch {
+            // Logging must never stop a request.
+        }
+        try {
+            (this._telemetry ?? defaultTelemetry())?.count?.(
+                FAILURE_METRIC,
+                1,
+                {
+                    operation,
+                }
+            );
+        } catch {
+            // Telemetry must never stop a request.
+        }
     }
 
     _warn(message, error) {
         try {
             this.logger?.warn?.(message, {
-                eventName: 'frigg.rate_limit.shared_state_failed',
+                eventName: 'frigg.rate_limit.headers_failed',
                 error,
             });
         } catch {
@@ -211,20 +325,21 @@ class RateLimitPacer {
 
     async _sharedBlockedUntil(scopeKey, scope, policy, now) {
         const store = this._shared(policy);
-        if (!store) return 0;
+        // A paused store still honours the last block it gave.
+        if (!store) return scope.sharedBlockedUntil;
         if (now - scope.sharedCheckedAt < sharedCacheMs(this.env)) {
             return scope.sharedBlockedUntil;
         }
         // One read at a time for each key in this process.
-        scope.sharedRead ??= store
-            .read(scopeKey)
+        scope.sharedRead ??= this._storeCall('read', () => store.read(scopeKey))
             .then((row) => {
-                scope.sharedBlockedUntil = Math.max(
-                    0,
-                    row?.blockedUntil?.getTime?.() ?? 0
-                );
+                if (row !== undefined) {
+                    scope.sharedBlockedUntil = Math.max(
+                        0,
+                        row?.blockedUntil?.getTime?.() ?? 0
+                    );
+                }
             })
-            .catch((error) => this._sharedFailed(error))
             .finally(() => {
                 scope.sharedCheckedAt = this.now();
                 scope.sharedRead = null;
@@ -242,14 +357,15 @@ class RateLimitPacer {
      * @returns {Promise<{ granted: boolean, waitMs: number, reason?: string }>}
      */
     async acquire({ scopeKey, policy, budgetMs = 0 }) {
-        const now = this.now();
         const scope = this._scope(scopeKey);
         const sharedUntil = await this._sharedBlockedUntil(
             scopeKey,
             scope,
             policy,
-            now
+            this.now()
         );
+        // The shared read can take time: measure after it.
+        const now = this.now();
         const blockWaitMs = Math.max(
             0,
             scope.localBlockedUntil - now,
@@ -269,10 +385,11 @@ class RateLimitPacer {
 
     /**
      * Read the rate-limit headers of any response, a 2xx too. A `remaining`
-     * of 0 blocks the key until the reset. A `RateLimit-Policy` quota sets
-     * the spacing of retry slots when the module declares no window.
+     * of 0 blocks the key until the reset. A 2xx with calls remaining ends a
+     * block that this process holds. A `RateLimit-Policy` quota sets the
+     * spacing of retry slots when the module declares no window.
      */
-    async observe({ scopeKey, policy, headers }) {
+    async observe({ scopeKey, policy, headers, status }) {
         try {
             const now = this.now();
             const scope = this._scope(scopeKey);
@@ -287,17 +404,19 @@ class RateLimitPacer {
                     now,
                     resetDeltaUnit: policy?.resetDeltaUnit,
                 });
-                if (!hint) continue;
-                if (
-                    Number.isFinite(hint.remaining) &&
-                    hint.remaining <= 0 &&
-                    hint.waitMs > 0
-                ) {
+                if (!hint || !Number.isFinite(hint.remaining)) continue;
+                if (hint.remaining <= 0 && hint.waitMs > 0) {
                     await this.block({
                         scopeKey,
                         policy,
                         until: new Date(now + hint.waitMs),
                     });
+                } else if (
+                    hint.remaining > 0 &&
+                    status >= 200 &&
+                    status < 300
+                ) {
+                    this._unblockLocal(scope);
                 }
                 return;
             }
@@ -306,10 +425,21 @@ class RateLimitPacer {
         }
     }
 
-    /** No call on the key before `until`, in this process and, if shared, in all. */
+    // The provider just accepted a call and says calls remain. A shared block
+    // in the store stays (it only moves later) and is capped by the maximum.
+    _unblockLocal(scope) {
+        scope.localBlockedUntil = 0;
+        scope.sharedBlockedUntil = 0;
+    }
+
+    /**
+     * No call on the key before `until`, in this process and, if shared, in
+     * all. A block is never longer than FRIGG_RATE_LIMIT_MAX_BLOCK_MS.
+     */
     async block({ scopeKey, policy, until }) {
-        const at = until?.getTime?.();
-        if (!Number.isFinite(at)) return;
+        const requested = until?.getTime?.();
+        if (!Number.isFinite(requested)) return;
+        const at = Math.min(requested, this.now() + maxBlockMs(this.env));
         const scope = this._scope(scopeKey);
         scope.localBlockedUntil = Math.max(scope.localBlockedUntil, at);
 
@@ -322,25 +452,26 @@ class RateLimitPacer {
         }
         scope.sharedWrittenUntil = at;
         scope.sharedBlockedUntil = Math.max(scope.sharedBlockedUntil, at);
-        try {
-            await store.block(scopeKey, new Date(at));
-        } catch (error) {
-            this._sharedFailed(error);
-        }
+        await this._storeCall('block', () =>
+            store.block(scopeKey, new Date(at))
+        );
     }
 
     /** The time one request uses, from `windows` or a learned header quota. */
     intervalMs({ scopeKey, policy }) {
-        const fromWindows = bucketWindows(policy).map((w) => w.perMs / w.limit);
-        if (fromWindows.length > 0) return Math.max(...fromWindows);
-        return this.scopes.get(scopeKey)?.learnedIntervalMs;
+        return (
+            intervalFromWindows(policy) ??
+            this.scopes.get(scopeKey)?.learnedIntervalMs
+        );
     }
 
     /**
      * The time a deferred message comes back. With a known rate, each message
      * takes the next slot of the key (shared when the policy is shared) and a
      * random point inside it, so a backlog drains at the provider's rate.
-     * Without one, full jitter over max(waitMs, 1 s) after `notBefore`.
+     * Without one, a random point in [notBefore, notBefore + spread], where
+     * spread is max(waitMs, 1 s), but never more than
+     * FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS.
      *
      * @returns {Promise<Date>}
      */
@@ -349,7 +480,10 @@ class RateLimitPacer {
             ? this.intervalMs({ scopeKey, policy })
             : undefined;
         if (!intervalMs) {
-            const spread = Math.max(waitMs, MIN_RETRY_SPREAD_MS);
+            const spread = Math.min(
+                Math.max(waitMs, MIN_RETRY_SPREAD_MS),
+                jitterMaxMs(this.env)
+            );
             return new Date(
                 notBefore.getTime() + Math.floor(this.random() * spread)
             );
@@ -358,14 +492,9 @@ class RateLimitPacer {
         let slot;
         const store = this._shared(policy);
         if (store) {
-            try {
-                slot = await store.reserveSlot(scopeKey, {
-                    notBefore,
-                    intervalMs,
-                });
-            } catch (error) {
-                this._sharedFailed(error);
-            }
+            slot = await this._storeCall('reserveSlot', () =>
+                store.reserveSlot(scopeKey, { notBefore, intervalMs })
+            );
         }
         slot ??= await this.localStore.reserveSlot(scopeKey, {
             notBefore,
@@ -391,15 +520,20 @@ function setRateLimitPacer(pacer) {
 }
 
 module.exports = {
+    DEFAULT_MAX_BLOCK_MS,
     DEFAULT_MAX_PACING_WAIT_MS,
     DEFAULT_SHARED_CACHE_MS,
+    DEFAULT_SHARED_TIMEOUT_MS,
+    MAX_BLOCK_MS_ENV,
     MAX_PACING_WAIT_MS_ENV,
     PACING_ENV,
     RateLimitPacer,
     SHARED_CACHE_MS_ENV,
+    SHARED_TIMEOUT_MS_ENV,
     TokenBucket,
     bucketWindows,
     getRateLimitPacer,
+    hashRateLimitScope,
     intervalFromPolicyHeader,
     maxPacingWaitMs,
     pacingEnabled,

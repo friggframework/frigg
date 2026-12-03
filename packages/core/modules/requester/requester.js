@@ -41,6 +41,8 @@ const MAX_AUTH_RETRIES = 3;
 // Hinted waits are bounded by time, but a provider that always answers with a
 // short Retry-After would still keep the request in a long loop.
 const MAX_HINTED_RETRIES = 10;
+// A provider hint shorter than this still blocks the key this long.
+const MIN_SCOPE_BLOCK_MS = 1_000;
 
 // This context marks the async call chain that holds the refresh slot, and
 // names the requester that holds it. Token requests re-enter _rawRequest
@@ -213,8 +215,18 @@ class Requester extends Delegate {
                 return result;
             } catch (err) {
                 const code = err?.status ?? err?.statusCode;
-                const status = code ? String(code) : 'error';
-                if (span && typeof span.setAttribute === 'function' && code) {
+                // A paced call was never sent: it is not a provider 429.
+                const status = err?.preempted
+                    ? 'paced'
+                    : code
+                      ? String(code)
+                      : 'error';
+                if (
+                    span &&
+                    typeof span.setAttribute === 'function' &&
+                    code &&
+                    !err?.preempted
+                ) {
                     span.setAttribute('http.response.status_code', code);
                 }
                 telemetry.count(
@@ -522,7 +534,13 @@ class Requester extends Delegate {
                   budgetMs,
                   random: this._random,
               });
-        if (!untimed) await this._blockScope(Date.now() + waitMs);
+        // Block the key for the provider's time only. minRetryAfterMs and
+        // the jitter delay this message, not every other call on the key.
+        if (!untimed) {
+            await this._blockScope(
+                Date.now() + Math.max(hint.waitMs, MIN_SCOPE_BLOCK_MS)
+            );
+        }
         if (fits) {
             this._logRateLimited({
                 status,
@@ -621,16 +639,21 @@ class Requester extends Delegate {
     }
 
     async _observeRateLimit(response) {
+        // A token endpoint can count on its own limit: its headers must not
+        // block the API key.
+        if (this._isInsideRefreshFlow()) return;
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey || !response?.headers) return;
         await getRateLimitPacer().observe({
             scopeKey,
             policy: this._rateLimitPolicy,
             headers: response.headers,
+            status: response.status,
         });
     }
 
     async _blockScope(untilMs) {
+        if (this._isInsideRefreshFlow()) return;
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey || !Number.isFinite(untilMs)) return;
         await getRateLimitPacer().block({
