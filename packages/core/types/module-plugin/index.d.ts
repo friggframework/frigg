@@ -203,6 +203,9 @@ declare module "@friggframework/module-plugin" {
     scope: string;
     state: any;
     username: string;
+    /** Refresh before a request when the token expires within this many ms. 0 is off. */
+    refreshBeforeExpiryMs: number;
+    static refreshBeforeExpiryMs?: number;
 
     constructor(params: OAuth2RequesterConstructor);
 
@@ -276,6 +279,7 @@ declare module "@friggframework/module-plugin" {
     username?: string;
     password?: string;
     state?: any;
+    refreshBeforeExpiryMs?: number;
   };
 
   export const ModuleConstants: {

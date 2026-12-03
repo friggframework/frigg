@@ -33,6 +33,11 @@ function sanitizedCause(err) {
 }
 const MAX_AUTH_RETRIES = 3;
 
+// After a proactive refresh that failed, the requester waits this long
+// before it tries again. Without it, every request would call the token
+// endpoint while the endpoint is down.
+const PROACTIVE_REFRESH_COOLDOWN_MS = 60_000;
+
 // Hinted waits are bounded by time, but a provider that always answers with a
 // short Retry-After would still keep the request in a long loop.
 const MAX_HINTED_RETRIES = 10;
@@ -59,6 +64,8 @@ class Requester extends Delegate {
         // This counter increases when the tokens change. A stale 401 (the
         // token changed already) then retries and does not refresh again.
         this._authGeneration = 0;
+        // No proactive refresh before this time. See _refreshIfExpiringSoon().
+        this._proactiveRefreshNotBefore = 0;
         this.DLGT_INVALID_AUTH = 'INVALID_AUTH';
         this.delegateTypes.push(this.DLGT_INVALID_AUTH);
         this.agent = get(params, 'agent', null);
@@ -247,6 +254,10 @@ class Requester extends Delegate {
                 )}&`;
             }
             encodedUrl += queryBuild.slice(0, -1);
+        }
+
+        if (attempt === 0) {
+            await this._refreshIfExpiringSoon();
         }
 
         options.headers = await this.addAuthHeaders(options.headers);
@@ -767,6 +778,59 @@ class Requester extends Delegate {
      *   credential.
      */
     async _adoptNewerCredential() {
+        return false;
+    }
+
+    /**
+     * Refreshes the token before a request when _isTokenExpiringSoon()
+     * says so. A request with a token that expired would get a 401, and
+     * then a refresh and a retry: one failed call each time.
+     *
+     * A failure here does not fail the request. The request goes out with
+     * the current token, and the 401 path stays the fallback. After a
+     * failure, no proactive refresh runs for PROACTIVE_REFRESH_COOLDOWN_MS.
+     * Concurrent callers share one refresh through _refreshAuthOnce().
+     */
+    async _refreshIfExpiringSoon() {
+        if (this._isInsideRefreshFlow()) return;
+        if (Date.now() < this._proactiveRefreshNotBefore) return;
+        if (!this._isTokenExpiringSoon()) return;
+
+        const tokenBefore = this.access_token;
+        let refreshed = false;
+        try {
+            refreshed = await this._refreshAuthOnce();
+        } catch (error) {
+            this.logger.warn(
+                'Proactive token refresh failed, sending the request with the current token',
+                {
+                    eventName: `${this.logger.name}.proactive_refresh_failed`,
+                    statusCode: error?.statusCode,
+                    isRateLimited: Boolean(error?.isRateLimited),
+                }
+            );
+        }
+        if (refreshed) return;
+
+        this._proactiveRefreshNotBefore =
+            Date.now() + PROACTIVE_REFRESH_COOLDOWN_MS;
+        // A failed refresh can clear the token in memory before the token
+        // request. The old token can still be valid for a few minutes.
+        if (!this.access_token && tokenBefore) {
+            this.access_token = tokenBefore;
+        }
+    }
+
+    /**
+     * Hook for requesters that know when their token expires. Return true
+     * to refresh before the next request. Off by default, because a
+     * provider with single-use refresh tokens must not spend one on a token
+     * that still works. OAuth2Requester turns it on with
+     * `refreshBeforeExpiryMs`.
+     *
+     * @returns {boolean}
+     */
+    _isTokenExpiringSoon() {
         return false;
     }
 
