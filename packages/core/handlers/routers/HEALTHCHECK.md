@@ -68,6 +68,18 @@ Comprehensive health check that tests all service components and dependencies.
         "count": 5,
         "available": ["integration1", "integration2", "..."]
       }
+    },
+    "transportSecurity": {
+      "status": "healthy",  // "healthy" or "warning"; never changes the overall status
+      "nodeVersion": "v22.23.5",
+      "opensslVersion": "3.5.9",
+      "defaultEcdhCurve": "auto",
+      "postQuantumKeyExchange": {
+        "group": "X25519MLKEM768",
+        "supported": true,
+        "offeredByDefault": true
+      }
+      // "recommendation": "..." is added when offeredByDefault is false
     }
   },
   "responseTime": 250  // total endpoint response time in milliseconds
@@ -144,6 +156,24 @@ Kubernetes-style readiness probe. Returns whether the service is ready to receiv
 ### Integration Status
 - Verifies available modules and integrations are loaded
 - Reports counts and lists of available components
+
+### Transport Security (post-quantum TLS)
+- Tells you if outbound TLS from this runtime offers hybrid post-quantum key
+  exchange (`X25519MLKEM768`, ML-KEM-768 with X25519). This covers every
+  outbound call: AWS SDK calls (KMS, S3, SQS) and API module calls.
+- `supported`: OpenSSL in this runtime knows the group.
+- `offeredByDefault`: the default TLS settings offer it. This is `true` with
+  OpenSSL 3.5 or later (Node.js 22.20 or later, Node.js 24) when
+  `tls.DEFAULT_ECDH_CURVE` is `auto`, or when an override lists the group.
+- The peer still chooses the group. AWS KMS, Secrets Manager and S3 accept
+  it. A partner API that does not accept it gets classical key exchange.
+- The check is local. It makes no network call.
+- `warning` means outbound TLS uses classical key exchange only. Recorded
+  traffic is then open to "harvest now, decrypt later". The
+  `recommendation` field tells you what to change. A warning never changes
+  the overall status or the status code.
+- Inbound TLS (clients to Frigg) is set by API Gateway or CloudFront, not by
+  this runtime. See `docs/reference/post-quantum-readiness.md`.
 
 ## Usage Examples
 

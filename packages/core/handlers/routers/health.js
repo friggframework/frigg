@@ -27,6 +27,9 @@ const {
 const {
     CheckIntegrationsHealthUseCase,
 } = require('../use-cases/check-integrations-health-use-case');
+const {
+    CheckTransportSecurityHealthUseCase,
+} = require('../use-cases/check-transport-security-health-use-case');
 
 const router = Router();
 const healthCheckRepository = createHealthCheckRepository({ prismaClient: prisma });
@@ -66,6 +69,8 @@ const checkIntegrationsHealthUseCase = new CheckIntegrationsHealthUseCase({
     moduleFactory,
     integrationClasses,
 });
+const checkTransportSecurityHealthUseCase =
+    new CheckTransportSecurityHealthUseCase();
 
 const validateApiKey = (req, res, next) => {
     const apiKey = req.headers['x-frigg-health-api-key'];
@@ -470,6 +475,23 @@ router.get('/health/detailed', async (_req, res) => {
         };
         response.status = 'unhealthy';
         console.log('Integrations check error:', error.message);
+    }
+
+    // Informational: a runtime without hybrid post-quantum key exchange still
+    // works, so this check never changes the overall status.
+    try {
+        response.checks.transportSecurity =
+            checkTransportSecurityHealthUseCase.execute();
+        console.log(
+            'Transport security check completed:',
+            response.checks.transportSecurity
+        );
+    } catch (error) {
+        response.checks.transportSecurity = {
+            status: 'error',
+            error: error.message,
+        };
+        console.log('Transport security check error:', error.message);
     }
 
     response.responseTime = Date.now() - startTime;

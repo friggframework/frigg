@@ -176,6 +176,40 @@ describe('Health Check Endpoints', () => {
             expect(response.checks.database).not.toHaveProperty('type');
         });
 
+        it('reports post-quantum TLS readiness without changing the overall status', async () => {
+            const { HYBRID_POST_QUANTUM_GROUP } = require('../use-cases/check-transport-security-health-use-case');
+            const req = mockRequest('/health/detailed', { 'x-frigg-health-api-key': 'test-api-key' });
+            const res = mockResponse();
+
+            const originalPromiseAll = Promise.all;
+            Promise.all = jest.fn().mockResolvedValue([
+                { name: 'github', status: 'healthy', reachable: true, statusCode: 200, responseTime: 100 },
+            ]);
+
+            const routeHandler = router.stack.find(layer =>
+                layer.route && layer.route.path === '/health/detailed'
+            ).route.stack[0].handle;
+
+            await routeHandler(req, res);
+
+            Promise.all = originalPromiseAll;
+
+            const response = res.json.mock.calls[0][0];
+            expect(response.checks.transportSecurity).toEqual(expect.objectContaining({
+                status: expect.stringMatching(/^(healthy|warning)$/),
+                nodeVersion: process.version,
+                opensslVersion: process.versions.openssl,
+                postQuantumKeyExchange: expect.objectContaining({
+                    group: HYBRID_POST_QUANTUM_GROUP,
+                    supported: expect.any(Boolean),
+                    offeredByDefault: expect.any(Boolean),
+                }),
+            }));
+            // A runtime without hybrid key exchange is a warning, never a 503.
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(response.status).toBe('healthy');
+        });
+
         it('should return 503 when database is disconnected', async () => {
             mockHealthCheckRepository.getDatabaseConnectionState.mockResolvedValue({
                 readyState: 0, stateName: 'disconnected', isConnected: false,
