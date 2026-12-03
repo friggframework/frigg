@@ -1,5 +1,9 @@
 const { prisma } = require('../../database/prisma');
-const { entityDataFields } = require('./entity-data');
+const {
+    canMergeEntityDataRaw,
+    entityDataFields,
+    RATE_LIMIT_STATE_FIELD,
+} = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
 /**
@@ -391,20 +395,38 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
         if (externalId !== undefined) schemaUpdates.externalId = externalId;
 
         // A shallow merge in one statement: the rate-limit state that the
-        // pacer writes in the same column is never written back.
+        // pacer writes in the same column is never written back. The merge
+        // and the update of the other columns commit together. When the app
+        // encrypts an Entity field, a raw statement would skip encryption,
+        // so the whole `data` goes through the Prisma model instead.
         const fields = entityDataFields(dynamicData);
-        if (Object.keys(fields).length > 0) {
-            await this.prisma.$executeRaw`
-                UPDATE "Entity"
-                SET "data" = COALESCE("data", '{}'::jsonb) || ${JSON.stringify(fields)}::jsonb
-                WHERE "id" = ${intId}`;
+        const hasFields = Object.keys(fields).length > 0;
+        const rawMerge = hasFields && canMergeEntityDataRaw();
+        if (hasFields && !rawMerge) {
+            const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
+            schemaUpdates.data = {
+                ...entityDataFields(existing.data),
+                ...fields,
+                ...(state !== undefined && { [RATE_LIMIT_STATE_FIELD]: state }),
+            };
         }
 
         try {
-            const entity = await this.prisma.entity.update({
+            const update = this.prisma.entity.update({
                 where: { id: intId },
                 data: schemaUpdates,
             });
+            const entity = rawMerge
+                ? (
+                      await this.prisma.$transaction([
+                          this.prisma.$executeRaw`
+                              UPDATE "Entity"
+                              SET "data" = COALESCE("data", '{}'::jsonb) || ${JSON.stringify(fields)}::jsonb
+                              WHERE "id" = ${intId}`,
+                          update,
+                      ])
+                  )[1]
+                : await update;
 
             const credentialObj = await this._fetchCredential(entity.credentialId);
 

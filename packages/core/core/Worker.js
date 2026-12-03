@@ -217,6 +217,21 @@ class Worker {
         });
     }
 
+    // A paced error carries the key's next slot. A message that was paced
+    // before and is paced again comes back at a random point between the
+    // earliest call time and that slot, so the messages that came in after
+    // it do not keep it at the back of the backlog.
+    _pacedRetryAt(error, slotAt, body) {
+        const notBefore = validDate(error.notBefore);
+        if (!notBefore || !(readDeferral(body).pacedDeferrals > 0)) {
+            return slotAt;
+        }
+        const span = Math.max(0, slotAt.getTime() - notBefore.getTime());
+        return new Date(
+            notBefore.getTime() + Math.floor((this._random ?? Math.random)() * span)
+        );
+    }
+
     async defer(record, body, error, delivery) {
         const queueName = queueNameOf(record.eventSourceARN);
         if (!queueName || queueName.endsWith('.fifo')) {
@@ -230,8 +245,9 @@ class Worker {
         // The requester already spread a paced error over the key's slots.
         // An error from a module with no rate-limit policy keeps its exact
         // retryAt: no policy, no change (ADR-049 A.4).
-        const retryAt =
-            error.paced || error.declaredPolicy !== true
+        const retryAt = error.paced
+            ? this._pacedRetryAt(error, earliest, body)
+            : error.declaredPolicy !== true
                 ? earliest
                 : jitteredRetryAt(
                       earliest,

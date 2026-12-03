@@ -236,7 +236,7 @@ that the runtime does not read: only `static rateLimit` on the API class counts.
 | `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`. Default: all three. A name that is not built in throws a `TypeError` when the API class is constructed. |
 | `resetDeltaUnit` | The unit of a delta in the reset headers: `'s'` (default) or `'ms'`. Set `'ms'` when the provider sends `X-RateLimit-Reset: 60000` for one minute. The size of a delta cannot show its unit (60000 s is also a real daily reset), so the parser cannot find it. Epoch values are not changed. Another value throws a `TypeError` when the API class is constructed. |
 | `classify` | Recognises a limit that is not a plain 429, or names its reason. See below. |
-| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots. `maxConcurrency` caps the queue worker: devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). |
+| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots. `maxConcurrency` caps the queue worker: when the integration sets no `Definition.queueWorker.maximumConcurrency`, devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). That limit applies to the whole queue, for every tenant; set `Definition.queueWorker.maximumConcurrency` to another integer, or to `false` for no limit. |
 | `pacing` | `false` turns [pacing](#pacing) off for this module. Default: on. |
 | `shared` | `true` keeps the pacing state of each scope key in the app database, so parallel workers (Lambda containers) share it. Default: `false` (state in the process only). |
 | `userHints` | Text and links per `reason` for the `RATE_LIMITED` warning that the queue worker writes on the integration, for example `{ daily: { message, links: [{ label, url }] } }`. `message` replaces the default text. Keep both client-safe. |
@@ -380,6 +380,9 @@ message sees what the last one learned.
    less than a deferral, also in a queue worker. A longer wait throws
    `RateLimitError` without a call, with `preempted: true` and `statusCode`
    429. The `frigg.apimodule.requests` counter shows it with status `paced`.
+   A caller that sleeps until a block ends adds a random part of the block
+   (up to 1 s, or one interval of the key, within its budget), so many
+   workers do not all call at the reset.
 3. **A 429 blocks the key** for the provider's wait (`Retry-After`, the reset
    headers or `classify`; with no time, the `perMs` of the window that the
    reason names), at least 1 s. `minRetryAfterMs` and the jitter delay only
@@ -395,10 +398,13 @@ message sees what the last one learned.
    `[retryAt, retryAt + spread]`, where the spread is `max(wait, 1 s)` but
    never more than `FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS`. A backlog then drains
    at the provider's rate, not all in one second. A retry that can come back
-   inside the 900 s SQS delay stays inside it: when every slot up to then is
-   taken, the message takes no slot and comes back in the last minute of
-   that range, where the pacer looks again. A burst backlog never leaves the
-   delay tier.
+   inside the 900 s SQS delay stays inside it, and slots exist only inside
+   it. A retry past the range takes no slot, so it never makes later short
+   retries wait. When every slot up to the end of the range is taken, the
+   message takes no slot and comes back at a random point before the end of
+   the range. A message that the pacer defers again comes back at a random
+   point before its new slot, so newer messages do not keep it at the back.
+   A burst backlog never leaves the delay tier.
 6. **Shared state.** With `shared: true`, the block and the retry slots live
    on the Entity row of the module that makes the call, in
    `data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
@@ -408,7 +414,12 @@ message sees what the last one learned.
    `_id`), so parallel workers never get the same slot. The write does not
    change `updatedAt` or the other fields of `data`. Entity reads do not
    show `friggRateLimit`, and `updateEntity` merges its own fields into
-   `data` in one statement, so it never writes the state back. Only workers that call
+   `data` in one statement, so it never writes the state back. When the app
+   encrypts an Entity field (`encryption.schema.Entity`), `updateEntity`
+   writes `data` through the Prisma model so the field stays encrypted, and
+   writes the state back as it read it; a newer block can then be lost.
+   When the app encrypts the whole `data` field, the shared state is not
+   used. Only workers that call
    for the same entity share the state: two entities on one credential or
    one API key each keep their own. A Requester with no entity
    (`delegate.entity.id`) uses only its process state. Each process reads

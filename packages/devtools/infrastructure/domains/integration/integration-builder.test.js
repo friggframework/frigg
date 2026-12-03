@@ -447,6 +447,30 @@ describe('IntegrationBuilder', () => {
                 const result = await integrationBuilder.build(withModules(50), {});
                 expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
             });
+
+            const withSetting = (setting, ...limits) => {
+                const app = withModules(...limits);
+                app.integrations[0].Definition.queueWorker = {
+                    maximumConcurrency: setting,
+                };
+                return app;
+            };
+
+            it('uses Definition.queueWorker.maximumConcurrency over the modules', async () => {
+                const result = await integrationBuilder.build(
+                    withSetting(8, 3),
+                    {}
+                );
+                expect(sqsOf(result).maximumConcurrency).toBe(8);
+            });
+
+            it('sets nothing when Definition.queueWorker.maximumConcurrency is false', async () => {
+                const result = await integrationBuilder.build(
+                    withSetting(false, 3),
+                    {}
+                );
+                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
+            });
         });
 
         it('should add queue URL to environment variables', async () => {

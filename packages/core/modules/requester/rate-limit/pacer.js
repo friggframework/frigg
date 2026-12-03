@@ -28,8 +28,8 @@ const SHARED_FAILURE_PAUSE_MS = 30_000;
 const MIN_SHARED_BLOCK_STEP_MS = 250;
 // The SQS delay range: a paced retry that can come back inside it stays in it.
 const MAX_PACED_RETRY_MS = 900 * 1000;
-// When every slot of that range is taken: spread over its last minute.
-const FULL_RETRY_SPREAD_MS = 60_000;
+// The most that one caller waits past the end of a block, at random.
+const MAX_RELEASE_JITTER_MS = 1_000;
 // A retry without a known rate spreads over at least this time.
 const MIN_RETRY_SPREAD_MS = 1_000;
 const HEADER_PARSERS = ['ietf', 'resetHeaders'];
@@ -390,9 +390,26 @@ class RateLimitPacer {
 
         if (waitMs > budgetMs) return { granted: false, waitMs, reason };
         for (const bucket of buckets) bucket.take();
-        return waitMs > 0
-            ? { granted: true, waitMs, reason }
-            : { granted: true, waitMs: 0 };
+        if (waitMs === 0) return { granted: true, waitMs: 0 };
+        // Callers that wait for the end of a block do not all call at that
+        // moment: each one adds a random part of the block (up to 1 s, or one
+        // interval of the key), inside the budget, so the calls of many
+        // processes spread out.
+        const jitterMs =
+            reason === 'blocked'
+                ? Math.floor(
+                      this.random() *
+                          Math.max(
+                              Math.min(blockWaitMs, MAX_RELEASE_JITTER_MS),
+                              this.intervalMs({ scopeKey, policy }) ?? 0
+                          )
+                  )
+                : 0;
+        return {
+            granted: true,
+            waitMs: Math.max(waitMs, Math.min(waitMs + jitterMs, budgetMs)),
+            reason,
+        };
     }
 
     /**
@@ -486,36 +503,36 @@ class RateLimitPacer {
      * spread is max(waitMs, 1 s), but never more than
      * FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS.
      *
-     * A retry that can come back inside the SQS delay range (900 s) stays in
-     * it. When every slot up to the end of that range is taken, the message
-     * does not take a slot: it comes back at a random point in the last
-     * minute of the range, and the pacer defers it again without a call. So
-     * a burst backlog never leaves the delay tier, never spends receives,
-     * and never writes a user message.
+     * Slots exist only inside the SQS delay range (900 s from now):
+     * - A retry that cannot come back inside it (a long quota wait) takes no
+     *   slot, so it never moves the sequence past the range. It comes back at
+     *   a random point after notBefore, like a retry without a known rate.
+     * - When every slot up to the end of the range is taken, the message
+     *   takes no slot and comes back at a random point in the rest of the
+     *   range. The sequence moves back inside the range as time passes.
+     * So a burst backlog stays in the delay tier, never spends receives, and
+     * never writes a user message. (The queue worker moves a message that is
+     * paced again to a random point before its slot, so it is not put behind
+     * every newer message.)
      *
      * @returns {Promise<Date>}
      */
     async reserveRetry({ scopeKey, entityId, policy, notBefore, waitMs = 0 }) {
         const nb = notBefore.getTime();
         const delayEnd = this.now() + MAX_PACED_RETRY_MS;
-        const cap = nb <= delayEnd ? delayEnd : undefined;
         const intervalMs = scopeKey
             ? this.intervalMs({ scopeKey, policy })
             : undefined;
-        if (!intervalMs) {
+        if (!intervalMs || nb > delayEnd) {
             let spread = Math.min(
                 Math.max(waitMs, MIN_RETRY_SPREAD_MS),
                 jitterMaxMs(this.env)
             );
-            if (cap !== undefined) spread = Math.min(spread, cap - nb);
+            if (nb <= delayEnd) spread = Math.min(spread, delayEnd - nb);
             return new Date(nb + Math.floor(this.random() * spread));
         }
 
-        const options = {
-            notBefore,
-            intervalMs,
-            ...(cap !== undefined && { notAfter: new Date(cap) }),
-        };
+        const options = { notBefore, intervalMs, notAfter: new Date(delayEnd) };
         let slot;
         const store = this._shared(policy, entityId);
         if (store) {
@@ -525,11 +542,10 @@ class RateLimitPacer {
         }
         slot ??= await this.localStore.reserveSlot({ scopeKey }, options);
         if (slot === SLOTS_FULL) {
-            const spread = Math.min(FULL_RETRY_SPREAD_MS, cap - nb);
-            return new Date(cap - Math.floor(this.random() * spread));
+            return new Date(nb + Math.floor(this.random() * (delayEnd - nb)));
         }
         const at = slot.getTime() + Math.floor(this.random() * intervalMs);
-        return new Date(cap === undefined ? at : Math.min(at, cap));
+        return new Date(Math.min(at, delayEnd));
     }
 }
 

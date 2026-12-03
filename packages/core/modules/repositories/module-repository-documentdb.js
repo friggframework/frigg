@@ -1,5 +1,9 @@
 const { prisma } = require('../../database/prisma');
-const { entityDataFields, RATE_LIMIT_STATE_FIELD, dataSetPaths } = require('./entity-data');
+const {
+    dataSetPaths,
+    entityDataFields,
+    RATE_LIMIT_STATE_FIELD,
+} = require('./entity-data');
 const {
     toObjectId,
     fromObjectId,

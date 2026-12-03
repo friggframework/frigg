@@ -450,6 +450,36 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             expect(sent()[0].DelaySeconds).toBe(120);
         });
 
+        it('moves a message that is paced again to a random point before its slot', async () => {
+            const error = rateLimited(600 * SECOND);
+            error.paced = true;
+            error.preempted = true;
+            error.notBefore = new Date(NOW + 10 * SECOND);
+            worker._run.mockRejectedValue(error);
+            const body = {
+                ...BODY,
+                _frigg: {
+                    deferrals: 0,
+                    pacedDeferrals: 1,
+                    firstDeferredAt: new Date(NOW).toISOString(),
+                    deferralId: 'msg-1',
+                },
+            };
+            await run(sqsRecord({ body: JSON.stringify(body) }));
+            // 10 s + 0.5 * (600 s - 10 s)
+            expect(sent()[0].DelaySeconds).toBe(305);
+        });
+
+        it('keeps the slot of a message that is paced for the first time', async () => {
+            const error = rateLimited(600 * SECOND);
+            error.paced = true;
+            error.preempted = true;
+            error.notBefore = new Date(NOW + 10 * SECOND);
+            worker._run.mockRejectedValue(error);
+            await run();
+            expect(sent()[0].DelaySeconds).toBe(600);
+        });
+
         it('does not count a deferral that sent no call against maxDeferrals', async () => {
             process.env[MAX_DEFERRALS_ENV] = '2';
             const error = rateLimited(2 * SECOND);

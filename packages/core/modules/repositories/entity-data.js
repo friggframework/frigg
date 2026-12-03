@@ -1,6 +1,10 @@
 const {
     STATE_FIELD,
 } = require('../requester/rate-limit/state/rate-limit-state-repository-interface');
+const {
+    getEncryptedFields,
+    getFieldsToEncryptOnWrite,
+} = require('../../database/encryption/encryption-schema-registry');
 
 // Entity.data holds the integration's own fields and, under STATE_FIELD, the
 // shared rate-limit state that the pacer writes with atomic statements
@@ -38,8 +42,30 @@ function dataSetPaths(fields) {
     return paths;
 }
 
+/**
+ * True when an update may merge Entity.data with a raw statement. A raw
+ * statement skips the Prisma encryption extension, so it is used only when
+ * the app encrypts no Entity field on write. Otherwise the update goes
+ * through the Prisma model, which encrypts, and the rate-limit state is
+ * written back as it was read (the pacer's state is advisory and fails open).
+ */
+function canMergeEntityDataRaw() {
+    return getFieldsToEncryptOnWrite('Entity').length === 0;
+}
+
+/**
+ * True when Entity.data is stored as a JSON object that the pacer can merge
+ * its state into. When the app encrypts the whole `data` field, the column
+ * holds ciphertext and the shared rate-limit state is not used.
+ */
+function entityDataHoldsRateLimitState() {
+    return !getEncryptedFields('Entity').includes('data');
+}
+
 module.exports = {
     RATE_LIMIT_STATE_FIELD: STATE_FIELD,
+    canMergeEntityDataRaw,
     dataSetPaths,
     entityDataFields,
+    entityDataHoldsRateLimitState,
 };

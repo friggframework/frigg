@@ -772,6 +772,52 @@ describe('RateLimitPacer', () => {
             expect(hashRateLimitScope('')).toBeUndefined();
         });
     });
+    describe('the end of a block', () => {
+        it('spreads the callers that wait for it', async () => {
+            let r = 0;
+            const values = [0, 0.5, 0.999];
+            const pacer = new RateLimitPacer({
+                now: () => 1_000_000,
+                random: () => values[r++ % values.length],
+                env: {},
+            });
+            await pacer.block({
+                scopeKey: KEY,
+                until: new Date(1_000_000 + 1_000),
+            });
+            const waits = [];
+            for (let i = 0; i < 3; i++) {
+                const gate = await pacer.acquire({
+                    scopeKey: KEY,
+                    budgetMs: 5_000,
+                });
+                waits.push(gate.waitMs);
+            }
+            expect(waits).toEqual([1_000, 1_500, 1_999]);
+        });
+
+        it('keeps the spread inside the budget', async () => {
+            const pacer = new RateLimitPacer({
+                now: () => 1_000_000,
+                random: () => 0.999,
+                env: {},
+            });
+            await pacer.block({
+                scopeKey: KEY,
+                until: new Date(1_000_000 + 1_000),
+            });
+            const gate = await pacer.acquire({
+                scopeKey: KEY,
+                budgetMs: 1_200,
+            });
+            expect(gate).toEqual({
+                granted: true,
+                waitMs: 1_200,
+                reason: 'blocked',
+            });
+        });
+    });
+
     describe('paced retries stay in the SQS delay range', () => {
         const policy = { windows: [{ limit: 1, perMs: 60_000 }] };
 
@@ -795,11 +841,42 @@ describe('RateLimitPacer', () => {
             }
             const cap = now() + 900_000;
             expect(retries.every((d) => d.getTime() <= cap)).toBe(true);
-            // 15 slots of 60 s fit; the rest land in the last minute.
+            // 15 slots of 60 s fit; the rest take no slot and land at a
+            // random point between notBefore and the end of the range.
             expect(retries[3].getTime()).toBe(notBefore.getTime() + 210_000);
+            const middle =
+                notBefore.getTime() +
+                Math.floor((cap - notBefore.getTime()) / 2);
             for (const late of retries.slice(15)) {
-                expect(late.getTime()).toBeGreaterThanOrEqual(cap - 60_000);
+                expect(late.getTime()).toBe(middle);
             }
+        });
+
+        it('takes no slot for a retry past the range, so short retries keep their slots', async () => {
+            const now = clock();
+            const store = new RateLimitStateRepositoryMemory();
+            const reserve = jest.spyOn(store, 'reserveSlot');
+            const pacer = new RateLimitPacer({
+                now,
+                random: () => 0,
+                localStore: store,
+                env: {},
+            });
+            const hourly = await pacer.reserveRetry({
+                scopeKey: KEY,
+                policy,
+                notBefore: new Date(now() + 3_600_000),
+            });
+            expect(hourly).toEqual(new Date(now() + 3_600_000));
+            expect(reserve).not.toHaveBeenCalled();
+
+            const notBefore = new Date(now() + 1_000);
+            const short = await pacer.reserveRetry({
+                scopeKey: KEY,
+                policy,
+                notBefore,
+            });
+            expect(short).toEqual(notBefore);
         });
 
         it('does not move the slot sequence past the range', async () => {

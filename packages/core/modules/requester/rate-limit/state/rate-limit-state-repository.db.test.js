@@ -268,6 +268,56 @@ run(
             expect(row.data.other).toBe('kept');
         });
 
+        it('module repository: an update keeps encrypted Entity fields encrypted', async () => {
+            const {
+                registerCustomSchema,
+                resetCustomSchema,
+            } = require('../../../../database/encryption/encryption-schema-registry');
+            const {
+                createEncryptionExtension,
+            } = require('../../../../database/encryption/prisma-encryption-extension');
+            const { Cryptor } = require('../../../../encrypt/Cryptor');
+            const saved = {
+                id: process.env.AES_KEY_ID,
+                key: process.env.AES_KEY,
+            };
+            process.env.AES_KEY_ID = 'db-test-key';
+            process.env.AES_KEY = 'db-test-aes-key-32-characters-ok';
+            registerCustomSchema({ Entity: { fields: ['data.secret'] } });
+            try {
+                const [ModuleRepository] = moduleRepositories();
+                const moduleRepo = new ModuleRepository();
+                moduleRepo.prisma = clients[0].$extends(
+                    createEncryptionExtension({
+                        cryptor: new Cryptor({ shouldUseAws: false }),
+                    })
+                );
+                const until = new Date(Date.now() + 60_000);
+                await repos[0].block(loc, until);
+
+                const updated = await moduleRepo.updateEntity(loc.entityId, {
+                    secret: 'plain-value',
+                });
+
+                const row = await clients[0].entity.findUnique({
+                    where: { id: entity.id },
+                });
+                expect(typeof row.data.secret).toBe('string');
+                expect(row.data.secret).not.toBe('plain-value');
+                expect(row.data.other).toBe('kept');
+                expect(updated.secret).toBe('plain-value');
+                expect(await repos[1].read(loc)).toEqual({
+                    blockedUntil: until,
+                });
+            } finally {
+                resetCustomSchema();
+                process.env.AES_KEY_ID = saved.id;
+                process.env.AES_KEY = saved.key;
+                if (saved.id === undefined) delete process.env.AES_KEY_ID;
+                if (saved.key === undefined) delete process.env.AES_KEY;
+            }
+        });
+
         it('module repository: an update never writes the state, and a read never shows it', async () => {
             const [ModuleRepository] = moduleRepositories();
             const moduleRepo = new ModuleRepository();

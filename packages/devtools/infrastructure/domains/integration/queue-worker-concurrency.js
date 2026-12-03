@@ -4,7 +4,11 @@
  * `static rateLimit`. The module only describes the provider; devtools
  * decides the deployment.
  *
- * The value is the smallest `maxConcurrency` of the integration's modules.
+ * `maximumConcurrency` limits the whole queue of the integration, for every
+ * tenant, while `maxConcurrency` describes one key of the provider. So the
+ * integration decides it: `Definition.queueWorker.maximumConcurrency` sets
+ * it (an integer), or turns it off (`false`). When the integration sets
+ * nothing, the value is the smallest `maxConcurrency` of its modules.
  * It becomes the SQS event source's `maximumConcurrency`, which AWS bounds to
  * 2..1000, and never more than the worker's reserved concurrency. An SQS
  * event source that hits `maximumConcurrency` leaves the messages in the
@@ -40,12 +44,28 @@ function declaredMaxConcurrency(integration) {
 }
 
 /**
+ * Where the value comes from: the integration's own setting, or its modules.
+ * @returns {{ value: number|undefined, source: 'integration'|'modules'|'off'|'none' }}
+ */
+function queueWorkerConcurrencySource(integration) {
+    const setting = integration?.Definition?.queueWorker?.maximumConcurrency;
+    if (setting === false) return { value: undefined, source: 'off' };
+    if (Number.isInteger(setting) && setting > 0) {
+        return { value: setting, source: 'integration' };
+    }
+    const declared = declaredMaxConcurrency(integration);
+    return declared === undefined
+        ? { value: undefined, source: 'none' }
+        : { value: declared, source: 'modules' };
+}
+
+/**
  * @returns {number|undefined} the SQS `maximumConcurrency` for the queue
- *   worker, or undefined when no module declares `maxConcurrency` or the
+ *   worker, or undefined when it is off, nothing declares a value, or the
  *   value is not below the reserved concurrency.
  */
 function queueWorkerMaximumConcurrency(integration, reservedConcurrency) {
-    const declared = declaredMaxConcurrency(integration);
+    const declared = queueWorkerConcurrencySource(integration).value;
     if (declared === undefined) return undefined;
     const value = Math.max(declared, SQS_MIN_MAXIMUM_CONCURRENCY);
     return value < reservedConcurrency ? value : undefined;
@@ -54,5 +74,6 @@ function queueWorkerMaximumConcurrency(integration, reservedConcurrency) {
 module.exports = {
     SQS_MIN_MAXIMUM_CONCURRENCY,
     declaredMaxConcurrency,
+    queueWorkerConcurrencySource,
     queueWorkerMaximumConcurrency,
 };

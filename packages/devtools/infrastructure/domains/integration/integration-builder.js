@@ -35,6 +35,7 @@ const {
 const { queueArnFromUrl } = require('../shared/utilities/sqs-queue-arn');
 const {
     declaredMaxConcurrency,
+    queueWorkerConcurrencySource,
     queueWorkerMaximumConcurrency,
 } = require('./queue-worker-concurrency');
 const { bundledPrismaEngineExcludes } = require('../shared/lambda-architectures');
@@ -441,7 +442,8 @@ class IntegrationBuilder extends InfrastructureBuilder {
         // Create Queue Worker function
         const queueWorkerName = `${integrationName}QueueWorker`;
         const queueWorkerReservedConcurrency = 20;
-        // ADR-049 section 6, 2a: the modules' maxConcurrency caps the worker.
+        // ADR-049 section 6, 2a: the integration's queueWorker setting, else
+        // the modules' maxConcurrency, caps the whole queue worker.
         const maximumConcurrency = queueWorkerMaximumConcurrency(
             integration,
             queueWorkerReservedConcurrency
@@ -474,7 +476,11 @@ class IntegrationBuilder extends InfrastructureBuilder {
         console.log(`      ✓ Queue worker function defined`);
         if (maximumConcurrency !== undefined) {
             console.log(
-                `      ✓ Queue worker maximumConcurrency ${maximumConcurrency} (module maxConcurrency ${declaredMaxConcurrency(integration)})`
+                `      ✓ Queue worker maximumConcurrency ${maximumConcurrency} for the whole queue (${
+                    queueWorkerConcurrencySource(integration).source === 'integration'
+                        ? 'Definition.queueWorker.maximumConcurrency'
+                        : `smallest module maxConcurrency ${declaredMaxConcurrency(integration)}; set Definition.queueWorker.maximumConcurrency to change or false to turn off`
+                })`
             );
         }
     }

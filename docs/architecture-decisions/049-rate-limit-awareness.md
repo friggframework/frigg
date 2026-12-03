@@ -464,12 +464,19 @@ newest 50 items. The stored messages append, and `testAuth` and
 `docs/reference/api-module-definition-and-functions.md`:
 
 - 2a: a token bucket for each `windows` entry with `limit` and `perMs`, and a
-  block of the scope key when `remaining` is 0. Devtools sets the SQS event
-  source's `maximumConcurrency` of the queue worker to the smallest
-  `maxConcurrency` of the integration's modules (at least 2, the AWS
-  minimum; not set when it is not below the reserved concurrency of 20).
-  Unlike a lower reserved concurrency, `maximumConcurrency` leaves extra
-  messages in the queue and does not spend their receives.
+  block of the scope key when `remaining` is 0. Callers that wait for the
+  end of a block each add a random part of it (up to 1 s, or one interval
+  of the key, inside their budget), so many processes do not all call at
+  the reset. Devtools sets the SQS event source's `maximumConcurrency` of
+  the queue worker. `maximumConcurrency` limits the whole queue, for every
+  tenant, while `maxConcurrency` describes one key, so the integration
+  decides: `Definition.queueWorker.maximumConcurrency` sets it (an
+  integer) or turns it off (`false`). With no setting, devtools uses the
+  smallest `maxConcurrency` of the integration's modules and says so in the
+  build output (at least 2, the AWS minimum; not set when it is not below
+  the reserved concurrency of 20). Unlike a lower reserved concurrency,
+  `maximumConcurrency` leaves extra messages in the queue and does not
+  spend their receives.
 - 2b: the state lives on the entity, as planned (question 14), in
   `Entity.data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
   (epoch ms), with no new table and no migration. Each pacer write is one
@@ -478,8 +485,14 @@ newest 50 items. The stored messages append, and `testAuth` and
   and DocumentDB an `update` or `findAndModify` with `$inc` on the entity
   `_id`. A read-then-write would give two workers the same slot. Entity
   reads and updates never carry this field: `updateEntity` merges its fields
-  into `data` (PostgreSQL `data || $1`, MongoDB `$set` of `data.<key>`), so it
-  cannot write back an old value, and a hydrated entity does not show it.
+  into `data` (PostgreSQL `data || $1` in one transaction with the other
+  columns, MongoDB `$set` of `data.<key>`), so it cannot write back an old
+  value, and a hydrated entity does not show it. A raw statement skips the
+  Prisma encryption extension, so when the app encrypts any Entity field,
+  `updateEntity` writes `data` through the Prisma model instead. It then
+  writes the state back as it read it: a newer block or slot can be lost,
+  and pacing fails open. When the app encrypts the whole `data` field, the
+  shared state is not used and pacing stays in process.
 
 A 429 blocks the key for the provider's time only: the `Retry-After`, reset
 or classified time, or for a static hint the `perMs` of the window that the
@@ -502,11 +515,17 @@ its behaviour (A.4).
    deferred message its own retry slot, one call apart at the known rate.
    Without it every deferred message of a backlog came back in the same
    second. A paced retry that can come back inside the 900 s SQS delay stays
-   inside it: when every slot of that range is taken, the message takes no
-   slot and comes back in the last minute of the range, where the pacer
-   defers it again without a call. So a burst backlog never moves to the
-   scheduler or the visibility tier, never spends a receive, and never
-   writes a `RATE_LIMITED` message.
+   inside it, and slots exist only inside it. A retry past the range (a
+   long quota wait) takes no slot, so it cannot move the sequence past the
+   range and make later short retries wait. When every slot of the range is
+   taken, the message takes no slot and comes back at a random point
+   between its earliest time and the end of the range. A message that the
+   pacer defers again comes back at a random point before its new slot, so
+   newer messages do not keep it at the back. So a burst backlog never
+   moves to the scheduler or the visibility tier, never spends a receive,
+   and never writes a `RATE_LIMITED` message. Slots are never given back:
+   a message that calls before its slot leaves the sequence too long, and
+   it moves back as time passes.
 3. *A read before the call.* With `shared: true`, a worker reads the block
    from the entity before a call, at most once per second for each key
    (`FRIGG_RATE_LIMIT_SHARED_CACHE_MS`). 2b planned to use the hydration

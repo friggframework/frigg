@@ -1,5 +1,10 @@
 const { prisma } = require('../../database/prisma');
-const { entityDataFields, RATE_LIMIT_STATE_FIELD, dataSetPaths } = require('./entity-data');
+const {
+    canMergeEntityDataRaw,
+    dataSetPaths,
+    entityDataFields,
+    RATE_LIMIT_STATE_FIELD,
+} = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
 /**
@@ -349,21 +354,34 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
 
         // A shallow merge with one `$set` path for each field: the rate-limit
         // state that the pacer writes in the same document is never written
-        // back. A key that cannot be a path segment falls back to a whole
-        // `data` write, which keeps the state as it was read.
+        // back. A key that cannot be a path segment, or an app that encrypts
+        // an Entity field (a raw command skips encryption), falls back to a
+        // whole `data` write through the Prisma model, which keeps the state
+        // as it was read.
         const fields = entityDataFields(dynamicData);
         if (Object.keys(fields).length > 0) {
             const paths =
-                existing.data && typeof existing.data === 'object'
+                existing.data &&
+                typeof existing.data === 'object' &&
+                canMergeEntityDataRaw()
                     ? dataSetPaths(fields)
                     : null;
             if (paths) {
-                await this.prisma.$runCommandRaw({
+                const result = await this.prisma.$runCommandRaw({
                     update: 'Entity',
                     updates: [
                         { q: { _id: { $oid: entityId } }, u: { $set: paths } },
                     ],
                 });
+                const writeError =
+                    result?.writeErrors?.[0] || result?.writeConcernError;
+                if (writeError || (result && result.ok !== undefined && !result.ok)) {
+                    throw new Error(
+                        `Entity data update failed: ${
+                            writeError?.errmsg || 'command not acknowledged'
+                        }`
+                    );
+                }
             } else {
                 const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
                 schemaUpdates.data = {
