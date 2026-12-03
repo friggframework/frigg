@@ -2,6 +2,9 @@
 
 ## Overview
 
+> For the cryptography inventory, post-quantum TLS and the CloudFront edge
+> option, see [Post-Quantum Readiness](post-quantum-readiness.md).
+
 Frigg provides built-in support for data encryption to help you secure sensitive information in your integrations. The framework automatically configures AWS KMS (Key Management Service) for field-level encryption when enabled in your application definition.
 
 ## Default Encryption: AES Keys
