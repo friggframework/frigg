@@ -289,6 +289,34 @@ describe('OAuth2Requester proactive refresh', () => {
         expect(upstream.apiCalls).toHaveLength(5);
     });
 
+    it('turns itself off for the instance when the refreshed token has no expires_in', async () => {
+        const { fetch, upstream } = makeFetch({
+            tokenResponse: (up) => {
+                up.validAccessToken = `access-new-${up.tokenCalls}`;
+                return jsonResponse(200, { access_token: up.validAccessToken });
+            },
+        });
+        const { requester } = makeRequester({
+            RequesterClass: OptedInRequester,
+            fetch,
+            accessTokenExpire: inMinutes(1),
+        });
+        const realNow = Date.now;
+        let now = realNow();
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+        try {
+            for (let i = 0; i < 5; i++) {
+                await requester._get({ url: API_URL });
+                now += 10 * MINUTE;
+            }
+        } finally {
+            Date.now.mockRestore();
+        }
+
+        // One proactive refresh, then none: the 401 path stays the fallback.
+        expect(upstream.tokenCalls).toBe(1);
+    });
+
     it('does not refresh before every request when the new token also expires inside the window', async () => {
         const { fetch, upstream } = makeFetch({
             tokenResponse: (up) => {
@@ -399,6 +427,71 @@ describe('OAuth2Requester proactive refresh', () => {
             await expect(requester._get({ url: API_URL })).rejects.toThrow();
 
             expect(delegate.invalidAuthCalls).toBeGreaterThan(0);
+        });
+    });
+
+    describe('scheduled refresh API', () => {
+        it('isProactiveRefreshEnabled is true only for an opted-in refresh_token grant', () => {
+            const { fetch } = makeFetch();
+            expect(makeRequester({ fetch }).requester.isProactiveRefreshEnabled()).toBe(false);
+            expect(
+                makeRequester({ RequesterClass: OptedInRequester, fetch }).requester.isProactiveRefreshEnabled()
+            ).toBe(true);
+            expect(
+                makeRequester({
+                    RequesterClass: OptedInRequester,
+                    fetch,
+                    refresh_token: null,
+                }).requester.isProactiveRefreshEnabled()
+            ).toBe(false);
+            expect(
+                makeRequester({
+                    RequesterClass: OptedInRequester,
+                    fetch,
+                    grant_type: 'client_credentials',
+                }).requester.isProactiveRefreshEnabled()
+            ).toBe(false);
+        });
+
+        it('refreshAuthNow shares the refresh with a concurrent request and advances the auth generation', async () => {
+            const { fetch, upstream } = makeFetch();
+            const { requester, delegate } = makeRequester({
+                RequesterClass: OptedInRequester,
+                fetch,
+                accessTokenExpire: inMinutes(1),
+            });
+            const generation = requester._authGeneration;
+
+            const [refreshed] = await Promise.all([
+                requester.refreshAuthNow(),
+                requester._get({ url: API_URL }),
+            ]);
+
+            expect(refreshed).toBe(true);
+            expect(upstream.tokenCalls).toBe(1);
+            expect(delegate.tokenUpdates).toBe(1);
+            expect(requester._authGeneration).toBe(generation + 1);
+        });
+
+        it('refreshAuthNow does not start a nested proactive refresh', async () => {
+            class OwnRefreshUrl extends OptedInRequester {
+                async refreshAccessToken() {
+                    // A module that refreshes through its own URL, not tokenUri.
+                    await this._get({ url: API_URL });
+                    return this.setTokens({ access_token: 'access-own', expires_in: 1800 });
+                }
+            }
+            const { fetch, upstream } = makeFetch();
+            const { requester } = makeRequester({
+                RequesterClass: OwnRefreshUrl,
+                fetch,
+                accessTokenExpire: inMinutes(1),
+            });
+
+            await expect(requester.refreshAuthNow()).resolves.toBe(true);
+
+            expect(upstream.tokenCalls).toBe(0);
+            expect(requester.access_token).toBe('access-own');
         });
     });
 });

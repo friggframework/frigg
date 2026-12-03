@@ -6,11 +6,18 @@ const integration = (id, type = 'crm') => ({
     config: { type },
 });
 
-/** A module whose API opted in to the proactive refresh (refreshBeforeExpiryMs > 0). */
-function optedIn(credentialId, refreshAuth = jest.fn(async () => true)) {
+/**
+ * A module whose API opted in to the proactive refresh. refreshAuth is the
+ * unshared refresh: the script must never call it.
+ */
+function optedIn(credentialId, refreshAuthNow = jest.fn(async () => true)) {
     return {
         credential: credentialId ? { id: credentialId } : undefined,
-        api: { refreshBeforeExpiryMs: 300_000, refreshAuth },
+        api: {
+            isProactiveRefreshEnabled: () => true,
+            refreshAuthNow,
+            refreshAuth: jest.fn(async () => true),
+        },
     };
 }
 
@@ -18,7 +25,8 @@ function optedIn(credentialId, refreshAuth = jest.fn(async () => true)) {
 function notOptedIn() {
     return {
         api: {
-            refreshBeforeExpiryMs: 0,
+            isProactiveRefreshEnabled: () => false,
+            refreshAuthNow: jest.fn(async () => true),
             refreshAuth: jest.fn(async () => true),
         },
     };
@@ -66,12 +74,12 @@ describe('RefreshOAuthTokensScript', () => {
         expect(
             context.commands.integrations.listIntegrations
         ).toHaveBeenCalledWith({ status: 'ENABLED' });
-        expect(instances.i1.modules.crm.api.refreshAuth).toHaveBeenCalledTimes(
-            1
-        );
-        expect(instances.i2.modules.crm.api.refreshAuth).toHaveBeenCalledTimes(
-            1
-        );
+        expect(
+            instances.i1.modules.crm.api.refreshAuthNow
+        ).toHaveBeenCalledTimes(1);
+        expect(
+            instances.i2.modules.crm.api.refreshAuthNow
+        ).toHaveBeenCalledTimes(1);
         expect(report).toMatchObject({
             dryRun: false,
             integrations: 2,
@@ -87,10 +95,10 @@ describe('RefreshOAuthTokensScript', () => {
         await script.execute({});
 
         expect(
-            instances.i1.modules.books.api.refreshAuth
+            instances.i1.modules.books.api.refreshAuthNow
         ).not.toHaveBeenCalled();
         expect(
-            instances.i2.modules.books.api.refreshAuth
+            instances.i2.modules.books.api.refreshAuthNow
         ).not.toHaveBeenCalled();
     });
 
@@ -100,8 +108,8 @@ describe('RefreshOAuthTokensScript', () => {
         const report = await script.execute({});
 
         const calls =
-            instances.i1.modules.crm.api.refreshAuth.mock.calls.length +
-            instances.i2.modules.crm.api.refreshAuth.mock.calls.length;
+            instances.i1.modules.crm.api.refreshAuthNow.mock.calls.length +
+            instances.i2.modules.crm.api.refreshAuthNow.mock.calls.length;
         expect(calls).toBe(1);
         expect(report).toMatchObject({ credentials: 1, refreshed: 1 });
     });
@@ -125,13 +133,15 @@ describe('RefreshOAuthTokensScript', () => {
         const report = await script.execute({ moduleKey: 'crm' });
 
         expect(
-            instances.i1.modules.other.api.refreshAuth
+            instances.i1.modules.other.api.refreshAuthNow
         ).not.toHaveBeenCalled();
         expect(report).toMatchObject({ credentials: 2, refreshed: 2 });
     });
 
     it('counts a rejected refresh as dead', async () => {
-        instances.i2.modules.crm.api.refreshAuth = jest.fn(async () => false);
+        instances.i2.modules.crm.api.refreshAuthNow = jest.fn(
+            async () => false
+        );
 
         const report = await script.execute({});
 
@@ -139,7 +149,7 @@ describe('RefreshOAuthTokensScript', () => {
     });
 
     it('counts a transport failure by status and goes on', async () => {
-        instances.i1.modules.crm.api.refreshAuth = jest.fn(async () => {
+        instances.i1.modules.crm.api.refreshAuthNow = jest.fn(async () => {
             const error = new Error(
                 '[Frigg] Token refresh transport failure (status 503)'
             );
@@ -184,7 +194,9 @@ describe('RefreshOAuthTokensScript', () => {
     it('refreshes nothing on a dry run', async () => {
         const report = await script.execute({ dryRun: true });
 
-        expect(instances.i1.modules.crm.api.refreshAuth).not.toHaveBeenCalled();
+        expect(
+            instances.i1.modules.crm.api.refreshAuthNow
+        ).not.toHaveBeenCalled();
         expect(report).toMatchObject({
             dryRun: true,
             credentials: 2,
@@ -199,5 +211,89 @@ describe('RefreshOAuthTokensScript', () => {
         }));
 
         await expect(script.execute({})).rejects.toThrow('db down');
+    });
+
+    it('never calls the unshared refreshAuth()', async () => {
+        await script.execute({});
+
+        expect(instances.i1.modules.crm.api.refreshAuth).not.toHaveBeenCalled();
+        expect(instances.i2.modules.crm.api.refreshAuth).not.toHaveBeenCalled();
+    });
+
+    it('skips a module whose API has no isProactiveRefreshEnabled (an older core)', async () => {
+        instances.i2 = {
+            modules: {
+                crm: {
+                    api: {
+                        refreshBeforeExpiryMs: 300_000,
+                        refreshAuth: jest.fn(),
+                    },
+                },
+            },
+        };
+
+        const report = await script.execute({});
+
+        expect(instances.i2.modules.crm.api.refreshAuth).not.toHaveBeenCalled();
+        expect(report).toMatchObject({
+            credentials: 1,
+            refreshed: 1,
+            skipped: 1,
+        });
+    });
+
+    describe('with real OAuth2Requester APIs', () => {
+        const { OAuth2Requester } = require('@friggframework/core');
+
+        class OptedInApi extends OAuth2Requester {
+            static refreshBeforeExpiryMs = 300_000;
+        }
+
+        const api = (params) => {
+            const instance = new OptedInApi({
+                grant_type: 'authorization_code',
+                access_token: 'access',
+                refresh_token: 'refresh',
+                ...params,
+            });
+            instance.refreshAuth = jest.fn(async () => true);
+            return instance;
+        };
+
+        it('refreshes an opted-in refresh_token grant through the shared refresh', async () => {
+            const crm = api();
+            instances = {
+                i1: {
+                    modules: { crm: { credential: { id: 'c1' }, api: crm } },
+                },
+            };
+            context.commands.integrations.listIntegrations = jest.fn(
+                async () => [integration('i1')]
+            );
+
+            const report = await script.execute({});
+
+            expect(crm.refreshAuth).toHaveBeenCalledTimes(1);
+            expect(report).toMatchObject({ credentials: 1, refreshed: 1 });
+        });
+
+        it('skips client_credentials and a credential with no refresh token', async () => {
+            const clientCredentials = api({ grant_type: 'client_credentials' });
+            const noRefreshToken = api({ refresh_token: null });
+            instances = {
+                i1: { modules: { crm: { api: clientCredentials } } },
+                i2: { modules: { crm: { api: noRefreshToken } } },
+            };
+
+            const report = await script.execute({});
+
+            expect(clientCredentials.refreshAuth).not.toHaveBeenCalled();
+            expect(noRefreshToken.refreshAuth).not.toHaveBeenCalled();
+            expect(report).toMatchObject({
+                credentials: 0,
+                refreshed: 0,
+                skipped: 2,
+            });
+        });
     });
 });

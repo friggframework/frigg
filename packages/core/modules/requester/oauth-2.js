@@ -137,22 +137,32 @@ class OAuth2Requester extends Requester {
     }
 
     /**
+     * True when the module opted in (`refreshBeforeExpiryMs` > 0) and a
+     * refresh token is held. Off for the `client_credentials` grant:
+     * getTokenFromClientCredentials() reports any failure, a 503 too, as
+     * invalid auth, which would disable a working credential. Without a
+     * refresh token, the provider rejects the refresh, which would also mark
+     * the credential invalid.
+     *
+     * @returns {boolean}
+     */
+    isProactiveRefreshEnabled() {
+        if (!this.refreshBeforeExpiryMs) return false;
+        if (this.grant_type === 'client_credentials') return false;
+        return Boolean(this.refresh_token);
+    }
+
+    /**
      * True when proactive refresh is on and the access token expires within
      * `refreshBeforeExpiryMs`. `accessTokenExpire` can be a Date, or an ISO
      * string from the credential store. An unknown or unreadable expiry
      * returns false: the 401 path handles that token.
      *
-     * Only for a grant with a refresh token. The client_credentials grant is
-     * left out: getTokenFromClientCredentials() reports any failure,
-     * a 503 too, as invalid auth, which would disable a working credential.
-     *
      * @returns {boolean}
      */
     _isTokenExpiringSoon() {
-        if (!this.refreshBeforeExpiryMs) return false;
+        if (!this.isProactiveRefreshEnabled()) return false;
         if (!this.accessTokenExpire) return false;
-        if (this.grant_type === 'client_credentials') return false;
-        if (!this.refresh_token) return false;
         const expiresAt = new Date(this.accessTokenExpire).getTime();
         if (Number.isNaN(expiresAt)) return false;
         return expiresAt - Date.now() <= this.refreshBeforeExpiryMs;

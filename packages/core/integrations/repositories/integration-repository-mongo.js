@@ -66,10 +66,12 @@ class IntegrationRepositoryMongo extends IntegrationRepositoryInterface {
      * @returns {Promise<Array>} Array of integration objects (possibly empty)
      */
     async findIntegrations({ type, status } = {}) {
-        // Prisma's MongoDB connector has no JSON path filter, so a where on
-        // config.type throws. The type is filtered after the read.
-        const where = {};
-        if (status) {
+        let where = {};
+        if (type) {
+            const ids = await this._findIdsByType(type, { status });
+            if (ids.length === 0) return [];
+            where = { id: { in: ids } };
+        } else if (status) {
             where.status = status;
         }
 
@@ -80,9 +82,7 @@ class IntegrationRepositoryMongo extends IntegrationRepositoryInterface {
             },
         });
 
-        return integrations
-            .filter((integration) => !type || integration.config?.type === type)
-            .map((integration) => ({
+        return integrations.map((integration) => ({
             id: integration.id,
             entitiesIds: integration.entities.map((e) => e.id),
             userId: integration.userId,
@@ -92,6 +92,28 @@ class IntegrationRepositoryMongo extends IntegrationRepositoryInterface {
             messages: integration.messages,
             createdAt: integration.createdAt,
         }));
+    }
+
+    /**
+     * Ids of the integrations whose config.type is `type`. Prisma's MongoDB
+     * connector has no JSON path filter (a where on config.type throws), so
+     * the filter runs as a raw query and returns the ids only.
+     *
+     * @param {string} type - Integration type (config.type)
+     * @param {Object} [options]
+     * @param {string} [options.status] - Integration status
+     * @param {number} [options.limit] - Most ids to return
+     * @returns {Promise<string[]>}
+     * @private
+     */
+    async _findIdsByType(type, { status, limit } = {}) {
+        const filter = { 'config.type': type };
+        if (status) filter.status = status;
+        const options = { projection: { _id: 1 } };
+        if (limit) options.limit = limit;
+
+        const docs = await this.prisma.integration.findRaw({ filter, options });
+        return (docs ?? []).map(({ _id }) => String(_id?.$oid ?? _id));
     }
 
     /**
@@ -154,17 +176,13 @@ class IntegrationRepositoryMongo extends IntegrationRepositoryInterface {
      * @returns {Promise<Object>} Integration object
      */
     async findIntegrationByName(name) {
-        const integration = await this.prisma.integration.findFirst({
-            where: {
-                config: {
-                    path: ['type'],
-                    equals: name,
-                },
-            },
-            include: {
-                entities: true,
-            },
-        });
+        const [id] = await this._findIdsByType(name, { limit: 1 });
+        const integration = id
+            ? await this.prisma.integration.findUnique({
+                  where: { id },
+                  include: { entities: true },
+              })
+            : null;
 
         if (!integration) {
             throw new Error(`Integration with name ${name} not found`);

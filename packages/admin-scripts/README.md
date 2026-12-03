@@ -232,7 +232,7 @@ Set `admin.includeBuiltinScripts: true` in the app definition to register the sc
 
 ### `refresh-oauth-tokens`
 
-Refreshes the OAuth2 access token of every module that opts in to proactive refresh (`static refreshBeforeExpiryMs` > 0 on its API class, see the API module reference), for every `ENABLED` integration. It refreshes each credential once, even when several integrations share it, and runs 5 refreshes at a time. Modules that do not opt in are never refreshed. This is important for providers whose refresh token is single-use.
+Refreshes the OAuth2 access token of every module that opts in to proactive refresh (`static refreshBeforeExpiryMs` > 0 on its API class, see the API module reference), for every `ENABLED` integration. It skips a credential with no refresh token and the `client_credentials` grant (`isProactiveRefreshEnabled()`), and refreshes through `refreshAuthNow()`, the shared refresh that the 401 retry uses. It refreshes each credential once, even when several integrations share it, and runs 5 refreshes at a time. Modules that do not opt in are never refreshed. This is important for providers whose refresh token is single-use.
 
 Input (all optional):
 

@@ -789,9 +789,10 @@ class Requester extends Delegate {
      * A failure here does not fail the request. The request goes out with
      * the current token, and the 401 path stays the fallback. After a
      * failure, no proactive refresh runs for PROACTIVE_REFRESH_COOLDOWN_MS.
-     * The same cooldown applies after a refresh whose new token still
-     * expires inside the window (no `expires_in`, or a lifetime shorter
-     * than the window). Without it, every request would refresh.
+     * After a refresh whose new token still expires inside the window (no
+     * `expires_in`, or a lifetime shorter than the window), the proactive
+     * refresh is off for this instance. Without that, every request would
+     * refresh.
      * Concurrent callers share one refresh through _refreshAuthOnce().
      *
      * @param {string} url - The request URL. A call to the token endpoint
@@ -819,14 +820,17 @@ class Requester extends Delegate {
         }
         if (refreshed) {
             if (this._isTokenExpiringSoon()) {
+                // No expires_in, or a lifetime shorter than the window: the
+                // new token always looks expiring, so a cooldown would only
+                // space out a refresh on every request. Turn the proactive
+                // refresh off for this instance. The 401 path stays.
                 this.logger.warn(
-                    'The refreshed token expires inside the proactive refresh window',
+                    'The refreshed token expires inside the proactive refresh window, proactive refresh is off for this instance',
                     {
                         eventName: `${this.logger.name}.proactive_refresh_window_too_long`,
                     }
                 );
-                this._proactiveRefreshNotBefore =
-                    Date.now() + PROACTIVE_REFRESH_COOLDOWN_MS;
+                this._proactiveRefreshNotBefore = Infinity;
             }
             return;
         }
@@ -838,6 +842,32 @@ class Requester extends Delegate {
         if (!this.access_token && tokenBefore) {
             this.access_token = tokenBefore;
         }
+    }
+
+    /**
+     * Refreshes the token now, through the same path as the refresh after a
+     * 401: one refresh at a time per instance (concurrent requests share
+     * it), inside the refresh marker (so the refresh's own requests never
+     * start a proactive refresh), and the auth generation advances. For
+     * scheduled refreshers, such as the built-in `refresh-oauth-tokens`
+     * admin script. Call refreshAuth() directly only from inside a refresh.
+     *
+     * @returns {Promise<boolean>} True if the instance holds a usable token.
+     */
+    refreshAuthNow() {
+        return this._refreshAuthOnce();
+    }
+
+    /**
+     * True when a scheduled refresher may refresh this instance's token
+     * ahead of expiry. Off by default, for the same reason as
+     * _isTokenExpiringSoon(). OAuth2Requester turns it on with
+     * `refreshBeforeExpiryMs`.
+     *
+     * @returns {boolean}
+     */
+    isProactiveRefreshEnabled() {
+        return false;
     }
 
     /**

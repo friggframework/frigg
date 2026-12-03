@@ -392,7 +392,7 @@ describe('IntegrationRepositoryMongo.appendRateLimitMessage', () => {
     });
 });
 
-describe('IntegrationRepositoryMongo.findIntegrations', () => {
+describe('IntegrationRepositoryMongo find by type', () => {
     const row = (id, type, status = 'ENABLED') => ({
         id,
         userId: 'u1',
@@ -404,42 +404,82 @@ describe('IntegrationRepositoryMongo.findIntegrations', () => {
         entities: [{ id: `e-${id}` }],
     });
 
-    function makeFindRepo(rows) {
+    // Prisma's MongoDB connector has no JSON path filter: a where on
+    // config.type throws a validation error. The type filter goes to the
+    // database through findRaw, which returns extended JSON ids.
+    function makeFindRepo({ rawIds = [], rows = [] } = {}) {
         const repo = new IntegrationRepositoryMongo();
-        repo.prisma = { integration: { findMany: jest.fn(async () => rows) } };
+        repo.prisma = {
+            integration: {
+                findRaw: jest.fn(async () => rawIds.map((id) => ({ _id: { $oid: id } }))),
+                findMany: jest.fn(async () => rows),
+                findUnique: jest.fn(async ({ where }) => rows.find((r) => r.id === where.id) ?? null),
+            },
+        };
         return repo;
     }
 
-    // Prisma's MongoDB connector has no JSON path filter: a where on
-    // config.type throws a validation error.
-    it('does not send a JSON path filter to Prisma', async () => {
-        const repo = makeFindRepo([]);
+    describe('findIntegrations', () => {
+        it('filters the type in the database and loads only the matching rows', async () => {
+            const repo = makeFindRepo({ rawIds: ['i1', 'i3'], rows: [row('i1', 'hubspot'), row('i3', 'hubspot')] });
 
-        await repo.findIntegrations({ type: 'hubspot', status: 'ENABLED' });
+            const found = await repo.findIntegrations({ type: 'hubspot', status: 'ENABLED' });
 
-        const { where } = repo.prisma.integration.findMany.mock.calls[0][0];
-        expect(where).toEqual({ status: 'ENABLED' });
+            expect(repo.prisma.integration.findRaw).toHaveBeenCalledWith({
+                filter: { 'config.type': 'hubspot', status: 'ENABLED' },
+                options: { projection: { _id: 1 } },
+            });
+            const { where } = repo.prisma.integration.findMany.mock.calls[0][0];
+            expect(where).toEqual({ id: { in: ['i1', 'i3'] } });
+            expect(found.map(({ id }) => id)).toEqual(['i1', 'i3']);
+            expect(found[0]).toMatchObject({ entitiesIds: ['e-i1'], config: { type: 'hubspot' } });
+        });
+
+        it('returns no integration and skips the second read when no row has the type', async () => {
+            const repo = makeFindRepo();
+
+            const found = await repo.findIntegrations({ type: 'hubspot' });
+
+            expect(repo.prisma.integration.findRaw.mock.calls[0][0].filter).toEqual({ 'config.type': 'hubspot' });
+            expect(repo.prisma.integration.findMany).not.toHaveBeenCalled();
+            expect(found).toEqual([]);
+        });
+
+        it('sends no JSON path filter to Prisma without a type', async () => {
+            const repo = makeFindRepo({ rows: [row('i1', 'hubspot'), row('i2', 'other')] });
+
+            const found = await repo.findIntegrations({ status: 'ENABLED' });
+
+            expect(repo.prisma.integration.findRaw).not.toHaveBeenCalled();
+            const { where } = repo.prisma.integration.findMany.mock.calls[0][0];
+            expect(where).toEqual({ status: 'ENABLED' });
+            expect(found).toHaveLength(2);
+        });
     });
 
-    it('keeps only the integrations of the requested type', async () => {
-        const repo = makeFindRepo([
-            row('i1', 'hubspot'),
-            row('i2', 'other'),
-            row('i3', 'hubspot'),
-            { ...row('i4', 'hubspot'), config: null },
-        ]);
+    describe('findIntegrationByName', () => {
+        it('finds the first integration of the type without a JSON path filter', async () => {
+            const repo = makeFindRepo({ rawIds: ['i2'], rows: [row('i2', 'hubspot')] });
 
-        const found = await repo.findIntegrations({ type: 'hubspot' });
+            const found = await repo.findIntegrationByName('hubspot');
 
-        expect(found.map(({ id }) => id)).toEqual(['i1', 'i3']);
-        expect(found[0]).toMatchObject({ entitiesIds: ['e-i1'], config: { type: 'hubspot' } });
-    });
+            expect(repo.prisma.integration.findRaw).toHaveBeenCalledWith({
+                filter: { 'config.type': 'hubspot' },
+                options: { projection: { _id: 1 }, limit: 1 },
+            });
+            expect(repo.prisma.integration.findUnique).toHaveBeenCalledWith({
+                where: { id: 'i2' },
+                include: { entities: true },
+            });
+            expect(found).toMatchObject({ id: 'i2', entitiesIds: ['e-i2'] });
+        });
 
-    it('returns every integration when no type is given', async () => {
-        const repo = makeFindRepo([row('i1', 'hubspot'), row('i2', 'other')]);
+        it('throws when no integration has the type', async () => {
+            const repo = makeFindRepo();
 
-        const found = await repo.findIntegrations({});
-
-        expect(found).toHaveLength(2);
+            await expect(repo.findIntegrationByName('hubspot')).rejects.toThrow(
+                'Integration with name hubspot not found'
+            );
+        });
     });
 });

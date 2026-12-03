@@ -106,7 +106,12 @@ class AdminScriptBuilder extends InfrastructureBuilder {
         };
 
         if (hasScripts) {
-            console.log(`  Processing ${adminScripts.length} scripts...`);
+            const builtinNote = adminConfig.includeBuiltinScripts
+                ? ' and the built-in scripts'
+                : '';
+            console.log(
+                `  Processing ${adminScripts.length} app scripts${builtinNote}...`
+            );
             this.createAdminScriptQueue(result, appDefinition);
             this.createScriptExecutorFunction(appDefinition, result, usePrismaLayer);
             this.createAdminScriptRoutes(appDefinition, result, usePrismaLayer);
@@ -115,9 +120,6 @@ class AdminScriptBuilder extends InfrastructureBuilder {
                 const name = script.Definition?.name || 'unknown';
                 console.log(`    ✓ Registered script: ${name}`);
             });
-            if (adminConfig.includeBuiltinScripts) {
-                console.log('    ✓ Built-in scripts enabled');
-            }
         }
 
         if (hasReports) {

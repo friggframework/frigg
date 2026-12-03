@@ -113,9 +113,12 @@ class RefreshOAuthTokensScript extends AdminScriptBase {
         return [...apis.values()];
     }
 
+    // refreshAuthNow() is the shared refresh of the 401 retry: one refresh
+    // per instance at a time, and the refresh's own requests never start a
+    // proactive refresh.
     async _refresh(api, report) {
         try {
-            if (await api.refreshAuth()) report.refreshed += 1;
+            if (await api.refreshAuthNow()) report.refreshed += 1;
             else report.dead += 1;
         } catch (error) {
             count(report.failed, String(error?.statusCode ?? 'error'));
@@ -123,11 +126,15 @@ class RefreshOAuthTokensScript extends AdminScriptBase {
     }
 }
 
+// Opted in (refreshBeforeExpiryMs), holds a refresh token, and not the
+// client_credentials grant: see OAuth2Requester.isProactiveRefreshEnabled().
+// A refresh outside these would mark a working credential invalid.
 function optedIn(module) {
     const api = module?.api;
     return (
-        typeof api?.refreshAuth === 'function' &&
-        Number(api.refreshBeforeExpiryMs) > 0
+        typeof api?.isProactiveRefreshEnabled === 'function' &&
+        typeof api.refreshAuthNow === 'function' &&
+        api.isProactiveRefreshEnabled() === true
     );
 }
 
