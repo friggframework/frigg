@@ -465,6 +465,19 @@ describe('@friggframework/schemas', () => {
             expect(result.valid).toBe(true);
         });
 
+        test('accepts the nodejs24.x runtime (OpenSSL 3.5, hybrid post-quantum TLS)', () => {
+            const config = {
+                service: "test-service",
+                provider: {
+                    name: "aws",
+                    runtime: "nodejs24.x"
+                }
+            };
+
+            const result = validateServerlessConfig(config);
+            expect(result.valid).toBe(true);
+        });
+
         test('should validate complete serverless config', () => {
             const config = {
                 frameworkVersion: ">=3.17.0",
