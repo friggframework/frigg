@@ -92,6 +92,15 @@ describe('function-environments', () => {
             expect(getAdminFunctionNames({})).toEqual([]);
             expect(getAdminFunctionNames({ adminScripts: [] })).toEqual([]);
         });
+
+        it('returns the admin functions when only the built-in scripts are on', () => {
+            expect(
+                getAdminFunctionNames({ admin: { includeBuiltinScripts: true } })
+            ).toEqual(['adminScriptRouter', 'adminScriptExecutor']);
+            expect(
+                getAdminFunctionNames({ admin: { includeBuiltinScripts: false } })
+            ).toEqual([]);
+        });
     });
 
     describe('applyFunctionEnvironments', () => {

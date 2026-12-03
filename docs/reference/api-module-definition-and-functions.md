@@ -456,6 +456,44 @@ nested call can only lower each limit, field by field. A field that is not a
 finite number, or a negative `maxInProcessWaitMs`, sets nothing. `0` means never
 sleep: every hinted wait throws `RateLimitError`.
 
+## Proactive token refresh (`static refreshBeforeExpiryMs`)
+
+By default an `OAuth2Requester` refreshes the access token only after the
+provider answers 401. Each expired token then costs one failed call. A module
+can refresh before the request instead:
+
+```javascript
+class Api extends OAuth2Requester {
+    static refreshBeforeExpiryMs = 5 * 60_000; // refresh 5 minutes before expiry
+}
+```
+
+- Before each request, the requester refreshes when `accessTokenExpire` is
+  within the window or already past. Concurrent requests share one refresh.
+- `accessTokenExpire` must reach a new invocation: add it to
+  `apiPropertiesToPersist.credential`. The store returns it as an ISO string,
+  which the requester reads. An unknown or unreadable expiry turns the check
+  off for that request.
+- A failed proactive refresh does not fail the request. The request goes out
+  with the current token, the 401 path stays the fallback, and no proactive
+  refresh runs for 60 s.
+- If the new token also expires inside the window (no `expires_in`, or a
+  lifetime shorter than the window), the requester logs a warning and turns
+  the proactive refresh off for that instance. Keep the window shorter than
+  the token lifetime.
+- A call to `tokenUri` itself never starts a proactive refresh, and the
+  `client_credentials` grant is left out.
+- A constructor param `refreshBeforeExpiryMs` overrides the class value. `0`
+  turns it off.
+- Opt in only when the provider's refresh token survives a refresh (HubSpot,
+  for example). With single-use refresh tokens, each extra refresh is one more
+  rotation that a concurrent invocation can lose.
+- A scheduled refresher (for example the built-in `refresh-oauth-tokens` admin
+  script) checks `isProactiveRefreshEnabled()` (opted in, a refresh token held,
+  not `client_credentials`) and calls `refreshAuthNow()`. `refreshAuthNow()`
+  uses the same shared refresh as the 401 retry. Do not call `refreshAuth()`
+  from outside a refresh.
+
 ## Complete OAuth2 Example
 
 ```javascript

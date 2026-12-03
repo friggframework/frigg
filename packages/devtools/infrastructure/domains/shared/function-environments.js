@@ -74,17 +74,21 @@ function getIntegrationFunctionNames(integration) {
 }
 
 /**
- * Admin-script functions, when the feature is on (mirrors
- * AdminScriptBuilder.shouldExecute). Both can instantiate arbitrary
- * integrations, so they belong in every integration's queue-URL consumer
- * set.
+ * Admin-script functions, when AdminScriptBuilder creates them: the app
+ * declares admin scripts, or turns on the built-in scripts. Both can
+ * instantiate arbitrary integrations, so they belong in every
+ * integration's queue-URL consumer set.
  *
  * @param {Object} appDefinition
  * @returns {string[]}
  */
 function getAdminFunctionNames(appDefinition = {}) {
-    return Array.isArray(appDefinition.adminScripts) &&
-        appDefinition.adminScripts.length > 0
+    const hasAppScripts =
+        Array.isArray(appDefinition.adminScripts) &&
+        appDefinition.adminScripts.length > 0;
+    const hasBuiltinScripts =
+        appDefinition.admin?.includeBuiltinScripts === true;
+    return hasAppScripts || hasBuiltinScripts
         ? ['adminScriptRouter', 'adminScriptExecutor']
         : [];
 }

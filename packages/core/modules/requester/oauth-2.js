@@ -116,6 +116,62 @@ class OAuth2Requester extends Requester {
 
         /** @type {boolean} Whether this requester supports token refresh */
         this.isRefreshable = true;
+
+        /**
+         * @type {number} Refresh the access token before a request when it
+         * expires within this many ms. 0 turns it off (the default). A
+         * module opts in with `static refreshBeforeExpiryMs`; the
+         * constructor param overrides the class value. Opt in only when the
+         * provider's refresh token survives a refresh, and persist
+         * `accessTokenExpire` in `apiPropertiesToPersist.credential` so a
+         * new invocation knows the expiry.
+         */
+        const refreshBeforeExpiryMs =
+            params?.refreshBeforeExpiryMs ??
+            this.constructor.refreshBeforeExpiryMs ??
+            0;
+        this.refreshBeforeExpiryMs =
+            Number.isFinite(refreshBeforeExpiryMs) && refreshBeforeExpiryMs > 0
+                ? refreshBeforeExpiryMs
+                : 0;
+    }
+
+    /**
+     * True when the module opted in (`refreshBeforeExpiryMs` > 0) and a
+     * refresh token is held. Off for the `client_credentials` grant:
+     * getTokenFromClientCredentials() reports any failure, a 503 too, as
+     * invalid auth, which would disable a working credential. Without a
+     * refresh token, the provider rejects the refresh, which would also mark
+     * the credential invalid.
+     *
+     * @returns {boolean}
+     */
+    isProactiveRefreshEnabled() {
+        if (!this.refreshBeforeExpiryMs) return false;
+        if (this.grant_type === 'client_credentials') return false;
+        return Boolean(this.refresh_token);
+    }
+
+    /**
+     * True when proactive refresh is on and the access token expires within
+     * `refreshBeforeExpiryMs`. `accessTokenExpire` can be a Date, or an ISO
+     * string from the credential store. An unknown or unreadable expiry
+     * returns false: the 401 path handles that token.
+     *
+     * @returns {boolean}
+     */
+    _isTokenExpiringSoon() {
+        if (!this.isProactiveRefreshEnabled()) return false;
+        if (!this.accessTokenExpire) return false;
+        const expiresAt = new Date(this.accessTokenExpire).getTime();
+        if (Number.isNaN(expiresAt)) return false;
+        return expiresAt - Date.now() <= this.refreshBeforeExpiryMs;
+    }
+
+    /** True when the URL, without its query, is `tokenUri`. */
+    _isTokenRequest(url) {
+        if (!this.tokenUri || typeof url !== 'string') return false;
+        return url.split('?')[0] === String(this.tokenUri).split('?')[0];
     }
 
     /**
