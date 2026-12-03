@@ -216,6 +216,26 @@ function staticHint(policy, reason, now) {
     return waitMs > 0 ? hintFromWait(waitMs, now, { source: 'static' }) : null;
 }
 
+/**
+ * How long a throttle blocks the whole scope key: the provider's time only.
+ * A parsed or classified hint gives it directly. A static hint is
+ * `max(window.perMs, minRetryAfterMs)`; only the named window is the
+ * provider's, so `minRetryAfterMs` delays the one message, not the key.
+ * Returns 0 when the provider gave no time.
+ */
+function scopeBlockMs(hint, policy) {
+    if (!hint || !Number.isFinite(hint.waitMs)) return 0;
+    if (hint.source !== 'static') return Math.max(0, hint.waitMs);
+    const window = policy?.windows?.find(
+        (candidate) =>
+            candidate &&
+            candidate.name === hint.reason &&
+            Number.isFinite(candidate.perMs) &&
+            candidate.perMs > 0
+    );
+    return window?.perMs ?? 0;
+}
+
 function withClassified(hint, classified) {
     return {
         ...hint,
@@ -314,6 +334,7 @@ function inProcessBudgetMs({
 }
 
 module.exports = {
+    scopeBlockMs,
     DEFAULT_PARSERS,
     JITTER_MAX_MS,
     MIN_HINTED_WAIT_MS,

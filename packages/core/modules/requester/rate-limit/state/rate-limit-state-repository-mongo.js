@@ -1,5 +1,6 @@
 const {
     RateLimitStateRepositoryInterface,
+    SLOTS_FULL,
     STATE_FIELD,
     stateMemberName,
 } = require('./rate-limit-state-repository-interface');
@@ -95,16 +96,24 @@ class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
         });
     }
 
-    async reserveSlot({ entityId, scopeKey }, { notBefore, intervalMs }) {
+    async reserveSlot(
+        { entityId, scopeKey },
+        { notBefore, notAfter, intervalMs }
+    ) {
         const filter = entityFilter(entityId);
         if (!filter) return null;
         const path = this._path(scopeKey, 'nextSlotMs');
         const step = slotStepMs(intervalMs);
         const notBeforeMs = notBefore.getTime();
+        const notAfterMs = notAfter ? notAfter.getTime() : undefined;
+        const ahead =
+            notAfterMs === undefined
+                ? { $gte: notBeforeMs }
+                : { $gte: notBeforeMs, $lte: notAfterMs };
         for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             const advanced = await this._command({
                 findAndModify: COLLECTION,
-                query: { ...filter, [path]: { $gte: notBeforeMs } },
+                query: { ...filter, [path]: ahead },
                 update: { $inc: { [path]: step } },
                 fields: { [path]: 1 },
                 new: false,
@@ -134,10 +143,21 @@ class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
             const exists = await this._command({
                 find: COLLECTION,
                 filter,
-                projection: { _id: 1 },
+                projection: { [path]: 1 },
                 limit: 1,
             });
-            if (!exists?.cursor?.firstBatch?.length) return null;
+            const doc = exists?.cursor?.firstBatch?.[0];
+            if (!doc) return null;
+            const next = toNumber(
+                doc.data?.[STATE_FIELD]?.[stateMemberName(scopeKey)]?.nextSlotMs
+            );
+            if (
+                notAfterMs !== undefined &&
+                next !== null &&
+                next > notAfterMs
+            ) {
+                return SLOTS_FULL;
+            }
         }
         throw new Error(
             `rate-limit slot for ${scopeKey} not reserved after ${MAX_ATTEMPTS} attempts`

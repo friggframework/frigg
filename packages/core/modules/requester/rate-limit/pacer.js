@@ -3,6 +3,7 @@ const { BUILT_IN_PARSERS, headerValue } = require('./parsers');
 const {
     RateLimitStateRepositoryMemory,
 } = require('./state/rate-limit-state-repository-memory');
+const { SLOTS_FULL } = require('./state/rate-limit-state-repository-interface');
 
 // ADR-049 section 6: pacing. 2a is the in-process part (token buckets from
 // `windows`, a block from the headers). 2b is the shared part: the block and
@@ -25,6 +26,10 @@ const DEFAULT_JITTER_MAX_MS = 5 * 60 * 1000;
 const SHARED_FAILURE_PAUSE_MS = 30_000;
 // A block that moves by less than this is not written again to the store.
 const MIN_SHARED_BLOCK_STEP_MS = 250;
+// The SQS delay range: a paced retry that can come back inside it stays in it.
+const MAX_PACED_RETRY_MS = 900 * 1000;
+// When every slot of that range is taken: spread over its last minute.
+const FULL_RETRY_SPREAD_MS = 60_000;
 // A retry without a known rate spreads over at least this time.
 const MIN_RETRY_SPREAD_MS = 1_000;
 const HEADER_PARSERS = ['ietf', 'resetHeaders'];
@@ -269,8 +274,12 @@ class RateLimitPacer {
                 this._sharedStore = createRateLimitStateRepository();
             }
         } catch (error) {
-            this._sharedStore = null;
+            // Try again after the pause: a cold start can fail on its first
+            // database connection.
+            this._sharedStore = undefined;
+            this._sharedPausedUntil = this.now() + SHARED_FAILURE_PAUSE_MS;
             this._reportFailure('create', error);
+            return null;
         }
         return this._sharedStore;
     }
@@ -477,42 +486,50 @@ class RateLimitPacer {
      * spread is max(waitMs, 1 s), but never more than
      * FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS.
      *
+     * A retry that can come back inside the SQS delay range (900 s) stays in
+     * it. When every slot up to the end of that range is taken, the message
+     * does not take a slot: it comes back at a random point in the last
+     * minute of the range, and the pacer defers it again without a call. So
+     * a burst backlog never leaves the delay tier, never spends receives,
+     * and never writes a user message.
+     *
      * @returns {Promise<Date>}
      */
     async reserveRetry({ scopeKey, entityId, policy, notBefore, waitMs = 0 }) {
+        const nb = notBefore.getTime();
+        const delayEnd = this.now() + MAX_PACED_RETRY_MS;
+        const cap = nb <= delayEnd ? delayEnd : undefined;
         const intervalMs = scopeKey
             ? this.intervalMs({ scopeKey, policy })
             : undefined;
         if (!intervalMs) {
-            const spread = Math.min(
+            let spread = Math.min(
                 Math.max(waitMs, MIN_RETRY_SPREAD_MS),
                 jitterMaxMs(this.env)
             );
-            return new Date(
-                notBefore.getTime() + Math.floor(this.random() * spread)
-            );
+            if (cap !== undefined) spread = Math.min(spread, cap - nb);
+            return new Date(nb + Math.floor(this.random() * spread));
         }
 
+        const options = {
+            notBefore,
+            intervalMs,
+            ...(cap !== undefined && { notAfter: new Date(cap) }),
+        };
         let slot;
         const store = this._shared(policy, entityId);
         if (store) {
             slot = await this._storeCall('reserveSlot', () =>
-                store.reserveSlot(
-                    { entityId, scopeKey },
-                    { notBefore, intervalMs }
-                )
+                store.reserveSlot({ entityId, scopeKey }, options)
             );
         }
-        slot ??= await this.localStore.reserveSlot(
-            { scopeKey },
-            {
-                notBefore,
-                intervalMs,
-            }
-        );
-        return new Date(
-            slot.getTime() + Math.floor(this.random() * intervalMs)
-        );
+        slot ??= await this.localStore.reserveSlot({ scopeKey }, options);
+        if (slot === SLOTS_FULL) {
+            const spread = Math.min(FULL_RETRY_SPREAD_MS, cap - nb);
+            return new Date(cap - Math.floor(this.random() * spread));
+        }
+        const at = slot.getTime() + Math.floor(this.random() * intervalMs);
+        return new Date(cap === undefined ? at : Math.min(at, cap));
     }
 }
 

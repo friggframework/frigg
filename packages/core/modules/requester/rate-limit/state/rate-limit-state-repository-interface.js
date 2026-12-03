@@ -41,15 +41,20 @@ class RateLimitStateRepositoryInterface {
     /**
      * Take the next retry slot of the key, in one atomic step:
      * `slot = max(nextSlotMs, notBefore)`, then `nextSlotMs = slot + intervalMs`.
-     * Two callers never get the same slot.
+     * Two callers never get the same slot. When `slot` would be after
+     * `notAfter`, nothing changes and the result is SLOTS_FULL: the sequence
+     * never runs further ahead than the caller can wait.
      * @param {RateLimitLocation} location
-     * @param {{ notBefore: Date, intervalMs: number }} options
-     * @returns {Promise<Date|null>} the start of the slot
+     * @param {{ notBefore: Date, notAfter?: Date, intervalMs: number }} options
+     * @returns {Promise<Date|null|typeof SLOTS_FULL>} the start of the slot
      */
     async reserveSlot(/* location, { notBefore, intervalMs } */) {
         throw new Error('reserveSlot must be implemented by subclass');
     }
 }
+
+/** reserveSlot result: every slot up to `notAfter` is taken. */
+const SLOTS_FULL = Symbol.for('@friggframework/core.rate-limit-slots-full');
 
 /** The JSON field in Entity.data that holds the state. */
 const STATE_FIELD = 'friggRateLimit';
@@ -64,6 +69,7 @@ function stateMemberName(scopeKey) {
 
 module.exports = {
     RateLimitStateRepositoryInterface,
+    SLOTS_FULL,
     STATE_FIELD,
     stateMemberName,
 };

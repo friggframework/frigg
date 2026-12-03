@@ -228,14 +228,17 @@ class Worker {
         const knownRetryAt = validDate(error.retryAt);
         const earliest = knownRetryAt ?? new Date(now + limits.probeMs);
         // The requester already spread a paced error over the key's slots.
-        const retryAt = error.paced
-            ? earliest
-            : jitteredRetryAt(
-                  earliest,
-                  Math.max(0, earliest.getTime() - now),
-                  { ...limits, now },
-                  this._random
-              );
+        // An error from a module with no rate-limit policy keeps its exact
+        // retryAt: no policy, no change (ADR-049 A.4).
+        const retryAt =
+            error.paced || error.declaredPolicy !== true
+                ? earliest
+                : jitteredRetryAt(
+                      earliest,
+                      Math.max(0, earliest.getTime() - now),
+                      { ...limits, now },
+                      this._random
+                  );
         const counters = nextDeferral(body, now, record.messageId, {
             preempted: error.preempted === true,
             maxPacedDeferrals: limits.maxPacedDeferrals,

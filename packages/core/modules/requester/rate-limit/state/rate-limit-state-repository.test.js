@@ -10,6 +10,7 @@ const {
 const {
     createRateLimitStateRepository,
 } = require('./rate-limit-state-repository-factory');
+const { SLOTS_FULL } = require('./rate-limit-state-repository-interface');
 
 // The parallel behaviour of the database adapters is tested against real
 // databases in rate-limit-state-repository.db.test.js.
@@ -74,6 +75,21 @@ describe('RateLimitStateRepositoryMemory', () => {
                 intervalMs: 100,
             })
         ).toEqual(at(90_100));
+    });
+
+    it('takes no slot past notAfter, and does not move the sequence', async () => {
+        const options = {
+            notBefore: at(10_000),
+            notAfter: at(10_100),
+            intervalMs: 100,
+        };
+        expect(await repo.reserveSlot(LOC, options)).toEqual(at(10_000));
+        expect(await repo.reserveSlot(LOC, options)).toEqual(at(10_100));
+        expect(await repo.reserveSlot(LOC, options)).toBe(SLOTS_FULL);
+        expect(await repo.reserveSlot(LOC, options)).toBe(SLOTS_FULL);
+        expect(
+            await repo.reserveSlot(LOC, { notBefore: at(0), intervalMs: 100 })
+        ).toEqual(at(10_200));
     });
 
     it('rounds a fractional interval up to whole milliseconds', async () => {

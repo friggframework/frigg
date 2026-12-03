@@ -1,4 +1,5 @@
 const { prisma } = require('../../database/prisma');
+const { entityDataFields, RATE_LIMIT_STATE_FIELD, dataSetPaths } = require('./entity-data');
 const {
     toObjectId,
     fromObjectId,
@@ -133,7 +134,7 @@ class ModuleRepositoryDocumentDB extends ModuleRepositoryInterface {
             name: name ?? null,
             moduleName: moduleName ?? null,
             externalId: externalId ?? null,
-            data: dynamicData,
+            data: entityDataFields(dynamicData),
         };
         const insertedId = await insertOne(this.prisma, 'Entity', document);
         const created = await findOne(this.prisma, 'Entity', { _id: insertedId });
@@ -170,8 +171,28 @@ class ModuleRepositoryDocumentDB extends ModuleRepositoryInterface {
         if (moduleName !== undefined) updatePayload.moduleName = moduleName;
         if (externalId !== undefined) updatePayload.externalId = externalId;
 
-        if (Object.keys(dynamicData).length > 0) {
-            updatePayload.data = { ...(existing.data || {}), ...dynamicData };
+        // A shallow merge with one `$set` path for each field: the rate-limit
+        // state that the pacer writes in the same document is never written
+        // back. A key that cannot be a path segment falls back to a whole
+        // `data` write, which keeps the state as it was read.
+        const fields = entityDataFields(dynamicData);
+        if (Object.keys(fields).length > 0) {
+            const paths =
+                existing.data && typeof existing.data === 'object'
+                    ? dataSetPaths(fields)
+                    : null;
+            if (paths) {
+                Object.assign(updatePayload, paths);
+            } else {
+                const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
+                updatePayload.data = {
+                    ...entityDataFields(existing.data),
+                    ...fields,
+                    ...(state !== undefined && {
+                        [RATE_LIMIT_STATE_FIELD]: state,
+                    }),
+                };
+            }
         }
 
         await updateOne(
@@ -333,7 +354,7 @@ class ModuleRepositoryDocumentDB extends ModuleRepositoryInterface {
     }
 
     _mapEntity(doc, credential) {
-        const dynamicData = doc?.data || {};
+        const dynamicData = entityDataFields(doc?.data);
         return {
             id: fromObjectId(doc?._id),
             credential,

@@ -236,7 +236,7 @@ that the runtime does not read: only `static rateLimit` on the API class counts.
 | `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`. Default: all three. A name that is not built in throws a `TypeError` when the API class is constructed. |
 | `resetDeltaUnit` | The unit of a delta in the reset headers: `'s'` (default) or `'ms'`. Set `'ms'` when the provider sends `X-RateLimit-Reset: 60000` for one minute. The size of a delta cannot show its unit (60000 s is also a real daily reset), so the parser cannot find it. Epoch values are not changed. Another value throws a `TypeError` when the API class is constructed. |
 | `classify` | Recognises a limit that is not a plain 429, or names its reason. See below. |
-| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots. `maxConcurrency` is documentation only. |
+| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots. `maxConcurrency` caps the queue worker: devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). |
 | `pacing` | `false` turns [pacing](#pacing) off for this module. Default: on. |
 | `shared` | `true` keeps the pacing state of each scope key in the app database, so parallel workers (Lambda containers) share it. Default: `false` (state in the process only). |
 | `userHints` | Text and links per `reason` for the `RATE_LIMITED` warning that the queue worker writes on the integration, for example `{ daily: { message, links: [{ label, url }] } }`. `message` replaces the default text. Keep both client-safe. |
@@ -381,8 +381,9 @@ message sees what the last one learned.
    `RateLimitError` without a call, with `preempted: true` and `statusCode`
    429. The `frigg.apimodule.requests` counter shows it with status `paced`.
 3. **A 429 blocks the key** for the provider's wait (`Retry-After`, the reset
-   headers or `classify`), at least 1 s. `minRetryAfterMs` and the jitter
-   delay only the message that got the 429, not the other calls on the key.
+   headers or `classify`; with no time, the `perMs` of the window that the
+   reason names), at least 1 s. `minRetryAfterMs` and the jitter delay only
+   the message that got the 429, not the other calls on the key.
 4. **Maximum block.** No block is longer than `FRIGG_RATE_LIMIT_MAX_BLOCK_MS`
    (default 15 minutes). A longer limit, such as a daily quota, is left to
    the next call: its 429 defers that one message for the provider's time.
@@ -393,7 +394,11 @@ message sees what the last one learned.
    in its slot. With no known rate, the retry lands at a random point in
    `[retryAt, retryAt + spread]`, where the spread is `max(wait, 1 s)` but
    never more than `FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS`. A backlog then drains
-   at the provider's rate, not all in one second.
+   at the provider's rate, not all in one second. A retry that can come back
+   inside the 900 s SQS delay stays inside it: when every slot up to then is
+   taken, the message takes no slot and comes back in the last minute of
+   that range, where the pacer looks again. A burst backlog never leaves the
+   delay tier.
 6. **Shared state.** With `shared: true`, the block and the retry slots live
    on the Entity row of the module that makes the call, in
    `data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
@@ -401,10 +406,9 @@ message sees what the last one learned.
    atomic statement (a PostgreSQL `UPDATE ... RETURNING` on the `data`
    column, a MongoDB `update` or `findAndModify` with `$inc` on the entity
    `_id`), so parallel workers never get the same slot. The write does not
-   change `updatedAt` or the other fields of `data`. An entity update
-   (`updateEntity`) reads and writes all of `data`, so one that runs at the
-   same moment can write back an older value; the jitter inside each slot
-   limits the effect. Only workers that call
+   change `updatedAt` or the other fields of `data`. Entity reads do not
+   show `friggRateLimit`, and `updateEntity` merges its own fields into
+   `data` in one statement, so it never writes the state back. Only workers that call
    for the same entity share the state: two entities on one credential or
    one API key each keep their own. A Requester with no entity
    (`delegate.entity.id`) uses only its process state. Each process reads
@@ -413,7 +417,8 @@ message sees what the last one learned.
    or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 250 ms),
    never stops a call: the pacer logs `frigg.rate_limit.shared_state_failed`,
    counts `frigg.rate_limit.shared_state_failures`, uses its process state,
-   and tries the store again after 30 s.
+   and tries the store again after 30 s. A store that cannot be made is
+   also tried again after 30 s.
 
 The `windows` token buckets are in each process. N parallel workers can each
 use the full burst, so the total can be N times the window. Only the block
@@ -451,8 +456,9 @@ logs, errors and `Entity.data`.
 
 #### The queue worker
 
-The queue worker adds full jitter to a deferral that the Requester did not
-pace: `retryAt` plus a random part of `min(wait, FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS)`
+For a module that declares `static rateLimit`, the queue worker adds full
+jitter to a deferral that the Requester did not pace (a module with no
+policy keeps its exact `retryAt`): `retryAt` plus a random part of `min(wait, FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS)`
 (default 5 minutes, `0` turns it off). When `retryAt` is in the 900 s SQS
 delay range, the jitter keeps it in that range. A deferral with
 `preempted: true` sent no call, so it does not count against

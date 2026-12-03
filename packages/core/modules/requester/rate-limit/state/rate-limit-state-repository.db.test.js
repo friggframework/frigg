@@ -16,6 +16,8 @@ const {
     RateLimitStateRepositoryPostgres,
 } = require('./rate-limit-state-repository-postgres');
 
+const { SLOTS_FULL } = require('./rate-limit-state-repository-interface');
+
 const MONGO_URL = process.env.RATE_LIMIT_STATE_PARITY_MONGO_URL;
 const POSTGRES_URL = process.env.RATE_LIMIT_STATE_PARITY_POSTGRES_URL;
 
@@ -34,6 +36,12 @@ const adapters = [
             return new PrismaClient({ datasourceUrl: MONGO_URL });
         },
         Repository: RateLimitStateRepositoryMongo,
+        moduleRepositories: () => [
+            // The DocumentDB repository is covered by its unit test: its raw
+            // ObjectId filters do not match through Prisma's Mongo driver.
+            require('../../../repositories/module-repository-mongo')
+                .ModuleRepositoryMongo,
+        ],
         missingId: '0123456789abcdef01234567',
     },
     POSTGRES_URL && {
@@ -45,6 +53,10 @@ const adapters = [
             return new PrismaClient({ datasourceUrl: POSTGRES_URL });
         },
         Repository: RateLimitStateRepositoryPostgres,
+        moduleRepositories: () => [
+            require('../../../repositories/module-repository-postgres')
+                .ModuleRepositoryPostgres,
+        ],
         missingId: '2147483000',
     },
 ].filter(Boolean);
@@ -56,7 +68,7 @@ const run =
 
 run(
     'rate-limit state in Entity.data on a real database ($name)',
-    ({ client, Repository, missingId }) => {
+    ({ client, Repository, missingId, moduleRepositories }) => {
         let clients;
         let repos;
         let entity;
@@ -161,6 +173,29 @@ run(
             expect(new Set(ms).size).toBe(ms.length);
         });
 
+        it('takes no slot past notAfter, also in parallel', async () => {
+            const notBefore = new Date(Date.now() + 5_000);
+            const notAfter = new Date(notBefore.getTime() + 9 * INTERVAL);
+            const results = await fanOut((repo) =>
+                repo.reserveSlot(loc, {
+                    notBefore,
+                    notAfter,
+                    intervalMs: INTERVAL,
+                })
+            );
+            const taken = results.filter((r) => r instanceof Date);
+            expect(offsets(taken, notBefore)).toEqual(contiguous(10));
+            expect(results.filter((r) => r === SLOTS_FULL)).toHaveLength(
+                WORKERS * PER_WORKER - 10
+            );
+            const row = await clients[0].entity.findUnique({
+                where: { id: entity.id },
+            });
+            expect(row.data.friggRateLimit[SCOPE].nextSlotMs).toBe(
+                notBefore.getTime() + 10 * INTERVAL
+            );
+        });
+
         it('keeps the latest of parallel blocks', async () => {
             const base = Date.now() + 10_000;
             await fanOut((repo) =>
@@ -204,6 +239,59 @@ run(
                 nextSlotMs: expect.any(Number),
             });
             expect(row.updatedAt).toEqual(entity.updatedAt);
+        });
+        it('keeps every slot when entity updates run at the same time', async () => {
+            const ModuleRepository = moduleRepositories()[0];
+            const moduleRepo = new ModuleRepository();
+            moduleRepo.prisma = clients[0];
+            const notBefore = new Date(Date.now() + 5_000);
+
+            const [slots] = await Promise.all([
+                reserveAll(notBefore),
+                Promise.all(
+                    Array.from({ length: 10 }, (_, i) =>
+                        moduleRepo.updateEntity(loc.entityId, { [`f${i}`]: i })
+                    )
+                ),
+            ]);
+
+            expect(offsets(slots, notBefore)).toEqual(
+                contiguous(WORKERS * PER_WORKER)
+            );
+            const row = await clients[0].entity.findUnique({
+                where: { id: entity.id },
+            });
+            expect(row.data.friggRateLimit[SCOPE].nextSlotMs).toBe(
+                notBefore.getTime() + WORKERS * PER_WORKER * INTERVAL
+            );
+            expect(row.data.f9).toBe(9);
+            expect(row.data.other).toBe('kept');
+        });
+
+        it('module repository: an update never writes the state, and a read never shows it', async () => {
+            const [ModuleRepository] = moduleRepositories();
+            const moduleRepo = new ModuleRepository();
+            moduleRepo.prisma = clients[0];
+            const until = new Date(Date.now() + 60_000);
+            await repos[0].block(loc, until);
+
+            const updated = await moduleRepo.updateEntity(loc.entityId, {
+                other: 'changed',
+                added: { nested: true },
+                friggRateLimit: { [SCOPE]: { blockedUntil: 1 } },
+            });
+            const found = await moduleRepo.findEntityById(loc.entityId);
+
+            expect(await repos[1].read(loc)).toEqual({
+                blockedUntil: until,
+            });
+            for (const view of [updated, found]) {
+                expect(view).toMatchObject({
+                    other: 'changed',
+                    added: { nested: true },
+                });
+                expect(view).not.toHaveProperty('friggRateLimit');
+            }
         });
     }
 );

@@ -772,4 +772,118 @@ describe('RateLimitPacer', () => {
             expect(hashRateLimitScope('')).toBeUndefined();
         });
     });
+    describe('paced retries stay in the SQS delay range', () => {
+        const policy = { windows: [{ limit: 1, perMs: 60_000 }] };
+
+        it('never gives a retry past now + 900 s while the slots fill', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({
+                now,
+                random: () => 0.5,
+                env: {},
+            });
+            const notBefore = new Date(now() + 1_000);
+            const retries = [];
+            for (let i = 0; i < 25; i++) {
+                retries.push(
+                    await pacer.reserveRetry({
+                        scopeKey: KEY,
+                        policy,
+                        notBefore,
+                    })
+                );
+            }
+            const cap = now() + 900_000;
+            expect(retries.every((d) => d.getTime() <= cap)).toBe(true);
+            // 15 slots of 60 s fit; the rest land in the last minute.
+            expect(retries[3].getTime()).toBe(notBefore.getTime() + 210_000);
+            for (const late of retries.slice(15)) {
+                expect(late.getTime()).toBeGreaterThanOrEqual(cap - 60_000);
+            }
+        });
+
+        it('does not move the slot sequence past the range', async () => {
+            const now = clock();
+            const store = new RateLimitStateRepositoryMemory();
+            const reserve = jest.spyOn(store, 'reserveSlot');
+            const pacer = new RateLimitPacer({
+                now,
+                random: () => 0,
+                localStore: store,
+                env: {},
+            });
+            const notBefore = new Date(now() + 1_000);
+            for (let i = 0; i < 40; i++) {
+                await pacer.reserveRetry({ scopeKey: KEY, policy, notBefore });
+            }
+            expect(reserve.mock.calls[0][1].notAfter).toEqual(
+                new Date(now() + 900_000)
+            );
+            const slots = await Promise.all(
+                reserve.mock.results.map((r) => r.value)
+            );
+            const taken = slots.filter((slot) => slot instanceof Date);
+            expect(taken).toHaveLength(15);
+        });
+
+        it('keeps a wait that is already past the range', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({ now, random: () => 0, env: {} });
+            const notBefore = new Date(now() + 3_600_000);
+            const retryAt = await pacer.reserveRetry({
+                scopeKey: KEY,
+                policy,
+                notBefore,
+            });
+            expect(retryAt).toEqual(notBefore);
+        });
+
+        it('keeps a retry with no known rate in the range', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({
+                now,
+                random: () => 0.999,
+                env: {},
+            });
+            const retryAt = await pacer.reserveRetry({
+                scopeKey: KEY,
+                notBefore: new Date(now() + 850_000),
+                waitMs: 850_000,
+            });
+            expect(retryAt.getTime()).toBeLessThanOrEqual(now() + 900_000);
+        });
+    });
+
+    describe('the store factory', () => {
+        it('tries to make the store again after the pause', async () => {
+            const now = clock();
+            const factory = jest
+                .fn()
+                .mockImplementationOnce(() => {
+                    throw new Error('no database yet');
+                })
+                .mockImplementation(() => new RateLimitStateRepositoryMemory());
+            const pacer = new RateLimitPacer({
+                now,
+                sharedStore: factory,
+                logger: { warn: jest.fn() },
+                telemetry: { count: jest.fn() },
+                env: {},
+            });
+            const call = () =>
+                pacer.acquire({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: { shared: true },
+                });
+
+            await call();
+            await call();
+            expect(factory).toHaveBeenCalledTimes(1);
+
+            now.advance(30_000);
+            await call();
+            expect(factory).toHaveBeenCalledTimes(2);
+        });
+    });
 });

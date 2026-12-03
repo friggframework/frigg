@@ -1,4 +1,5 @@
 const { prisma } = require('../../database/prisma');
+const { entityDataFields, RATE_LIMIT_STATE_FIELD, dataSetPaths } = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
 /**
@@ -102,7 +103,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...(entity.data || {}),
+            ...entityDataFields(entity.data),
         };
     }
 
@@ -128,7 +129,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -154,7 +155,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -184,7 +185,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -230,7 +231,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...(entity.data || {}),
+            ...entityDataFields(entity.data),
         };
     }
 
@@ -258,7 +259,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -287,7 +288,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name,
             moduleName,
             externalId,
-            data: dynamicData,
+            data: entityDataFields(dynamicData),
         };
 
         const entity = await this.prisma.entity.create({
@@ -303,7 +304,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...(entity.data || {}),
+            ...entityDataFields(entity.data),
         };
     }
 
@@ -346,8 +347,33 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
         if (moduleName !== undefined) schemaUpdates.moduleName = moduleName;
         if (externalId !== undefined) schemaUpdates.externalId = externalId;
 
-        if (Object.keys(dynamicData).length > 0) {
-            schemaUpdates.data = { ...(existing.data || {}), ...dynamicData };
+        // A shallow merge with one `$set` path for each field: the rate-limit
+        // state that the pacer writes in the same document is never written
+        // back. A key that cannot be a path segment falls back to a whole
+        // `data` write, which keeps the state as it was read.
+        const fields = entityDataFields(dynamicData);
+        if (Object.keys(fields).length > 0) {
+            const paths =
+                existing.data && typeof existing.data === 'object'
+                    ? dataSetPaths(fields)
+                    : null;
+            if (paths) {
+                await this.prisma.$runCommandRaw({
+                    update: 'Entity',
+                    updates: [
+                        { q: { _id: { $oid: entityId } }, u: { $set: paths } },
+                    ],
+                });
+            } else {
+                const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
+                schemaUpdates.data = {
+                    ...entityDataFields(existing.data),
+                    ...fields,
+                    ...(state !== undefined && {
+                        [RATE_LIMIT_STATE_FIELD]: state,
+                    }),
+                };
+            }
         }
 
         try {
@@ -365,7 +391,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
                 name: entity.name,
                 externalId: entity.externalId,
                 moduleName: entity.moduleName,
-                ...(entity.data || {}),
+                ...entityDataFields(entity.data),
             };
         } catch (error) {
             if (error.code === 'P2025') {

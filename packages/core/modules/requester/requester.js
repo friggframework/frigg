@@ -15,6 +15,7 @@ const { getLoggerScope } = require('../../logs/context');
 const {
     computeScopeKey,
     computeWaitMs,
+    scopeBlockMs,
     inProcessBudgetMs,
     readRateLimitPolicy,
     resolveRateLimitHint,
@@ -538,7 +539,11 @@ class Requester extends Delegate {
         // the jitter delay this message, not every other call on the key.
         if (!untimed) {
             await this._blockScope(
-                Date.now() + Math.max(hint.waitMs, MIN_SCOPE_BLOCK_MS)
+                Date.now() +
+                    Math.max(
+                        scopeBlockMs(hint, this._rateLimitPolicy),
+                        MIN_SCOPE_BLOCK_MS
+                    )
             );
         }
         if (fits) {
@@ -569,6 +574,9 @@ class Requester extends Delegate {
         if (retryWaitMs !== undefined && this._pacingScopeKey()) {
             rateLimitError.paced = true;
         }
+        // The queue worker spreads only the retries of a module that
+        // declared a policy. No policy, no change (ADR-049 A.4).
+        if (this._rateLimitPolicy) rateLimitError.declaredPolicy = true;
         throw this._maybeFlagTimeoutDuringBodyRead(rateLimitError, timeoutMs);
     }
 

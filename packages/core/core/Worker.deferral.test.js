@@ -419,8 +419,11 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             worker._random = () => 0.5;
         });
 
+        const declared = (error) =>
+            Object.assign(error, { declaredPolicy: true });
+
         it('spreads a deferral the requester did not pace over its wait', async () => {
-            worker._run.mockRejectedValue(rateLimited(120 * SECOND));
+            worker._run.mockRejectedValue(declared(rateLimited(120 * SECOND)));
             await run();
             // retryAt + 0.5 * min(120 s, 5 min)
             expect(sent()[0].DelaySeconds).toBe(180);
@@ -428,9 +431,15 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
 
         it('caps the spread with FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS', async () => {
             process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS = '10000';
-            worker._run.mockRejectedValue(rateLimited(120 * SECOND));
+            worker._run.mockRejectedValue(declared(rateLimited(120 * SECOND)));
             await run();
             expect(sent()[0].DelaySeconds).toBe(125);
+        });
+
+        it('keeps the exact retryAt of a module with no rate-limit policy', async () => {
+            worker._run.mockRejectedValue(rateLimited(120 * SECOND));
+            await run();
+            expect(sent()[0].DelaySeconds).toBe(120);
         });
 
         it('keeps the retryAt of a paced error, which already has its slot', async () => {
@@ -458,7 +467,7 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
         });
 
         it('keeps a wait inside the SQS delay range in that range', async () => {
-            worker._run.mockRejectedValue(rateLimited(800 * SECOND));
+            worker._run.mockRejectedValue(declared(rateLimited(800 * SECOND)));
             await run();
             // 0.5 * min(800 s, 5 min) would give 950 s: past the 900 s delay.
             // The spread stops at 900 s: 800 s + 0.5 * 100 s.

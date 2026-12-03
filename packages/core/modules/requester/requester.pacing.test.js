@@ -331,4 +331,38 @@ describe('Requester pacing (ADR-049 section 6)', () => {
             .map(([, , labels]) => labels.status);
         expect(statuses).toEqual(['ok', 'paced']);
     });
+    it('a 429 with no wait header does not block the key for minRetryAfterMs', async () => {
+        class SlowRetryApi extends IetfApi {
+            static rateLimit = {
+                scope: 'credential',
+                windows: [{ name: 'burst', limit: 10, perMs: 1_000 }],
+                minRetryAfterMs: 120_000,
+            };
+        }
+        const fetch = jest
+            .fn()
+            .mockResolvedValueOnce(response(429))
+            .mockResolvedValue(response(200));
+
+        const error = await inQueueWorker(() =>
+            make(fetch, SlowRetryApi)._get({ url })
+        ).catch((e) => e);
+        expect(error.waitMs).toBeGreaterThanOrEqual(120_000);
+
+        const gate = await pacer.acquire({
+            scopeKey: 'acme:credential:c1',
+            policy: SlowRetryApi.rateLimit,
+        });
+        expect(gate.waitMs).toBeLessThanOrEqual(1_000);
+    });
+
+    it('marks the errors of a module with a policy for the queue worker', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(429, { 'retry-after': '600' }));
+        const error = await inQueueWorker(() =>
+            make(fetch)._get({ url })
+        ).catch((e) => e);
+        expect(error.declaredPolicy).toBe(true);
+    });
 });

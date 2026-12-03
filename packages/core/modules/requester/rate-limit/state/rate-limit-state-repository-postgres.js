@@ -1,5 +1,6 @@
 const {
     RateLimitStateRepositoryInterface,
+    SLOTS_FULL,
     STATE_FIELD,
     stateMemberName,
 } = require('./rate-limit-state-repository-interface');
@@ -61,12 +62,19 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
             WHERE "id" = ${id}`;
     }
 
-    async reserveSlot({ entityId, scopeKey }, { notBefore, intervalMs }) {
+    async reserveSlot(
+        { entityId, scopeKey },
+        { notBefore, notAfter, intervalMs }
+    ) {
         const id = toEntityId(entityId);
         if (id === undefined) return null;
         const member = stateMemberName(scopeKey);
         const step = BigInt(slotStepMs(intervalMs));
         const notBeforeMs = BigInt(notBefore.getTime());
+        // No limit: the largest bigint, so the WHERE always passes.
+        const notAfterMs = notAfter
+            ? BigInt(notAfter.getTime())
+            : 9223372036854775807n;
         const rows = await this.prisma.$queryRaw`
             UPDATE "Entity" SET "data" =
                 COALESCE("data", '{}'::jsonb) || jsonb_build_object(
@@ -83,10 +91,20 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
                     )
                 )
             WHERE "id" = ${id}
+              AND GREATEST(
+                    COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                              ->> 'nextSlotMs')::bigint, 0),
+                    ${notBeforeMs}::bigint
+                  ) <= ${notAfterMs}::bigint
             RETURNING ("data" -> ${STATE_FIELD}::text -> ${member}::text
                        ->> 'nextSlotMs')::bigint AS "nextSlotMs"`;
-        if (rows.length === 0) return null;
-        return new Date(Number(rows[0].nextSlotMs) - Number(step));
+        if (rows.length > 0) {
+            return new Date(Number(rows[0].nextSlotMs) - Number(step));
+        }
+        // No row: the entity is gone, or every slot up to notAfter is taken.
+        const exists = await this.prisma.$queryRaw`
+            SELECT 1 AS "found" FROM "Entity" WHERE "id" = ${id}`;
+        return exists.length > 0 ? SLOTS_FULL : null;
     }
 }
 

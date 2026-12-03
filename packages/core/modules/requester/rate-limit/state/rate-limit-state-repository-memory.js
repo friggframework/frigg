@@ -1,5 +1,6 @@
 const {
     RateLimitStateRepositoryInterface,
+    SLOTS_FULL,
 } = require('./rate-limit-state-repository-interface');
 
 const MAX_KEYS = 10_000;
@@ -46,9 +47,10 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
         }
     }
 
-    async reserveSlot(location, { notBefore, intervalMs }) {
+    async reserveSlot(location, { notBefore, notAfter, intervalMs }) {
         const row = this._row(location);
         const slot = Math.max(row.nextSlotMs ?? 0, notBefore.getTime());
+        if (notAfter && slot > notAfter.getTime()) return SLOTS_FULL;
         row.nextSlotMs = slot + slotStepMs(intervalMs);
         return new Date(slot);
     }

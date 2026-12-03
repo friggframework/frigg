@@ -1,4 +1,5 @@
 const { prisma } = require('../../database/prisma');
+const { entityDataFields } = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
 /**
@@ -136,7 +137,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...(entity.data || {}),
+            ...entityDataFields(entity.data),
         };
     }
 
@@ -164,7 +165,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -192,7 +193,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -224,7 +225,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -271,7 +272,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...(entity.data || {}),
+            ...entityDataFields(entity.data),
         };
     }
 
@@ -299,7 +300,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...(e.data || {}),
+            ...entityDataFields(e.data),
         }));
     }
 
@@ -328,7 +329,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name,
             moduleName,
             externalId,
-            data: dynamicData,
+            data: entityDataFields(dynamicData),
         };
 
         const entity = await this.prisma.entity.create({
@@ -344,7 +345,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...(entity.data || {}),
+            ...entityDataFields(entity.data),
         };
     }
 
@@ -389,8 +390,14 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
         if (moduleName !== undefined) schemaUpdates.moduleName = moduleName;
         if (externalId !== undefined) schemaUpdates.externalId = externalId;
 
-        if (Object.keys(dynamicData).length > 0) {
-            schemaUpdates.data = { ...(existing.data || {}), ...dynamicData };
+        // A shallow merge in one statement: the rate-limit state that the
+        // pacer writes in the same column is never written back.
+        const fields = entityDataFields(dynamicData);
+        if (Object.keys(fields).length > 0) {
+            await this.prisma.$executeRaw`
+                UPDATE "Entity"
+                SET "data" = COALESCE("data", '{}'::jsonb) || ${JSON.stringify(fields)}::jsonb
+                WHERE "id" = ${intId}`;
         }
 
         try {
@@ -408,7 +415,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
                 name: entity.name,
                 externalId: entity.externalId,
                 moduleName: entity.moduleName,
-                ...(entity.data || {}),
+                ...entityDataFields(entity.data),
             };
         } catch (error) {
             if (error.code === 'P2025') {
