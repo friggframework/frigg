@@ -105,6 +105,7 @@ describe('RateLimitStateRepositoryMongo', () => {
     const PATH = 'data.friggRateLimit.acme:credential:c1';
     const state = (fields) => ({
         _id: { $oid: ENTITY },
+        data: { $not: { $type: 'string' } },
         data: { friggRateLimit: { [KEY]: fields } },
     });
 
@@ -122,7 +123,10 @@ describe('RateLimitStateRepositoryMongo', () => {
         expect(await repo.read(LOC)).toEqual({ blockedUntil: at(5_000) });
         expect(prisma.$runCommandRaw.mock.calls[0][0]).toMatchObject({
             find: 'Entity',
-            filter: { _id: { $oid: ENTITY } },
+            filter: {
+                _id: { $oid: ENTITY },
+                data: { $not: { $type: 'string' } },
+            },
         });
     });
 
@@ -155,6 +159,7 @@ describe('RateLimitStateRepositoryMongo', () => {
             findAndModify: 'Entity',
             query: {
                 _id: { $oid: ENTITY },
+                data: { $not: { $type: 'string' } },
                 [`${PATH}.nextSlotMs`]: { $gte: 10_000 },
             },
             update: { $inc: { [`${PATH}.nextSlotMs`]: 100 } },
@@ -214,6 +219,7 @@ describe('RateLimitStateRepositoryMongo', () => {
         expect(update).toEqual({
             q: {
                 _id: { $oid: ENTITY },
+                data: { $not: { $type: 'string' } },
                 $or: [
                     { [`${PATH}.blockedUntil`]: null },
                     { [`${PATH}.blockedUntil`]: { $lt: 5_000 } },

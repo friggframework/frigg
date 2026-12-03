@@ -474,10 +474,19 @@ class IntegrationBuilder extends InfrastructureBuilder {
             timeout: 900, // 15 minutes max for queue workers (Lambda maximum)
         };
         console.log(`      ✓ Queue worker function defined`);
+        const concurrencySource = queueWorkerConcurrencySource(integration);
+        if (
+            maximumConcurrency === undefined &&
+            concurrencySource.value !== undefined
+        ) {
+            console.log(
+                `      ⚠ Queue worker maximumConcurrency ${concurrencySource.value} not set: it is not below the reserved concurrency of ${queueWorkerReservedConcurrency}`
+            );
+        }
         if (maximumConcurrency !== undefined) {
             console.log(
                 `      ✓ Queue worker maximumConcurrency ${maximumConcurrency} for the whole queue (${
-                    queueWorkerConcurrencySource(integration).source === 'integration'
+                    concurrencySource.source === 'integration'
                         ? 'Definition.queueWorker.maximumConcurrency'
                         : `smallest module maxConcurrency ${declaredMaxConcurrency(integration)}; set Definition.queueWorker.maximumConcurrency to change or false to turn off`
                 })`

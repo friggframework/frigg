@@ -464,6 +464,12 @@ describe('IntegrationBuilder', () => {
                 expect(sqsOf(result).maximumConcurrency).toBe(8);
             });
 
+            it('refuses a Definition.queueWorker.maximumConcurrency that is not an integer or false', async () => {
+                await expect(
+                    integrationBuilder.build(withSetting('8', 3), {})
+                ).rejects.toThrow('must be an integer from 2 to 1000, or false');
+            });
+
             it('sets nothing when Definition.queueWorker.maximumConcurrency is false', async () => {
                 const result = await integrationBuilder.build(
                     withSetting(false, 3),

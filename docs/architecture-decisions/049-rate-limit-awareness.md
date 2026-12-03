@@ -465,8 +465,8 @@ newest 50 items. The stored messages append, and `testAuth` and
 
 - 2a: a token bucket for each `windows` entry with `limit` and `perMs`, and a
   block of the scope key when `remaining` is 0. Callers that wait for the
-  end of a block each add a random part of it (up to 1 s, or one interval
-  of the key, inside their budget), so many processes do not all call at
+  end of a block each add a random part of it (up to 1 s, inside their
+  budget), so many processes do not all call at
   the reset. Devtools sets the SQS event source's `maximumConcurrency` of
   the queue worker. `maximumConcurrency` limits the whole queue, for every
   tenant, while `maxConcurrency` describes one key, so the integration
@@ -488,7 +488,8 @@ newest 50 items. The stored messages append, and `testAuth` and
   into `data` (PostgreSQL `data || $1` in one transaction with the other
   columns, MongoDB `$set` of `data.<key>`), so it cannot write back an old
   value, and a hydrated entity does not show it. A raw statement skips the
-  Prisma encryption extension, so when the app encrypts any Entity field,
+  Prisma encryption extension, so when the app lists any Entity field for
+  encryption (opted out too, as old rows can hold ciphertext),
   `updateEntity` writes `data` through the Prisma model instead. It then
   writes the state back as it read it: a newer block or slot can be lost,
   and pacing fails open. When the app encrypts the whole `data` field, the
@@ -519,13 +520,14 @@ its behaviour (A.4).
    long quota wait) takes no slot, so it cannot move the sequence past the
    range and make later short retries wait. When every slot of the range is
    taken, the message takes no slot and comes back at a random point
-   between its earliest time and the end of the range. A message that the
-   pacer defers again comes back at a random point before its new slot, so
-   newer messages do not keep it at the back. So a burst backlog never
+   between its earliest time and the end of the range. So a burst backlog never
    moves to the scheduler or the visibility tier, never spends a receive,
    and never writes a `RATE_LIMITED` message. Slots are never given back:
    a message that calls before its slot leaves the sequence too long, and
-   it moves back as time passes.
+   it moves back as time passes. Slots go in arrival order, so under an
+   overload that lasts hours a message that is paced again waits behind
+   newer ones, and the deferral caps can end it. An admission order by age
+   is follow-up work.
 3. *A read before the call.* With `shared: true`, a worker reads the block
    from the entity before a call, at most once per second for each key
    (`FRIGG_RATE_LIMIT_SHARED_CACHE_MS`). 2b planned to use the hydration

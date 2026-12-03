@@ -318,6 +318,63 @@ run(
             }
         });
 
+        it('module repository: an update keeps old rows whose whole data field was encrypted', async () => {
+            const registry = require('../../../../database/encryption/encryption-schema-registry');
+            const {
+                createEncryptionExtension,
+            } = require('../../../../database/encryption/prisma-encryption-extension');
+            const { Cryptor } = require('../../../../encrypt/Cryptor');
+            const saved = {
+                id: process.env.AES_KEY_ID,
+                key: process.env.AES_KEY,
+            };
+            process.env.AES_KEY_ID = 'db-test-key';
+            process.env.AES_KEY = 'db-test-aes-key-32-characters-ok';
+            registry.registerCustomSchema({ Entity: { fields: ['data'] } });
+            try {
+                const encrypted = clients[0].$extends(
+                    createEncryptionExtension({
+                        cryptor: new Cryptor({ shouldUseAws: false }),
+                    })
+                );
+                const old = await encrypted.entity.create({
+                    data: {
+                        name: 'dbtest',
+                        moduleName: 'acme',
+                        data: { other: 'kept' },
+                    },
+                });
+                created.push(old.id);
+                const raw = await clients[0].entity.findUnique({
+                    where: { id: old.id },
+                });
+                expect(typeof raw.data).toBe('string');
+
+                // The app opts out: old rows keep their ciphertext.
+                registry.registerEncryptionOptOut({ Entity: ['data'] });
+                const [ModuleRepository] = moduleRepositories();
+                const moduleRepo = new ModuleRepository();
+                moduleRepo.prisma = encrypted;
+                const oldLoc = { entityId: String(old.id), scopeKey: SCOPE };
+
+                await repos[0].block(oldLoc, new Date(Date.now() + 60_000));
+                const updated = await moduleRepo.updateEntity(String(old.id), {
+                    foo: 'bar',
+                });
+
+                expect(updated).toMatchObject({ other: 'kept', foo: 'bar' });
+                const found = await moduleRepo.findEntityById(String(old.id));
+                expect(found).toMatchObject({ other: 'kept', foo: 'bar' });
+            } finally {
+                registry.resetEncryptionOptOut();
+                registry.resetCustomSchema();
+                process.env.AES_KEY_ID = saved.id;
+                process.env.AES_KEY = saved.key;
+                if (saved.id === undefined) delete process.env.AES_KEY_ID;
+                if (saved.key === undefined) delete process.env.AES_KEY;
+            }
+        });
+
         it('module repository: an update never writes the state, and a read never shows it', async () => {
             const [ModuleRepository] = moduleRepositories();
             const moduleRepo = new ModuleRepository();

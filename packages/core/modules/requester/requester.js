@@ -653,8 +653,6 @@ class Requester extends Delegate {
         error.statusCode = 429;
         error.preempted = true;
         error.paced = true;
-        // The earliest time a call can go; retryAt is the key's slot.
-        error.notBefore = new Date(now + gate.waitMs);
         error.message = `${error.message} paced: not sent`;
         this._logPaced(gate, scopeKey, error);
         throw error;

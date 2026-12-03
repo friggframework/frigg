@@ -45,6 +45,7 @@ function declaredMaxConcurrency(integration) {
 
 /**
  * Where the value comes from: the integration's own setting, or its modules.
+ * Throws for a setting that is neither a positive integer nor `false`.
  * @returns {{ value: number|undefined, source: 'integration'|'modules'|'off'|'none' }}
  */
 function queueWorkerConcurrencySource(integration) {
@@ -52,6 +53,11 @@ function queueWorkerConcurrencySource(integration) {
     if (setting === false) return { value: undefined, source: 'off' };
     if (Number.isInteger(setting) && setting > 0) {
         return { value: setting, source: 'integration' };
+    }
+    if (setting !== undefined) {
+        throw new Error(
+            `Definition.queueWorker.maximumConcurrency of integration "${integration?.Definition?.name}" must be an integer from 2 to 1000, or false`
+        );
     }
     const declared = declaredMaxConcurrency(integration);
     return declared === undefined

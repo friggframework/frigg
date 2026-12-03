@@ -3,7 +3,6 @@ const {
 } = require('../requester/rate-limit/state/rate-limit-state-repository-interface');
 const {
     getEncryptedFields,
-    getFieldsToEncryptOnWrite,
 } = require('../../database/encryption/encryption-schema-registry');
 
 // Entity.data holds the integration's own fields and, under STATE_FIELD, the
@@ -45,12 +44,14 @@ function dataSetPaths(fields) {
 /**
  * True when an update may merge Entity.data with a raw statement. A raw
  * statement skips the Prisma encryption extension, so it is used only when
- * the app encrypts no Entity field on write. Otherwise the update goes
+ * the app lists no Entity field for encryption (opted out or not). Otherwise the update goes
  * through the Prisma model, which encrypts, and the rate-limit state is
  * written back as it was read (the pacer's state is advisory and fails open).
  */
 function canMergeEntityDataRaw() {
-    return getFieldsToEncryptOnWrite('Entity').length === 0;
+    // Every listed field, opted-out ones too: an opted-out field can still
+    // hold ciphertext in old rows, and only the Prisma model reads it.
+    return getEncryptedFields('Entity').length === 0;
 }
 
 /**

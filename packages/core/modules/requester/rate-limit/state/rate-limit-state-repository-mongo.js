@@ -21,9 +21,10 @@ function toNumber(value) {
     return Number.isFinite(number) ? number : null;
 }
 
+// An entity whose `data` is a string (an encrypted value) holds no state.
 const entityFilter = (entityId) =>
     typeof entityId === 'string' && OBJECT_ID.test(entityId)
-        ? { _id: { $oid: entityId } }
+        ? { _id: { $oid: entityId }, data: { $not: { $type: 'string' } } }
         : undefined;
 
 /**

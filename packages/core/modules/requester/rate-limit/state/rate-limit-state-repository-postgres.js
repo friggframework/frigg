@@ -59,7 +59,8 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
                         ))
                     )
                 )
-            WHERE "id" = ${id}`;
+            WHERE "id" = ${id}
+              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')`;
     }
 
     async reserveSlot(
@@ -91,6 +92,7 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
                     )
                 )
             WHERE "id" = ${id}
+              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')
               AND GREATEST(
                     COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
                               ->> 'nextSlotMs')::bigint, 0),
@@ -101,9 +103,11 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
         if (rows.length > 0) {
             return new Date(Number(rows[0].nextSlotMs) - Number(step));
         }
-        // No row: the entity is gone, or every slot up to notAfter is taken.
+        // No row: the entity is gone, its data is not a JSON object (an
+        // encrypted value), or every slot up to notAfter is taken.
         const exists = await this.prisma.$queryRaw`
-            SELECT 1 AS "found" FROM "Entity" WHERE "id" = ${id}`;
+            SELECT 1 AS "found" FROM "Entity" WHERE "id" = ${id}
+              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')`;
         return exists.length > 0 ? SLOTS_FULL : null;
     }
 }

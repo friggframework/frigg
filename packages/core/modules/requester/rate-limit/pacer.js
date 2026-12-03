@@ -392,17 +392,12 @@ class RateLimitPacer {
         for (const bucket of buckets) bucket.take();
         if (waitMs === 0) return { granted: true, waitMs: 0 };
         // Callers that wait for the end of a block do not all call at that
-        // moment: each one adds a random part of the block (up to 1 s, or one
-        // interval of the key), inside the budget, so the calls of many
-        // processes spread out.
+        // moment: each one adds a random part of the block (up to 1 s),
+        // inside the budget, so the calls of many processes spread out.
         const jitterMs =
             reason === 'blocked'
                 ? Math.floor(
-                      this.random() *
-                          Math.max(
-                              Math.min(blockWaitMs, MAX_RELEASE_JITTER_MS),
-                              this.intervalMs({ scopeKey, policy }) ?? 0
-                          )
+                      this.random() * Math.min(blockWaitMs, MAX_RELEASE_JITTER_MS)
                   )
                 : 0;
         return {
@@ -511,9 +506,9 @@ class RateLimitPacer {
      *   takes no slot and comes back at a random point in the rest of the
      *   range. The sequence moves back inside the range as time passes.
      * So a burst backlog stays in the delay tier, never spends receives, and
-     * never writes a user message. (The queue worker moves a message that is
-     * paced again to a random point before its slot, so it is not put behind
-     * every newer message.)
+     * never writes a user message. Slots go in arrival order and are never
+     * given back, so under a long overload a message that is paced again
+     * waits behind newer ones; the deferral caps bound that wait.
      *
      * @returns {Promise<Date>}
      */

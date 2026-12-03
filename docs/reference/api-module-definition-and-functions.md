@@ -381,7 +381,7 @@ message sees what the last one learned.
    `RateLimitError` without a call, with `preempted: true` and `statusCode`
    429. The `frigg.apimodule.requests` counter shows it with status `paced`.
    A caller that sleeps until a block ends adds a random part of the block
-   (up to 1 s, or one interval of the key, within its budget), so many
+   (up to 1 s, within its budget), so many
    workers do not all call at the reset.
 3. **A 429 blocks the key** for the provider's wait (`Retry-After`, the reset
    headers or `classify`; with no time, the `perMs` of the window that the
@@ -402,9 +402,7 @@ message sees what the last one learned.
    it. A retry past the range takes no slot, so it never makes later short
    retries wait. When every slot up to the end of the range is taken, the
    message takes no slot and comes back at a random point before the end of
-   the range. A message that the pacer defers again comes back at a random
-   point before its new slot, so newer messages do not keep it at the back.
-   A burst backlog never leaves the delay tier.
+   the range. A burst backlog never leaves the delay tier.
 6. **Shared state.** With `shared: true`, the block and the retry slots live
    on the Entity row of the module that makes the call, in
    `data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
@@ -415,7 +413,8 @@ message sees what the last one learned.
    change `updatedAt` or the other fields of `data`. Entity reads do not
    show `friggRateLimit`, and `updateEntity` merges its own fields into
    `data` in one statement, so it never writes the state back. When the app
-   encrypts an Entity field (`encryption.schema.Entity`), `updateEntity`
+   lists an Entity field for encryption (`encryption.schema.Entity`, opted
+   out too), `updateEntity`
    writes `data` through the Prisma model so the field stays encrypted, and
    writes the state back as it read it; a newer block can then be lost.
    When the app encrypts the whole `data` field, the shared state is not
