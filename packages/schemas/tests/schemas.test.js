@@ -69,6 +69,31 @@ describe('@friggframework/schemas', () => {
             expect(result.valid).toBe(true);
         });
 
+        test('accepts the CloudFront edge option (hybrid post-quantum TLS for clients)', () => {
+            expect(validateAppDefinition({ integrations: [], cloudFront: { enable: true } }).valid).toBe(true);
+            expect(
+                validateAppDefinition({
+                    integrations: [],
+                    cloudFront: {
+                        enable: true,
+                        priceClass: 'PriceClass_200',
+                        domainNames: ['api.example.com'],
+                        certificateArn:
+                            'arn:aws:acm:us-east-1:123456789012:certificate/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
+                    },
+                }).valid
+            ).toBe(true);
+        });
+
+        test('refuses unknown CloudFront options and price classes', () => {
+            expect(
+                validateAppDefinition({ integrations: [], cloudFront: { enable: true, cache: true } }).valid
+            ).toBe(false);
+            expect(
+                validateAppDefinition({ integrations: [], cloudFront: { enable: true, priceClass: 'Cheap' } }).valid
+            ).toBe(false);
+        });
+
         test('should accept an external PostgreSQL (bring your own DATABASE_URL)', () => {
             const appDef = {
                 integrations: [],
@@ -461,6 +486,19 @@ describe('@friggframework/schemas', () => {
                 }
             };
             
+            const result = validateServerlessConfig(config);
+            expect(result.valid).toBe(true);
+        });
+
+        test('accepts the nodejs24.x runtime (OpenSSL 3.5, hybrid post-quantum TLS)', () => {
+            const config = {
+                service: "test-service",
+                provider: {
+                    name: "aws",
+                    runtime: "nodejs24.x"
+                }
+            };
+
             const result = validateServerlessConfig(config);
             expect(result.valid).toBe(true);
         });

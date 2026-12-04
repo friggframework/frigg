@@ -680,7 +680,7 @@ describe('UserRepositoryDocumentDB - Encryption Integration', () => {
             expect(storedDocument).toBeDefined();
             expect(storedDocument.hashword).toBeDefined();
 
-            // Must be in encrypted format (4+ colon-separated parts)
+            // Must be in encrypted format (v2: 6 colon-separated parts)
             const parts = storedDocument.hashword.split(':');
             expect(parts.length).toBeGreaterThanOrEqual(4);
 
@@ -821,12 +821,15 @@ describe('UserRepositoryDocumentDB - Encryption Integration', () => {
             expect(capturedDocument.hashword).not.toBe(plainPassword);
             expect(capturedDocument.hashword).not.toContain('$2b$');
 
+            // v2:keyId:iv:ciphertext:tag:encryptedKey (AES-256-GCM)
             const parts = capturedDocument.hashword.split(':');
-            expect(parts.length).toBe(4);
-            expect(parts[0]).toBeTruthy();
-            expect(parts[1]).toMatch(/^[0-9a-f]{32}$/);
-            expect(parts[2]).toBeTruthy();
+            expect(parts.length).toBe(6);
+            expect(parts[0]).toBe('v2');
+            expect(parts[1]).toBeTruthy();
+            expect(Buffer.from(parts[2], 'base64')).toHaveLength(12);
             expect(parts[3]).toBeTruthy();
+            expect(Buffer.from(parts[4], 'base64')).toHaveLength(16);
+            expect(parts[5]).toBeTruthy();
         });
 
         it('decrypts hashword with real AES after reading from database', async () => {
@@ -837,7 +840,7 @@ describe('UserRepositoryDocumentDB - Encryption Integration', () => {
             });
 
             expect(encryptedDoc.hashword).not.toBe(bcryptHash);
-            expect(encryptedDoc.hashword.split(':').length).toBe(4);
+            expect(encryptedDoc.hashword.split(':').length).toBe(6);
 
             prisma.$runCommandRaw.mockResolvedValue({
                 cursor: {
@@ -874,8 +877,8 @@ describe('UserRepositoryDocumentDB - Encryption Integration', () => {
             expect(encrypted2.hashword).toBeDefined();
 
             expect(encrypted1.hashword).not.toBe(encrypted2.hashword);
-            expect(encrypted1.hashword.split(':').length).toBe(4);
-            expect(encrypted2.hashword.split(':').length).toBe(4);
+            expect(encrypted1.hashword.split(':').length).toBe(6);
+            expect(encrypted2.hashword.split(':').length).toBe(6);
 
             const decrypted1 = await realEncryptionService.decryptFields('User', encrypted1);
             const decrypted2 = await realEncryptionService.decryptFields('User', encrypted2);
@@ -914,7 +917,7 @@ describe('UserRepositoryDocumentDB - Encryption Integration', () => {
             expect(encrypted.username).toBe('');
             expect(encrypted.email).toBe('');
             expect(encrypted.hashword).not.toBe('real-password');
-            expect(encrypted.hashword.split(':').length).toBe(4);
+            expect(encrypted.hashword.split(':').length).toBe(6);
 
             const decrypted = await realEncryptionService.decryptFields('User', encrypted);
             expect(decrypted.username).toBe('');
@@ -932,7 +935,7 @@ describe('UserRepositoryDocumentDB - Encryption Integration', () => {
             const encrypted = await realEncryptionService.encryptFields('User', original);
 
             expect(encrypted.hashword).not.toBe(original.hashword);
-            expect(encrypted.hashword.split(':').length).toBe(4);
+            expect(encrypted.hashword.split(':').length).toBe(6);
             expect(encrypted.username).toBe(original.username);
             expect(encrypted.email).toBe(original.email);
 
@@ -972,10 +975,10 @@ describe('UserRepositoryDocumentDB - Encryption Integration', () => {
             const encrypted = await realEncryptionService.encryptFields('Credential', doc);
 
             expect(encrypted.data.access_token).not.toBe('secret-token-value');
-            expect(encrypted.data.access_token.split(':').length).toBe(4);
+            expect(encrypted.data.access_token.split(':').length).toBe(6);
 
             expect(encrypted.data.refresh_token).not.toBe('refresh-secret-value');
-            expect(encrypted.data.refresh_token.split(':').length).toBe(4);
+            expect(encrypted.data.refresh_token.split(':').length).toBe(6);
 
             expect(encrypted.data.publicField).toBe('not-secret');
 

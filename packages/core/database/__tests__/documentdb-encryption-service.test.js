@@ -280,6 +280,16 @@ describe('DocumentDBEncryptionService', () => {
             expect(service._isEncryptedValue(encrypted)).toBe(true);
         });
 
+        it('identifies v2 envelopes (v2:keyId:iv:ciphertext:tag:encryptedKey)', () => {
+            const b64 = (bytes) =>
+                require('crypto').randomBytes(bytes).toString('base64');
+            const v2 = ['v2', b64(12), b64(12), b64(24), b64(16), b64(60)].join(
+                ':'
+            );
+
+            expect(service._isEncryptedValue(v2)).toBe(true);
+        });
+
         it('rejects plain text', () => {
             expect(service._isEncryptedValue('plain_text')).toBe(false);
         });

@@ -180,6 +180,36 @@ describe('BuilderOrchestrator', () => {
             expect(result.merged.environment).toMatchObject({ VAR_B: 'value-b' });
         });
 
+        it('should merge CloudFormation outputs from builders', async () => {
+            class OutputBuilder extends InfrastructureBuilder {
+                getName() { return 'OutputBuilder'; }
+                shouldExecute() { return true; }
+                validate() { return new ValidationResult(); }
+                async build() {
+                    return {
+                        resources: { Thing: { Type: 'Test' } },
+                        outputs: { ThingUrl: { Value: { Ref: 'Thing' } } },
+                    };
+                }
+            }
+
+            orchestrator = new BuilderOrchestrator([new MockBuilderA(), new OutputBuilder()]);
+
+            const result = await orchestrator.buildAll({ featureA: true });
+
+            expect(result.merged.outputs).toEqual({
+                ThingUrl: { Value: { Ref: 'Thing' } },
+            });
+        });
+
+        it('should give an empty outputs map when no builder has outputs', async () => {
+            orchestrator = new BuilderOrchestrator([new MockBuilderA()]);
+
+            const result = await orchestrator.buildAll({ featureA: true });
+
+            expect(result.merged.outputs).toEqual({});
+        });
+
         it('should skip builders that should not execute', async () => {
             orchestrator = new BuilderOrchestrator([
                 new MockBuilderA(),

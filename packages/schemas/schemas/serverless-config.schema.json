@@ -32,7 +32,7 @@
         "runtime": {
           "type": "string",
           "description": "Runtime environment",
-          "enum": ["nodejs20.x", "nodejs22.x", "python3.9", "python3.10", "python3.11", "python3.12"]
+          "enum": ["nodejs20.x", "nodejs22.x", "nodejs24.x", "python3.9", "python3.10", "python3.11", "python3.12"]
         },
         "timeout": {
           "type": "integer",

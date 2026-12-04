@@ -339,6 +339,16 @@ const MATRIX = {
             exporter: { type: 'otlp', endpoint: 'https://otel.example.com' },
         },
     }),
+    'cloudfront edge with a custom domain': () => ({
+        ...base(),
+        cloudFront: {
+            enable: true,
+            priceClass: 'PriceClass_200',
+            domainNames: ['api.example.com'],
+            certificateArn:
+                'arn:aws:acm:us-east-1:123456789012:certificate/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
+        },
+    }),
     'vpc create-new + aurora managed': () => ({
         ...base(),
         vpc: {

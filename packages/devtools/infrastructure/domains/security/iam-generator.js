@@ -9,7 +9,7 @@ const path = require('path');
  *   granted for `*<serviceName>*`, because `frigg deploy` names the stack,
  *   functions, role, queues, topics, alarms, log groups, layer and buckets
  *   after the service, not after "frigg".
- * @param {Object} [options.features={}] - Enabled features { vpc, kms, ssm, websockets }
+ * @param {Object} [options.features={}] - Enabled features { vpc, kms, ssm, websockets, cloudFront }
  * @param {string} [options.userPrefix='frigg-deployment-user'] - IAM user name prefix
  * @param {string} [options.stackName='frigg-deployment-iam'] - CloudFormation stack name
  * @param {string} [options.ssmKmsKeyArn] - Customer-managed KMS key ARN for SecureString offload (appDefinition.ssm.kmsKeyArn)
@@ -28,7 +28,7 @@ function generateIAMCloudFormation(options = {}) {
     const deploymentUserName = userPrefix;
 
     // Features are already analyzed by caller (use getFeatureSummary to extract features from appDefinition)
-    // Expected features: { vpc, kms, ssm, websockets }
+    // Expected features: { vpc, kms, ssm, websockets, cloudFront }
 
     // Build the CloudFormation template
     const template = {
@@ -576,6 +576,48 @@ function generateIAMCloudFormation(options = {}) {
         }
     );
 
+    // Opt-in CloudFront edge (cloudFront.enable): the distribution in front of
+    // the HTTP API that gives clients hybrid post-quantum TLS. Distribution
+    // ids are random, so the scope is the account's distributions.
+    if (features.cloudFront) {
+        coreStatements.push(
+            {
+                Sid: 'FriggCloudFrontDistributions',
+                Effect: 'Allow',
+                Action: [
+                    'cloudfront:CreateDistribution',
+                    'cloudfront:CreateDistributionWithTags',
+                    'cloudfront:UpdateDistribution',
+                    'cloudfront:DeleteDistribution',
+                    'cloudfront:GetDistribution',
+                    'cloudfront:GetDistributionConfig',
+                    'cloudfront:TagResource',
+                    'cloudfront:UntagResource',
+                    'cloudfront:ListTagsForResource',
+                ],
+                Resource: [
+                    {
+                        'Fn::Sub':
+                            'arn:aws:cloudfront::${AWS::AccountId}:distribution/*',
+                    },
+                ],
+            },
+            {
+                // Read-only: the AWS managed cache and origin request
+                // policies, and the ACM certificate of a custom domain.
+                Sid: 'FriggCloudFrontReadPolicies',
+                Effect: 'Allow',
+                Action: [
+                    'cloudfront:GetCachePolicy',
+                    'cloudfront:GetOriginRequestPolicy',
+                    'acm:DescribeCertificate',
+                    'acm:ListCertificates',
+                ],
+                Resource: '*',
+            }
+        );
+    }
+
     template.Resources.FriggCoreDeploymentPolicy = {
         Type: 'AWS::IAM::ManagedPolicy',
         Properties: {
@@ -899,6 +941,7 @@ function getFeatureSummary(appDefinition) {
         kms: appDefinition.encryption?.fieldLevelEncryptionMethod === 'kms',
         ssm: appDefinition.ssm?.enable === true,
         websockets: appDefinition.websockets?.enable === true,
+        cloudFront: appDefinition.cloudFront?.enable === true,
     };
 
     const integrationCount = appDefinition.integrations?.length || 0;

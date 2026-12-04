@@ -86,6 +86,9 @@ function buildScriptCommands() {
     const {
         createIntegrationCommands,
     } = require('@friggframework/core/application/commands/integration-commands');
+    const {
+        createEncryptionCommands,
+    } = require('@friggframework/core/application/commands/encryption-commands');
 
     return {
         users: createUserCommands(),
@@ -94,6 +97,8 @@ function buildScriptCommands() {
         // Class-agnostic reads (findIntegrationById, listIntegrations). Scripts
         // that need class-scoped integration ops build their own commands.
         integrations: createIntegrationCommands(),
+        // Field-level encryption maintenance (ReencryptLegacyFieldsScript).
+        encryption: createEncryptionCommands(),
     };
 }
 

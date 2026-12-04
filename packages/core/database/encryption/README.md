@@ -15,6 +15,8 @@ This module provides **transparent field-level encryption** for sensitive data i
 -   ✅ **Local AES fallback**: Development mode using local encryption keys
 -   ✅ **Environment-based**: Automatic bypass in dev/test/local environments
 -   ✅ **Envelope encryption**: Secure key management pattern
+-   ✅ **Authenticated encryption**: AES-256-GCM with full 256-bit data keys in KMS and AES mode
+-   ✅ **Crypto-agile format**: Versioned ciphertext envelope (`v2:`), older versions still read
 
 ## Architecture
 
@@ -102,10 +104,27 @@ The `KMS_KEY_ARN` is usually auto-discovered by Frigg infrastructure:
 
 ```bash
 # AES encryption (can be used in any environment including production)
-AES_KEY_ID=local-dev-key
-AES_KEY=your-32-character-secret-key-here
+AES_KEY_ID=aes-key-2026-12
+AES_KEY=$(openssl rand -hex 32)   # 64 hex characters = 32 bytes = 256 bits
 STAGE=production  # or development, staging, etc.
 ```
+
+`AES_KEY` must hold 32 random bytes, written as:
+
+| Format | Example command | Strength |
+| --- | --- | --- |
+| 64 hex characters | `openssl rand -hex 32` | 256 bits |
+| base64 of 32 bytes (44 characters) | `openssl rand -base64 32` | 256 bits |
+| legacy: any 32-character string | (old docs: `openssl rand -hex 16`) | at most 128 bits |
+
+A legacy 32-character key still works, so existing data stays readable, but
+AES-256 then has at most 128 bits of key entropy. Core logs a WARN
+(`frigg.encrypt.legacy_aes_key`) once per process and `frigg validate` warns
+(`weak-encryption-key`). Replace it with a 256-bit key: see
+[Rotating AES keys](#rotating-aes-keys). Any other length is refused.
+
+For a rotation, the previous pair stays readable through
+`DEPRECATED_AES_KEY_ID` and `DEPRECATED_AES_KEY` (same formats).
 
 **⚠️ Important**: Encryption is automatically **disabled** when `STAGE` is set to `dev`, `test`, or `local`, regardless of key configuration.
 
@@ -397,7 +416,7 @@ await prisma.credential.create({
 // 2. FieldEncryptionService encrypts matching fields
 // 3. Cryptor generates data key via KMS
 // 4. Cryptor encrypts value with data key
-// 5. Database stores: { data: { access_token: 'keyId:iv:cipher:encKey' }}
+// 5. Database stores: { data: { access_token: 'v2:keyId:iv:cipher:tag:encKey' }}
 // 6. Extension decrypts return value
 // 7. Application receives: { data: { access_token: 'secret123' }}
 ```
@@ -421,12 +440,41 @@ const credential = await prisma.credential.findUnique({
 
 ### Encryption Format
 
-Encrypted values use **envelope encryption**:
+Encrypted values use **envelope encryption**: each value gets its own 32-byte
+data encryption key (DEK). The DEK comes from KMS `GenerateDataKey`
+(`AES_256`) or, in AES mode, from `crypto.randomBytes(32)`; the master key
+(the KMS key, or `AES_KEY`) encrypts the DEK.
 
-```
-Format: "keyId:encryptedText:encryptedKey"
-Example: "base64KeyId:iv:ciphertext:base64EncryptedDataKey"
-```
+Every stored value starts with a version marker, so the algorithm can change
+without guessing which format a value has (crypto-agility):
+
+| Version | Stored format | Cipher | Written |
+| --- | --- | --- | --- |
+| `v2` | `v2:keyId:iv:ciphertext:tag:encryptedKey` | AES-256-GCM, 12-byte IV, 16-byte tag | all new values |
+| v1 (no marker) | `keyId:iv:ciphertext:encryptedKey` | AES-256-CTR, no tag | before v2, and during an upgrade deploy with `FRIGG_ENCRYPTION_WRITE_VERSION=v1` |
+
+-   `v2` parts after the marker are base64. The header `v2:keyId` is
+    authenticated as associated data: a changed ciphertext, IV, tag or key id
+    fails the read with `Ciphertext failed authentication` instead of
+    returning altered data. In AES mode the wrapped DEK is also AES-256-GCM
+    (`encryptedKey` = IV + encrypted DEK + tag).
+-   v1 values have no integrity protection (bit-flipping goes undetected), and
+    in AES mode their DEK had only 128 bits of entropy. Rewrite them as v2
+    with the [re-encryption script](#re-encrypting-legacy-values).
+-   Markers `v3` and later are reserved. A Frigg that does not know a marker
+    fails the read ("Upgrade @friggframework/core") instead of taking the
+    value for plaintext.
+
+-   In KMS mode, v2 data keys carry the KMS encryption context
+    `{"frigg:envelope": "v2"}`. KMS refuses to unwrap them without it, so a
+    v2 value cannot be rewritten as a v1 value (no tag) and still decrypt.
+    Grants or key policies that limit `kms:EncryptionContext*` must allow
+    this context.
+
+The format lives in `encrypt/envelope.js`; `Cryptor.decrypt()` reads every
+version it knows and `Cryptor.encrypt()` writes the current one. A
+future algorithm (for example a new KEM for the data key) is one more
+envelope version plus one decrypt branch.
 
 **Why Envelope Encryption?**
 
@@ -434,6 +482,81 @@ Example: "base64KeyId:iv:ciphertext:base64EncryptedDataKey"
 -   Master key never leaves KMS
 -   Enables key rotation without re-encrypting all data
 -   Better performance at scale
+
+### Upgrading a running app to v2
+
+A core before v2 does not know the `v2` marker: it returns a v2 value as
+plaintext (a token that is really ciphertext), and a write-back stores it as
+v1 around v2. During a rolling deploy, old and new functions run at the same
+time. To upgrade an app that already has encrypted data:
+
+1. Set `FRIGG_ENCRYPTION_WRITE_VERSION=v1` and deploy the new core. New code
+   writes v1 values that old code reads. To pass the variable to the
+   functions, add `FRIGG_ENCRYPTION_WRITE_VERSION: true` to `environment` in
+   the app definition and set it in the deploy environment. (AES mode: this needs the legacy
+   32-character `AES_KEY`, the only key the old core can use. Rotate the key
+   after step 2.)
+2. Remove `FRIGG_ENCRYPTION_WRITE_VERSION` and deploy again. New values are v2.
+3. Run the [re-encryption script](#re-encrypting-legacy-values).
+
+If a value was already encrypted twice (v1 around v2), the new core reads the
+inner value, logs WARN `frigg.encrypt.nested_envelope_repaired`, and the
+re-encryption script rewrites it. A new app needs none of this.
+
+### Rotating AES keys
+
+1. Move the current pair to `DEPRECATED_AES_KEY_ID` / `DEPRECATED_AES_KEY`.
+2. Set a new `AES_KEY_ID` and `AES_KEY=$(openssl rand -hex 32)`. Use a new key
+   id: values are found by key id, not by trying keys.
+3. Deploy. New writes use the new key; values under the old key id still read.
+4. Run the re-encryption script (below). It rewrites the values under
+   `DEPRECATED_AES_KEY_ID`, and v1 values, under the new key.
+5. When a dry run reports no values left, remove the `DEPRECATED_*` pair.
+
+With KMS, rotate the KMS key itself (automatic key rotation keeps the key ARN),
+and run the script only to rewrite v1 values.
+
+### Re-encrypting legacy values
+
+Values written before v2 stay v1 until the app writes them again. To rewrite
+them all, register the built-in admin script in the app definition:
+
+```javascript
+const { ReencryptLegacyFieldsScript } = require('@friggframework/admin-scripts');
+
+const Definition = {
+    // ...
+    adminScripts: [ReencryptLegacyFieldsScript],
+};
+```
+
+Then run `frigg-reencrypt-legacy-fields`, first with `"dryRun": true` to
+count the values:
+
+```bash
+curl -X POST https://<your-app>/admin/scripts/frigg-reencrypt-legacy-fields \
+  -H "x-frigg-admin-api-key: $ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "params": { "dryRun": true }, "mode": "async" }'
+```
+
+The script walks every model with encrypted fields (or `params.models`) in id
+order, `batchSize` rows per page (default 100, at most 500), `maxBatches`
+pages per execution (default 50), and queues a continuation for the rest.
+Only an empty page ends a model (a MongoDB batch can be short before the end:
+the server caps one batch at 16 MB).
+For each value that needs it (v1, or in AES mode a key id other than
+`AES_KEY_ID`) it decrypts, encrypts as v2 under the current key, and replaces
+the stored value only if it is still the ciphertext it read, so a concurrent
+write by the app always wins. The script refuses to run while
+`FRIGG_ENCRYPTION_WRITE_VERSION=v1` is set, because it would write v1 again.
+Values it cannot decrypt (for example under a
+key id nobody has any more) are listed in `failed` and left alone. The output
+gives `needingReencryption`, `reencrypted`, `changedConcurrently` and
+`failed` per execution.
+
+Without admin scripts, the same work is one command per page:
+`createEncryptionCommands().reencryptLegacyFields({ model, after, limit, dryRun })`
+(`@friggframework/core/application/commands/encryption-commands`).
 
 ### Known Limitations
 
@@ -451,7 +574,7 @@ const entity = await prisma.entity.findUnique({
 });
 
 // entity.credential.data.access_token will be encrypted:
-// "keyId:iv:ciphertext:encKey" instead of plain text
+// "v2:keyId:iv:ciphertext:tag:encKey" instead of plain text
 ```
 
 **Root Cause:**
@@ -773,14 +896,31 @@ aws kms describe-key --key-id $KMS_KEY_ARN
 
 ### Local AES Errors
 
-**Error: "No encryption key found with ID"**
+**Error: "AES_KEY is not set" or "AES_KEY must be 32 random bytes ..."**
 
-Solution: Set both `AES_KEY_ID` and `AES_KEY`:
+Solution: Set both `AES_KEY_ID` and `AES_KEY`, with a 256-bit key:
 
 ```bash
 export AES_KEY_ID=local-dev-key
-export AES_KEY=$(openssl rand -hex 16)  # Generate 32-char key
+export AES_KEY=$(openssl rand -hex 32)  # 64 hex characters = 256 bits
 ```
+
+**Error: "Encryption key not found"**
+
+The value was encrypted under a key id that is neither `AES_KEY_ID` nor
+`DEPRECATED_AES_KEY_ID`. After a rotation, keep the old pair in
+`DEPRECATED_AES_KEY_ID` / `DEPRECATED_AES_KEY` until the re-encryption
+script has rewritten its values.
+
+**Error: "Ciphertext failed authentication"**
+
+A v2 value was changed after it was written (or the key under its key id is
+not the key that wrote it). Frigg refuses to return it.
+
+**Warning: `frigg.encrypt.legacy_aes_key`**
+
+`AES_KEY` is a legacy 32-character key (at most 128 bits of entropy). See
+[Rotating AES keys](#rotating-aes-keys).
 
 ### Performance Issues
 
@@ -791,6 +931,9 @@ export AES_KEY=$(openssl rand -hex 16)  # Generate 32-char key
 -   Verify proper field selection (don't encrypt unnecessary fields)
 
 ### Data Migration
+
+**Upgrading ciphertext to v2 (AES-256-GCM):** see
+[Re-encrypting legacy values](#re-encrypting-legacy-values).
 
 **Migrating from Mongoose encryption:**
 
@@ -804,6 +947,8 @@ export AES_KEY=$(openssl rand -hex 16)  # Generate 32-char key
 ### DO
 
 ✅ Use AWS KMS for production (recommended) or AES encryption (valid alternative)
+✅ Generate `AES_KEY` with `openssl rand -hex 32` (256 bits), never a passphrase
+✅ After upgrading Frigg or rotating keys, run the re-encryption script so no v1 ciphertext stays behind
 ✅ Rotate KMS keys regularly (AWS handles automatically)
 ✅ Restrict KMS key access to Lambda execution role only
 ✅ Use VPC endpoints for KMS (reduce NAT costs)

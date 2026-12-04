@@ -14,7 +14,7 @@ Field-level encryption protects sensitive data at the application layer (databas
 1. Use cases and repositories work with **plain data** (transparent)
 2. The Prisma Extension intercepts database operations
 3. Field Encryption Service encrypts/decrypts the specified fields
-4. Cryptor performs the actual encryption via AWS KMS or AES (envelope pattern: a per-operation Data Encryption Key wrapped by a master key; format `keyId:encryptedText:encryptedKey`)
+4. Cryptor performs the actual encryption via AWS KMS or AES (envelope pattern: a per-operation Data Encryption Key wrapped by a master key; AES-256-GCM; format `v2:keyId:iv:ciphertext:tag:encryptedKey`; v1 `keyId:iv:ciphertext:encryptedKey` values from older releases still read)
 5. The database stores encrypted data
 
 Auto-bypassed in dev/test/local stages.
@@ -28,7 +28,7 @@ STAGE=production
 
 # AES Encryption (any environment)
 AES_KEY_ID=local-dev-key
-AES_KEY=your-32-char-key
+AES_KEY=$(openssl rand -hex 32)   # 256-bit key (64 hex chars or base64 of 32 bytes)
 STAGE=production
 
 # Bypass (dev/test/local stages)

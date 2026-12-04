@@ -359,7 +359,8 @@ describe('Repository Fix Verification - PostgreSQL Decryption', () => {
 
         // Verify database has encrypted version
         expect(rawToken).toContain(':');
-        expect(rawToken.split(':')).toHaveLength(4);
+        expect(rawToken).toMatch(/^v2:/);
+        expect(rawToken.split(':')).toHaveLength(6);
 
         // Verify repository returns decrypted version
         expect(repoToken).toBe(TEST_TOKEN);

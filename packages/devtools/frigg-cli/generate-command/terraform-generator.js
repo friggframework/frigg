@@ -504,6 +504,54 @@ resource "aws_iam_user_policy_attachment" "frigg_kms" {
 `;
     }
 
+    if (features.cloudFront) {
+        template += `
+# CloudFront edge (cloudFront.enable): distribution in front of the HTTP API
+resource "aws_iam_policy" "frigg_cloudfront" {
+  name        = "${userName}-cloudfront-policy"
+  description = "CloudFront distribution permissions for Frigg"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "FriggCloudFrontDistributions"
+        Effect = "Allow"
+        Action = [
+          "cloudfront:CreateDistribution",
+          "cloudfront:CreateDistributionWithTags",
+          "cloudfront:UpdateDistribution",
+          "cloudfront:DeleteDistribution",
+          "cloudfront:GetDistribution",
+          "cloudfront:GetDistributionConfig",
+          "cloudfront:TagResource",
+          "cloudfront:UntagResource",
+          "cloudfront:ListTagsForResource"
+        ]
+        Resource = "arn:aws:cloudfront::*:distribution/*"
+      },
+      {
+        Sid    = "FriggCloudFrontReadPolicies"
+        Effect = "Allow"
+        Action = [
+          "cloudfront:GetCachePolicy",
+          "cloudfront:GetOriginRequestPolicy",
+          "acm:DescribeCertificate",
+          "acm:ListCertificates"
+        ]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_user_policy_attachment" "frigg_cloudfront" {
+  user       = aws_iam_user.frigg_deployment.name
+  policy_arn = aws_iam_policy.frigg_cloudfront.arn
+}
+`;
+    }
+
     if (features.ssm) {
         template += `
 resource "aws_iam_user_policy_attachment" "frigg_ssm" {

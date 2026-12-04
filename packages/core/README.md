@@ -178,7 +178,10 @@ await user.save();
 
 ### 4. Encryption (`/encrypt`)
 
-AES-256-GCM encryption for sensitive data.
+Envelope encryption for sensitive data: AES-256-GCM with a 256-bit data key per
+value, wrapped by AWS KMS or by `AES_KEY` (`openssl rand -hex 32`). Stored
+values carry a version marker (`v2:`); values from older releases still
+decrypt. See `database/encryption/README.md`.
 
 **Usage:**
 ```javascript

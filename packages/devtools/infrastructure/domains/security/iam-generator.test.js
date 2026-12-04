@@ -98,6 +98,29 @@ describe('IAM Generator', () => {
             expect(yaml).toContain('FriggDiscoveryPolicy');
         });
 
+        it('detects the CloudFront edge feature', () => {
+            expect(getFeatureSummary({ cloudFront: { enable: true } }).features.cloudFront).toBe(true);
+            expect(getFeatureSummary({}).features.cloudFront).toBe(false);
+        });
+
+        it('grants CloudFront distribution permissions only when cloudFront is enabled', () => {
+            const withEdge = generateIAMCloudFormation({
+                appName: 'test-app',
+                features: getFeatureSummary({ cloudFront: { enable: true } }).features,
+            });
+            const withoutEdge = generateIAMCloudFormation({
+                appName: 'test-app',
+                features: getFeatureSummary({}).features,
+            });
+
+            expect(withEdge).toContain('FriggCloudFront');
+            expect(withEdge).toContain('cloudfront:CreateDistribution');
+            expect(withEdge).toContain('cloudfront:UpdateDistribution');
+            expect(withEdge).toContain('cloudfront:DeleteDistribution');
+            expect(withEdge).toContain('arn:aws:cloudfront::${AWS::AccountId}:distribution/*');
+            expect(withoutEdge).not.toContain('cloudfront:');
+        });
+
         it('should include VPC policy when VPC is enabled', () => {
             const appDefinition = {
                 name: 'test-app',

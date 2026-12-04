@@ -8,8 +8,8 @@ const { QueuerUtil } = require('@friggframework/core/queues');
  * (`context.commands`) — never through repositories directly. Capabilities:
  *
  * - **Frigg commands**: `commands.users`, `commands.credentials`,
- *   `commands.entities`, and `commands.integrations` expose the framework's
- *   command layer. Each command returns data on success or an `{ error }`
+ *   `commands.entities`, `commands.integrations` and `commands.encryption`
+ *   expose the framework's command layer. Each command returns data on success or an `{ error }`
  *   object on failure — scripts check `.error` themselves.
  * - **Integration instantiation**: `instantiate(integrationId)` hydrates a live
  *   integration instance (system-scoped load) for calling external APIs
@@ -23,7 +23,7 @@ class AdminScriptContext {
      * @param {Object} [params={}] - Context configuration
      * @param {string|number|null} [params.executionId] - ID of the AdminScriptExecution record this context is scoped to (used for log persistence and script chaining)
      * @param {Object|null} [params.integrationFactory] - Factory used to hydrate integration instances; required for scripts that call instantiate()
-     * @param {Object|null} [params.commands] - Frigg command bundle ({ users, credentials, entities, integrations }) injected by the composition root and exposed to scripts as context.commands
+     * @param {Object|null} [params.commands] - Frigg command bundle ({ users, credentials, entities, integrations, encryption }) injected by the composition root and exposed to scripts as context.commands
      */
     constructor(params = {}) {
         this.executionId = params.executionId || null;
