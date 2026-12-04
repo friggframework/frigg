@@ -109,6 +109,10 @@ const {
     parseRetryAfter,
     parseResetHeaders,
     parseIetfRateLimit,
+    RateLimitPacer,
+    getRateLimitPacer,
+    hashRateLimitScope,
+    setRateLimitPacer,
 } = require('./modules/requester/rate-limit');
 const application = require('./application');
 const utils = require('./utils');
@@ -164,6 +168,10 @@ module.exports = {
     parseRetryAfter,
     parseResetHeaders,
     parseIetfRateLimit,
+    RateLimitPacer,
+    getRateLimitPacer,
+    hashRateLimitScope,
+    setRateLimitPacer,
 
     // integrations
     IntegrationBase,

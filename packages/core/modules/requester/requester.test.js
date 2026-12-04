@@ -6,6 +6,7 @@ const {
     MAX_IN_PROCESS_WAIT_MS,
     runWithInvocationDeadline,
 } = require('../../core/invocation-deadline');
+const { setRateLimitPacer } = require('./rate-limit/pacer');
 
 /**
  * Requester is abstract: subclasses provide `addAuthHeaders`. For the
@@ -46,6 +47,9 @@ function okFetch(body) {
 }
 
 describe('Requester', () => {
+    // The pacer is process-wide. Each test starts with a fresh one.
+    beforeEach(() => setRateLimitPacer(undefined));
+
     describe('rate-limit handling', () => {
         const url = 'https://example.com/limited';
         const LADDER_MS = [1_000, 3_000, 10_000, 30_000, 60_000, 180_000];

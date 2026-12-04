@@ -79,6 +79,18 @@ function normalizePolicy(raw, owner) {
         policy.maxConcurrency = raw.maxConcurrency;
     }
     if (Array.isArray(raw.windows)) policy.windows = raw.windows;
+    // Pacing (ADR-049 section 6) is on for every module that declares a
+    // policy. `pacing: false` turns it off. `shared: true` keeps the block
+    // and the retry slots in the app database, for parallel workers.
+    if (raw.pacing === false) policy.pacing = false;
+    if (raw.shared === true) policy.shared = true;
+    // With `shared: true`, every call takes a shared call slot when the
+    // shortest window is short (see the pacer). `sharedCalls: false` keeps
+    // only the shared block and retry slots; `true` forces call slots for a
+    // longer window too.
+    if (typeof raw.sharedCalls === 'boolean') {
+        policy.sharedCalls = raw.sharedCalls;
+    }
     if (isPlainObject(raw.userHints)) policy.userHints = raw.userHints;
 
     normalizedPolicies.add(policy);
@@ -211,6 +223,26 @@ function staticHint(policy, reason, now) {
     return waitMs > 0 ? hintFromWait(waitMs, now, { source: 'static' }) : null;
 }
 
+/**
+ * How long a throttle blocks the whole scope key: the provider's time only.
+ * A parsed or classified hint gives it directly. A static hint is
+ * `max(window.perMs, minRetryAfterMs)`; only the named window is the
+ * provider's, so `minRetryAfterMs` delays the one message, not the key.
+ * Returns 0 when the provider gave no time.
+ */
+function scopeBlockMs(hint, policy) {
+    if (!hint || !Number.isFinite(hint.waitMs)) return 0;
+    if (hint.source !== 'static') return Math.max(0, hint.waitMs);
+    const window = policy?.windows?.find(
+        (candidate) =>
+            candidate &&
+            candidate.name === hint.reason &&
+            Number.isFinite(candidate.perMs) &&
+            candidate.perMs > 0
+    );
+    return window?.perMs ?? 0;
+}
+
 function withClassified(hint, classified) {
     return {
         ...hint,
@@ -309,6 +341,7 @@ function inProcessBudgetMs({
 }
 
 module.exports = {
+    scopeBlockMs,
     DEFAULT_PARSERS,
     JITTER_MAX_MS,
     MIN_HINTED_WAIT_MS,

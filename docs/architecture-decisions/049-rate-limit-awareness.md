@@ -166,7 +166,7 @@ A **hint** has one shape everywhere:
 ```js
 { retryAt, waitMs, reason, policy, remaining, source }
 // reason: 'burst' | 'daily' | 'monthly' | 'concurrency' | 'unknown'
-// source: 'header' | 'body' | 'static' | 'backoff'
+// source: 'header' | 'body' | 'static' | 'backoff' | 'pacer' (section 6)
 ```
 
 - **Built-in parsers** are pure functions in
@@ -458,7 +458,159 @@ newest 50 items. The stored messages append, and `testAuth` and
   workers defer before they call, with no extra read.
 - **Not now:** a distributed per-call bucket (DynamoDB, Redis). It adds a
   round trip per call, IAM and an SDK. ADR-031 rejected a DynamoDB lease table
-  for the same reasons. We build it only when data shows the need.
+  for the same reasons. We build it only when data shows the need. (Amended by item 11 below: a shared call slot on the entity row.)
+
+**Implemented (PR 5).** 2a and 2b, as described in the "Pacing" section of
+`docs/reference/api-module-definition-and-functions.md`:
+
+- 2a: a token bucket for each `windows` entry with `limit` and `perMs`, and a
+  block of the scope key when `remaining` is 0. Callers that wait for the
+  end of a block each add a random part of it (up to 1 s, inside their
+  budget), so many processes do not all call at
+  the reset. Devtools sets the SQS event source's `maximumConcurrency` of
+  the queue worker. `maximumConcurrency` limits the whole queue, for every
+  tenant, while `maxConcurrency` describes one key, so the integration
+  decides: `Definition.queueWorker.maximumConcurrency` sets it (an
+  integer) or turns it off (`false`). With no setting, devtools uses the
+  smallest `maxConcurrency` of the integration's modules and says so in the
+  build output (at least 2, the AWS minimum; not set when it is not below
+  the reserved concurrency of 20). Unlike a lower reserved concurrency,
+  `maximumConcurrency` leaves extra messages in the queue and does not
+  spend their receives.
+- 2b: the state lives on the entity, as planned (question 14), in
+  `Entity.data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
+  (epoch ms), with no new table and no migration. Each pacer write is one
+  atomic statement: a PostgreSQL `UPDATE "Entity" SET "data" = ...
+  RETURNING` that computes the new value from the locked row, and in MongoDB
+  and DocumentDB an `update` or `findAndModify` with `$inc` on the entity
+  `_id`. A read-then-write would give two workers the same slot. Entity
+  reads and updates never carry this field: `updateEntity` merges its fields
+  into `data` (PostgreSQL `data || $1` in one transaction with the other
+  columns, MongoDB `$set` of `data.<key>`), so it cannot write back an old
+  value, and a hydrated entity does not show it. A raw statement skips the
+  Prisma encryption extension, so when the app lists any Entity field for
+  encryption (opted out too, as old rows can hold ciphertext),
+  `updateEntity` writes `data` through the Prisma model instead. It then
+  writes the state back as it read it: a newer block or slot can be lost,
+  and pacing fails open. When the app encrypts the whole `data` field, the
+  shared state is not used and pacing stays in process.
+
+A 429 blocks the key for the provider's time only: the `Retry-After`, reset
+or classified time, or for a static hint the `perMs` of the window that the
+reason names, and at least 1 s. `minRetryAfterMs` and the jitter delay only
+the message that got the 429. No block is longer than
+`FRIGG_RATE_LIMIT_MAX_BLOCK_MS` (15 minutes by default). A store call that
+fails or takes more than 250 ms fails open, with a log and a counter, and a
+store that cannot be made is tried again after 30 s.
+
+**Deviations from the text above, and why.** They came from a production
+incident: one provider with 10 calls per second per key, and about 50
+parallel workers on one key. Each one stays generic: it applies only to a
+module that declares `static rateLimit`, so a module with no policy keeps
+its behaviour (A.4).
+
+1. *2xx headers.* Pacing reads the rate-limit headers of every response, a
+   2xx too. Section 1 reads them only on a 429. Without this the Requester
+   could not slow down before the first 429.
+2. *Retry slots.* The shared state also holds `nextSlotMs`, which gives each
+   deferred message its own retry slot, one call apart at the known rate.
+   Without it every deferred message of a backlog came back in the same
+   second. A paced retry that can come back inside the 900 s SQS delay stays
+   inside it, and slots exist only inside it. A retry past the range (a
+   long quota wait) takes no slot, so it cannot move the sequence past the
+   range and make later short retries wait. When every slot of the range is
+   taken, the message takes no slot and comes back at a random point
+   between its earliest time and the end of the range. So a burst backlog never
+   moves to the scheduler or the visibility tier, never spends a receive,
+   and never writes a `RATE_LIMITED` message. Slots are never given back:
+   a message that calls before its slot leaves the sequence too long, and
+   it moves back as time passes. Slots go in arrival order, so under an
+   overload that lasts hours a message that is paced again waits behind
+   newer ones, and the deferral caps can end it. An admission order by age
+   is follow-up work.
+3. *A read before the call.* With `shared: true`, a worker reads the block
+   from the entity before a call, at most once per second for each key
+   (`FRIGG_RATE_LIMIT_SHARED_CACHE_MS`). 2b planned to use the hydration
+   read only. A hydrated entity is often older than the block that another
+   worker wrote a moment ago, and the read is one primary-key lookup a
+   second, not the per-call round trip that "Not now" rejects.
+4. *Writes for short waits.* 2b planned one write for each long wait. The
+   pacer writes a block for any throttle (it skips a step of less than
+   250 ms) and one `nextSlotMs` increment for each deferred message. A
+   burst limit is exactly the case that needs sharing.
+5. *Pacing sleep in a queue worker.* A queue worker's budget is 0 (decided
+   item 3), but the pacer may sleep up to
+   `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS` (2 s, 5 s since item 11) before a call. Such a sleep
+   happens before any call is sent and is shorter than a deferral round
+   trip, which costs a send, a receive and a cold start. It is still within
+   the time left in the invocation. A longer wait defers as before.
+6. *Paced deferrals do not use the deferral count.* A deferral where the
+   pacer sent no call (`preempted: true`) does not count against
+   `FRIGG_QUEUE_MAX_DEFERRALS` (30, decided item 9), up to
+   `FRIGG_QUEUE_MAX_PACED_DEFERRALS` (100). After that, each one counts.
+   `FRIGG_QUEUE_MAX_DEFERRED_MS` always applies. The message did not fail;
+   the key was known to be busy. Counting those would send a healthy backlog
+   to the DLQ.
+7. *Deferral jitter.* For a module with a policy, the queue worker puts a
+   deferral that the Requester did not pace back at a random point in
+   `[retryAt, retryAt + min(wait, FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS)]`
+   (5 minutes, `0` turns it off), not at `retryAt`. A wait inside the SQS
+   delay range stays in it. One shared `retryAt` for a backlog made every
+   message come back in the same second.
+8. *The ladder blocks the key.* A 429 with no hint keeps its own ladder of
+   calls and delays ("No hint, no change"), but now also blocks the key for
+   the delay of each step, so other calls on the key wait or defer instead
+   of meeting the same 429.
+9. *Hint source `'pacer'`.* An error that the pacer raises before a call has
+   `source: 'pacer'`, `preempted: true` and `statusCode` 429. The
+   `frigg.apimodule.requests` counter shows it with status `paced`.
+10. *Two module fields: `shared` and `pacing`.* Decided item 2 says that a
+    module describes its provider. `shared: true` describes it: the limit is
+    counted across all workers on the key, so the state must be shared.
+    `pacing: false` is an opt-out for a provider whose headers are known to
+    be wrong; it does not decide how to wait, retry or defer. Both stay
+    module fields because only the module knows its provider. The caller and
+    the queue worker still decide every wait.
+
+11. *A shared call slot for each call (amends "Not now").* A load test
+    with one API key of 10 calls/s and about 20 parallel queue workers got
+    175 provider 429s with 2a and 2b: each process had its own token bucket,
+    so the fleet sent about 20 times the window, and a 1 s block read through
+    a 1 s cache came too late. The data that "Not now" waited for exists. So
+    a `shared: true` policy with a window of at most 60 s (or a learned
+    quota) now takes a shared call slot for each call: `nextCallMs` in the
+    same `Entity.data.friggRateLimit[<scope key>]`, apart from the retry
+    slots (`nextSlotMs`), which can run 900 s ahead and would hold back live
+    calls. Admission is GCRA with a tolerance of `(burst - 1)` intervals
+    (`windows[].burst`, default 1). It is one more write on a row we already
+    use, not a new table, SDK or IAM: PostgreSQL takes the slot in one
+    `UPDATE ... RETURNING`, MongoDB and DocumentDB in a compare-and-set of up
+    to 8 tries. Both use the process clock. A slot past
+    `FRIGG_RATE_LIMIT_MAX_SLOT_HORIZON_MS` (5 s) takes nothing and defers
+    the call as preempted, so it is free. Decisions with it:
+    - The horizon has its own cap. The caller's budget (10 s in HTTP, 300 s
+      outside an invocation) would let a caller take a slot minutes ahead.
+    - When the store fails, a process paces at `limit / maxConcurrency`
+      (default 10) and tries the store again after 5 s (was 30 s), never at
+      the full window. The store timeout is 1 s (was 250 ms).
+    - No call slots when the app encrypts any Entity field: `updateEntity`
+      then writes back the state it read, and would move `nextCallMs` back.
+    - No call slots for a longer window unless `sharedCalls: true`: 100 per
+      minute would space calls 600 ms apart.
+    - After the slot sleep, the call checks the block of its process again.
+    - A paced module may sleep out its first short hinted 429 within the
+      pacing cap, also in a queue worker (budget 0), so a message that
+      already made calls is not replayed.
+    - The counter `frigg.rate_limit.paced` (module, outcome, admission).
+    - Rejected for now: a deferral cap based on time (a burst of free
+      deferrals no longer counts), and a scope-keyed table. The table would
+      share one key across entities and is the better long-term home; it
+      stays follow-up work.
+
+The cost of 2b on the entity: only workers that call for the same entity
+share the state. Two entities on one credential or API key each keep their
+own, and `scope: 'app'` is not shared across entities. A shared state across
+entities is still not built.
 
 Pacing runs in the caller, from the module's `windows`, and the module stays
 descriptive. ADR-063 §19 plans the same pacing as "a token bucket per module
@@ -472,7 +624,7 @@ and installation, in the ports".
 | 2 (core + devtools; frigg#657) | The halt exemption, the `RATE_LIMITED` event, the integration's handler and the default handler, the probe interval, the deferral tiers, run state, the queue-worker budget of 0, the rate-limit fields on the OAuth token error, the scheduler switch with the ARN of an external queue, the IAM action. | `core/Worker.js`, `queues/queue-deferral.js`, `queues/queuer-util.js`, `handlers/backend-utils.js`, `integrations/use-cases/record-rate-limit-wait.js`, `integrations/use-cases/clear-rate-limit-wait.js`, `core/invocation-deadline.js`, `modules/requester/oauth-2.js`, `devtools/.../scheduler-builder.js`, `base-definition-factory.js`, `docs/guides/INTEGRATION-PATTERNS.md` |
 | 3 (api-module-library#102) | Policies and classifiers: HubSpot (`policyName`), Salesforce (403 `REQUEST_LIMIT_EXCEEDED`, `withLimits`), Pipedrive (`x-ratelimit-*`). | each module's `api.js`, README and tests |
 | 4 (core; lands with phase 2 in frigg#657) | The `RATE_LIMITED` message from the default handler, the message shape, the `RETRY_WHEN_READY` action, the atomic upsert, a repository read for the stored messages, and the fix that made `updateIntegrationMessages` append. | `handlers/backend-utils.js`, `integrations/use-cases/record-rate-limit-message.js`, `integrations/use-cases/update-integration-messages.js`, `integrations/repositories/*` |
-| 5 (core + devtools) | Pacing 2a, then 2b. | `modules/requester/rate-limit/*`, `integration-builder.js` |
+| 5 (core + devtools; frigg#743) | Pacing 2a and 2b, retry slots, deferral jitter. | `modules/requester/requester.js`, `modules/requester/rate-limit/*`, `modules/repositories/*` (entity data), `core/Worker.js`, `queues/queue-deferral.js`, `devtools/.../integration-builder.js`, `devtools/.../queue-worker-concurrency.js` |
 
 **The halt exemption lands with phase 2.** Phase 1 alone keeps the behaviour of
 `next` for a classified 403, and the queue worker halts it. If phase 1 removed
@@ -642,7 +794,12 @@ Reviewers settled these items on 2026-09-28, on 2026-09-29, and on
 ### Open
 
 14. Does `rateLimitedUntil` live on the entity (a migration) or in a separate
-    table?
+    table? *Decided in PR 5:* on the entity, in the existing `data` JSON
+    field, so there is no migration. The cost: the state is shared only by
+    workers that call for the same entity. Two entities on one credential,
+    or on one API key, each keep their own state, and `scope: 'app'` is not
+    shared across entities. A separate table can follow if data shows the
+    need.
 15. Who owns app-wide limits (`scope: 'app'`)? Does a monthly quota pause the
     integration instead of scheduling it?
 16. Is the message shape a schema change, or a JSON body in the existing

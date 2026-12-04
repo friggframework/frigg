@@ -14,6 +14,7 @@ const {
     MAX_DELAY_SECONDS,
     deferredMs,
     isDeferralCapped,
+    jitteredRetryAt,
     nextDeferral,
     readDeferral,
     readDeferralLimits,
@@ -167,7 +168,8 @@ class Worker {
     // The RATE_LIMITED event of ADR-049 section 3. The same object is meant to
     // become the input of the ADR-047 orchestrator's reducer.
     _rateLimitedEvent(record, body, error, delivery) {
-        const { deferrals, firstDeferredAt } = readDeferral(body);
+        const { deferrals, pacedDeferrals, firstDeferredAt } =
+            readDeferral(body);
         return {
             retryAt: validDate(error.retryAt) ?? undefined,
             waitMs: error.waitMs,
@@ -179,6 +181,7 @@ class Worker {
                 messageId: record.messageId,
                 receiveCount: delivery.receiveCount,
                 deferrals,
+                pacedDeferrals: pacedDeferrals ?? 0,
                 deferredMs: firstDeferredAt
                     ? Date.now() - Date.parse(firstDeferredAt)
                     : 0,
@@ -223,8 +226,23 @@ class Worker {
         const now = Date.now();
         const limits = readDeferralLimits();
         const knownRetryAt = validDate(error.retryAt);
-        const retryAt = knownRetryAt ?? new Date(now + limits.probeMs);
-        const counters = nextDeferral(body, now, record.messageId);
+        const earliest = knownRetryAt ?? new Date(now + limits.probeMs);
+        // The requester already spread a paced error over the key's slots.
+        // An error from a module with no rate-limit policy keeps its exact
+        // retryAt: no policy, no change (ADR-049 A.4).
+        const retryAt =
+            error.paced || error.declaredPolicy !== true
+                ? earliest
+                : jitteredRetryAt(
+                      earliest,
+                      Math.max(0, earliest.getTime() - now),
+                      { ...limits, now },
+                      this._random
+                  );
+        const counters = nextDeferral(body, now, record.messageId, {
+            preempted: error.preempted === true,
+            maxPacedDeferrals: limits.maxPacedDeferrals,
+        });
         const deferral = {
             record,
             queueName,
@@ -427,8 +445,8 @@ class Worker {
 
     async _clearDeferredState(record, body, delivery) {
         const redelivered = delivery.receiveCount > 1;
-        const { deferrals, deferralId } = readDeferral(body);
-        if (deferrals === 0 && !redelivered) return;
+        const { deferrals, pacedDeferrals, deferralId } = readDeferral(body);
+        if (deferrals === 0 && !pacedDeferrals && !redelivered) return;
         await this._clearWait(body, deferralId ?? record.messageId);
     }
 
@@ -455,7 +473,11 @@ class Worker {
             waitMs,
             retryAt: retryAt.toISOString(),
             ...(probe && { probe }),
+            ...(error.preempted && { preempted: true }),
             deferrals: counters.deferrals,
+            ...(counters.pacedDeferrals && {
+                pacedDeferrals: counters.pacedDeferrals,
+            }),
             firstDeferredAt: counters.firstDeferredAt,
             reason: error.reason,
             module: error.module,

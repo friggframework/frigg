@@ -236,7 +236,10 @@ that the runtime does not read: only `static rateLimit` on the API class counts.
 | `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`. Default: all three. A name that is not built in throws a `TypeError` when the API class is constructed. |
 | `resetDeltaUnit` | The unit of a delta in the reset headers: `'s'` (default) or `'ms'`. Set `'ms'` when the provider sends `X-RateLimit-Reset: 60000` for one minute. The size of a delta cannot show its unit (60000 s is also a real daily reset), so the parser cannot find it. Epoch values are not changed. Another value throws a `TypeError` when the API class is constructed. |
 | `classify` | Recognises a limit that is not a plain 429, or names its reason. See below. |
-| `windows`, `maxConcurrency` | The provider's limits, as documentation. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. Pacing uses them later. |
+| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots and, with `shared: true`, of shared call slots; its optional `burst` (default 1) is how many calls may go at once. `maxConcurrency` caps the queue worker: when the integration sets no `Definition.queueWorker.maximumConcurrency`, devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). That limit applies to the whole queue, for every tenant; set `Definition.queueWorker.maximumConcurrency` to another integer, or to `false` for no limit. |
+| `pacing` | `false` turns [pacing](#pacing) off for this module. Default: on. |
+| `shared` | `true` keeps the pacing state of each scope key in the app database, so parallel workers (Lambda containers) share it. Default: `false` (state in the process only). |
+| `sharedCalls` | With `shared: true`: `false` turns the [shared call slots](#pacing) off, `true` uses them also for a window longer than 60 s. Default: on for a window of at most 60 s. |
 | `userHints` | Text and links per `reason` for the `RATE_LIMITED` warning that the queue worker writes on the integration, for example `{ daily: { message, links: [{ label, url }] } }`. `message` replaces the default text. Keep both client-safe. |
 
 ### Built-in parsers
@@ -357,6 +360,161 @@ no `retryAt`, it puts the message back to run after the probe interval,
 `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 hour). For a wait over 15
 minutes, an unknown `retryAt` or a cap, it also writes one `RATE_LIMITED`
 warning on the integration, with the text and links of `userHints`.
+
+### Pacing
+
+Pacing (ADR-049 section 6) works for every module that declares `static
+rateLimit` and has a scope key. It keeps state for each scope key in a pacer
+that every Requester in the process shares, so the new Requester of each queue
+message sees what the last one learned.
+
+1. **Headers on every response.** After each response, a 2xx too, the pacer
+   reads the `ietf` and `resetHeaders` parsers that `parsers` names. When
+   `remaining` is 0, it blocks the key until the reset. A 2xx that says calls
+   remain ends the block in this process. The pacer also learns the burst
+   quota from `RateLimit-Policy`: `q=10; w=1` is one call per 100 ms. With
+   several policies, the one with the shortest window sets the rate.
+2. **A check before each call.** When the key is blocked, or a `windows` token
+   bucket is empty, the Requester sleeps when the wait fits its pacing budget:
+   the larger of the caller's budget and `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`
+   (default 5 s), within the time left in the invocation. A short sleep costs
+   less than a deferral, also in a queue worker. A longer wait throws
+   `RateLimitError` without a call, with `preempted: true` and `statusCode`
+   429. The `frigg.apimodule.requests` counter shows it with status `paced`.
+   A caller that sleeps until a block ends adds a random part of the block
+   (up to 1 s, within its budget), so many
+   workers do not all call at the reset.
+3. **A 429 blocks the key** for the provider's wait (`Retry-After`, the reset
+   headers or `classify`; with no time, the `perMs` of the window that the
+   reason names), at least 1 s. `minRetryAfterMs` and the jitter delay only
+   the message that got the 429, not the other calls on the key.
+4. **Maximum block.** No block is longer than `FRIGG_RATE_LIMIT_MAX_BLOCK_MS`
+   (default 15 minutes). A longer limit, such as a daily quota, is left to
+   the next call: its 429 defers that one message for the provider's time.
+5. **Spread retries.** A `RateLimitError` that the pacer made, or that a 429
+   gave, gets its own retry slot (`paced: true`). The slots of a key are one
+   call apart at the known rate (the `windows` entry with the shortest
+   `perMs`, else the learned quota), and each retry lands at a random point
+   in its slot. With no known rate, the retry lands at a random point in
+   `[retryAt, retryAt + spread]`, where the spread is `max(wait, 1 s)` but
+   never more than `FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS`. A backlog then drains
+   at the provider's rate, not all in one second. A retry that can come back
+   inside the 900 s SQS delay stays inside it, and slots exist only inside
+   it. A retry past the range takes no slot, so it never makes later short
+   retries wait. When every slot up to the end of the range is taken, the
+   message takes no slot and comes back at a random point before the end of
+   the range. A burst backlog never leaves the delay tier.
+6. **Shared state.** With `shared: true`, the block and the retry slots live
+   on the Entity row of the module that makes the call, in
+   `data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
+   (epoch ms). There is no extra table and no migration. Each write is one
+   atomic statement (a PostgreSQL `UPDATE ... RETURNING` on the `data`
+   column, a MongoDB `update` or `findAndModify` with `$inc` on the entity
+   `_id`), so parallel workers never get the same slot. The write does not
+   change `updatedAt` or the other fields of `data`. Entity reads do not
+   show `friggRateLimit`, and `updateEntity` merges its own fields into
+   `data` in one statement, so it never writes the state back. When the app
+   lists an Entity field for encryption (`encryption.schema.Entity`, opted
+   out too), `updateEntity`
+   writes `data` through the Prisma model so the field stays encrypted, and
+   writes the state back as it read it; a newer block can then be lost.
+   When the app encrypts the whole `data` field, the shared state is not
+   used. Only workers that call
+   for the same entity share the state: two entities on one credential or
+   one API key each keep their own. A Requester with no entity
+   (`delegate.entity.id`) uses only its process state. Each process reads
+   the block at most once per
+   `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (default 1 s). A store call that fails,
+   or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 1 s),
+   never stops a call: the pacer logs `frigg.rate_limit.shared_state_failed`,
+   counts `frigg.rate_limit.shared_state_failures`, uses its process state,
+   and tries the store again after 5 s. A store that cannot be made is
+   also tried again after 5 s.
+7. **Shared call slots.** With `shared: true` and a `windows` entry of at
+   most 60 s (or a learned `RateLimit-Policy` quota), every call takes the
+   next call slot of the key, so all workers together stay at the rate, not
+   each process. The state is `nextCallMs` in the same
+   `data.friggRateLimit[<scope key>]`, apart from the retry slots. The slot
+   interval is `perMs / limit` of the shortest window. Admission is GCRA:
+   a call goes at `max(now, blockedUntil, nextCallMs - tolerance)`, and
+   `nextCallMs` moves one interval on. The tolerance is `(burst - 1)`
+   intervals: `windows: [{ limit: 10, perMs: 1_000, burst: 5 }]` lets 5
+   calls go at once, then one per 100 ms. `burst` defaults to 1 (strict
+   spacing). The call sleeps until its slot when the slot is within
+   `FRIGG_RATE_LIMIT_MAX_SLOT_HORIZON_MS` (default 5 s) and the caller's
+   pacing budget. Otherwise it takes no slot and is not sent: it throws the
+   paced `RateLimitError` (`preempted: true`), and the queue worker defers it
+   without a count against `FRIGG_QUEUE_MAX_DEFERRALS`. After the sleep the
+   call checks the block of its process again.
+   - PostgreSQL takes a slot in one `UPDATE ... RETURNING`. MongoDB and
+     DocumentDB use a compare-and-set (`findAndModify` on the values that
+     were read, up to 8 tries); under heavy contention a caller that loses
+     every try defers, with no call sent. Both use the clock of the
+     process, not of the database.
+   - When the store fails, each process paces at `limit / maxConcurrency`
+     (`maxConcurrency` defaults to 10) of the shortest window, not at the full
+     window, until the store answers again.
+   - Call slots are not used for a window longer than 60 s (a per-minute or
+     daily quota would space calls far apart), for a Requester with no
+     entity, or when the app encrypts any Entity field, because
+     `updateEntity` then writes the state it read back. `sharedCalls: true`
+     uses them for a longer window too, and `sharedCalls: false` turns them
+     off.
+   - The counter `frigg.rate_limit.paced` (labels `module`, `outcome`
+     `sent` / `slept` / `deferred`, `admission` `shared` / `degraded` /
+     `local`) shows the outcome of each paced call.
+
+Without call slots, the `windows` token buckets are in each process. N
+parallel workers can each use the full burst, so the total can be N times the
+window. Each bucket starts full, so a new process can send a full burst at
+once. A module whose provider counts a fixed window, or does not say, should
+declare a limit a little under the documented one.
+
+A paced module may also sleep out its first short hinted 429 within
+`FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`, also in a queue worker, so a message
+that already made calls is not replayed. A second hinted 429 defers as usual.
+
+`FRIGG_RATE_LIMIT_PACING=off` turns pacing off in the whole app, and
+`pacing: false` turns it off for one module. A token request inside an OAuth
+refresh is never paced, and its response headers do not block the key. The
+package exports `RateLimitPacer`, `getRateLimitPacer()` and
+`setRateLimitPacer(pacer)`, for example to give the pacer another store.
+
+#### Scope for a provider that counts per API key
+
+`scope: 'credential'` keys the limit on the id of the Frigg credential row.
+When the provider counts per API key and two credential rows can hold the same
+key, give a function that returns a one-way id of the key. This keys the
+process state on the API key. The shared state stays on each entity row.
+
+```javascript
+const { ApiKeyRequester, hashRateLimitScope } = require('@friggframework/core');
+
+class Api extends ApiKeyRequester {
+    static rateLimit = {
+        scope: (api) => hashRateLimitScope(api.api_key),
+        shared: true,
+        windows: [{ name: 'burst', limit: 10, perMs: 1_000 }],
+    };
+}
+```
+
+`hashRateLimitScope(value)` returns the first 32 hex characters of the SHA-256
+of the value. Never return the raw key from `scope`: the scope key goes into
+logs, errors and `Entity.data`.
+
+#### The queue worker
+
+For a module that declares `static rateLimit`, the queue worker adds full
+jitter to a deferral that the Requester did not pace (a module with no
+policy keeps its exact `retryAt`): `retryAt` plus a random part of `min(wait, FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS)`
+(default 5 minutes, `0` turns it off). When `retryAt` is in the 900 s SQS
+delay range, the jitter keeps it in that range. A deferral with
+`preempted: true` sent no call, so it does not count against
+`FRIGG_QUEUE_MAX_DEFERRALS`. It counts in `_frigg.pacedDeferrals` (also in
+`delivery.pacedDeferrals` of the `RATE_LIMITED` event). After
+`FRIGG_QUEUE_MAX_PACED_DEFERRALS` (default 100) of them, each one counts as a
+normal deferral. `FRIGG_QUEUE_MAX_DEFERRED_MS` always applies.
 
 ### A client that is not the Requester
 
