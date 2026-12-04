@@ -80,6 +80,14 @@ describe('AES master key material', () => {
             );
         });
 
+        it.each([
+            ['undefined', undefined],
+            ['null', null],
+            ['an empty string', ''],
+        ])('reports a key that is %s as not set', (_label, value) => {
+            expect(() => parseAesKey(value)).toThrow(/AES_KEY is not set/);
+        });
+
         it('names the variable in the error', () => {
             expect(() =>
                 parseAesKey(undefined, { name: 'DEPRECATED_AES_KEY' })

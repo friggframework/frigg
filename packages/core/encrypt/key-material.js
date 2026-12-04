@@ -42,7 +42,7 @@ function describeAesKey(value) {
 }
 
 /**
- * @param {string|undefined} value
+ * @param {string|null|undefined} value
  * @param {{ name?: string }} [options] variable name for error messages
  * @returns {{ key: Buffer, format: 'hex'|'base64'|'legacy', strength: 'full'|'legacy' }}
  */
