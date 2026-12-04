@@ -23,7 +23,6 @@ const UNREACHABLE_CODES = new Set([
     'ENOTFOUND',
     'EAI_AGAIN',
     'ECONNREFUSED',
-    'ECONNRESET',
     'ETIMEDOUT',
     'EHOSTUNREACH',
     'ENETUNREACH',
@@ -48,7 +47,8 @@ function parseEndpoint(value) {
         );
     }
     return {
-        host: url.hostname,
+        // URL keeps the brackets of an IPv6 address ("[::1]").
+        host: url.hostname.replace(/^\[(.*)\]$/, '$1'),
         port: url.port ? Number(url.port) : 443,
     };
 }
@@ -116,7 +116,7 @@ function checkPostQuantumTls({
                 `This Node.js (${process.version}, OpenSSL ` +
                 `${process.versions.openssl}) cannot offer ` +
                 `${HYBRID_POST_QUANTUM_GROUP}. Run the check with OpenSSL 3.5 ` +
-                'or later: Node.js 22.20 or later, or Node.js 24.',
+                'or later: Node.js 22.20 or later, or Node.js 24.5 or later.',
         });
     }
 
@@ -165,6 +165,18 @@ function checkPostQuantumTls({
                     result: 'accepted',
                     tlsVersion: 'TLSv1.3',
                     certificateError: describeError(error),
+                });
+            } else if (error && error.code === 'ECONNRESET') {
+                // A reset needs an open TCP connection (a refused one is
+                // ECONNREFUSED), so the server or a device on the path
+                // dropped the handshake.
+                finish({
+                    result: 'error',
+                    detail:
+                        'The connection closed during the TLS handshake. A ' +
+                        'firewall or proxy that cannot handle the larger ' +
+                        'post-quantum ClientHello (over 1 KB) can cause this. ' +
+                        `(${describeError(error)})`,
                 });
             } else if (UNREACHABLE_CODES.has(error && error.code)) {
                 finish({ result: 'unreachable', detail: describeError(error) });

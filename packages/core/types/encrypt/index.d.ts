@@ -10,5 +10,7 @@ declare module "@friggframework/encrypt" {
      * value, or (AES mode) a v2 value under a key id other than AES_KEY_ID.
      */
     needsReencryption(value: unknown): boolean;
+    /** 'v2', or 'v1' while FRIGG_ENCRYPTION_WRITE_VERSION=v1 (upgrade deploy). */
+    getWriteVersion(): 'v1' | 'v2';
   }
 }

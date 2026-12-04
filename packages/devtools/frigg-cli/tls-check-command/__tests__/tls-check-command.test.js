@@ -144,6 +144,23 @@ describe('frigg tls-check', () => {
         );
     });
 
+    it.each(['-5', '0', 'abc', '1.5'])(
+        'refuses the timeout %s with a clear message and exits 1',
+        async (timeout) => {
+            const { lines, check, exitCode } = await run(
+                ['example.com'],
+                { timeout },
+                {}
+            );
+
+            expect(check).not.toHaveBeenCalled();
+            expect(exitCode).toBe(1);
+            expect(lines.join('\n')).toMatch(
+                /--timeout must be a whole number of milliseconds/
+            );
+        }
+    );
+
     it('reports a bad endpoint value without a stack trace and exits 1', async () => {
         const { lines, check, exitCode } = await run(
             ['http://plain.example.com'],

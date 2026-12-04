@@ -34,7 +34,7 @@ What Frigg had before this ADR:
 
 Facts this ADR builds on:
 
-- Node.js 22.20 and later, and Node.js 24, bundle OpenSSL 3.5. Its default
+- Node.js 22.20 and later, and Node.js 24.5 and later, bundle OpenSSL 3.5. Its default
   TLS groups put the hybrid group `X25519MLKEM768` first. We tested Node.js
   22.23.5 with OpenSSL 3.5.9: a default client completes a handshake with a
   server that allows only `X25519MLKEM768`.

@@ -306,6 +306,15 @@ class Cryptor {
     }
 
     /**
+     * The envelope version encrypt() writes now: 'v2', or 'v1' while
+     * FRIGG_ENCRYPTION_WRITE_VERSION=v1 (the upgrade deploy).
+     * @returns {'v1'|'v2'}
+     */
+    getWriteVersion() {
+        return getWriteVersion();
+    }
+
+    /**
      * @param {string} text
      * @returns {Promise<string>} a v2 envelope (a v1 envelope while
      *   FRIGG_ENCRYPTION_WRITE_VERSION=v1)

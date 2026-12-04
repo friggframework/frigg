@@ -501,7 +501,7 @@ frigg tls-check api.example.com:8443 --timeout 5000 --json
   no TLS 1.3).
 - `unreachable` - No connection or no handshake within the timeout.
 - `unsupported-client` - The local Node.js cannot offer the group. Use
-  Node.js 22.20 or later, or Node.js 24 (OpenSSL 3.5).
+  Node.js 22.20 or later, or Node.js 24.5 or later (OpenSSL 3.5).
 
 **Exit codes:** 0 all endpoints accept, 1 one or more do not, 2 the local
 Node.js cannot offer the group.

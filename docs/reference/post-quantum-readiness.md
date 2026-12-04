@@ -21,8 +21,9 @@ statement. Decisions are in
   the default API Gateway URL. Post-quantum key exchange for clients is
   available with the opt-in CloudFront edge.
 - **Signatures** (TLS certificates, JWTs) are classical. They are not exposed
-  to "harvest now, decrypt later". Frigg reads JWT algorithms from an allow
-  list, so ML-DSA can be added when the JOSE standards are final.
+  to "harvest now, decrypt later". Adopter JWT authentication is not
+  available yet. Its design reads the allowed algorithms from configuration,
+  so ML-DSA can be added when the JOSE standards are final.
 - **Crypto-agility**: every encrypted value has a version marker, so Frigg can
   change the algorithm and rewrite stored values with a built-in script.
 
@@ -54,7 +55,7 @@ keys of partner systems, and the data keys that protect stored credentials.
 | User passwords and API tokens | bcrypt hashes; 160-bit random tokens | None in practice | Ready |
 | Admin API key check | SHA-256 and a constant-time compare | None in practice | Ready |
 | Webhook signatures (API modules) | Each API module checks its partner's scheme (the API module library is a separate repository). Partners commonly use HMAC with SHA-256 | HMAC: none in practice. RSA/ECDSA signatures: classical, no harvest now, decrypt later | Check each module |
-| Adopter JWT | Allow list of algorithms: HS256/384/512, ES256/384, RS256/384/512 | HMAC: none in practice. ES/RS: forgeable by a future quantum computer; recorded tokens give nothing | Add ML-DSA when JOSE is final |
+| Adopter JWT | Not available yet (the auth mode answers 501). Planned: an allow list of algorithms from configuration (HMAC, ECDSA, RSA) | None today. Later: HMAC none in practice; ECDSA/RSA forgeable by a future quantum computer, recorded tokens give nothing | Add ML-DSA when JOSE is final |
 | TLS certificates (ACM, custom domains) | RSA or ECDSA | Authentication only; no harvest now, decrypt later | Follow the WebPKI plan |
 | SSM Parameter Store, Secrets Manager | KMS-encrypted; SDK calls over TLS | Symmetric at rest; hybrid TLS on Secrets Manager | Ready |
 
@@ -116,6 +117,9 @@ keys of partner systems, and the data keys that protect stored credentials.
   the CloudFront edge is on.
 - CloudFront connects to API Gateway with classical TLS. AWS says origin
   support is coming.
+- With the default `*.cloudfront.net` certificate, CloudFront also accepts
+  TLS 1.0 and 1.1 clients. A custom domain (`domainNames` and
+  `certificateArn`) requires TLS 1.2 or later.
 - The WebSocket API has no post-quantum option.
 - A partner API that does not support hybrid key exchange gets classical TLS.
   Frigg cannot change that.

@@ -71,7 +71,19 @@ async function tlsCheckCommand(
         return { group: HYBRID_POST_QUANTUM_GROUP, results: [] };
     }
 
-    const timeoutMs = Number(options.timeout) || DEFAULT_TIMEOUT_MS;
+    const timeoutMs =
+        options.timeout === undefined
+            ? DEFAULT_TIMEOUT_MS
+            : Number(options.timeout);
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+        log(
+            chalk.red(
+                `--timeout must be a whole number of milliseconds above 0 (got "${options.timeout}").`
+            )
+        );
+        process.exitCode = 1;
+        return { group: HYBRID_POST_QUANTUM_GROUP, results: [] };
+    }
     const results = [];
     for (const value of endpoints) {
         let target;

@@ -177,6 +177,14 @@ describe('CloudFrontBuilder', () => {
             );
         });
 
+        it('uses only the stack name as Comment, to stay within the 128-character limit', async () => {
+            const result = await builder.build({ cloudFront: { enable: true } }, {});
+            const config = result.resources.FriggCloudFrontDistribution.Properties.DistributionConfig;
+
+            // CloudFormation stack names are at most 128 characters.
+            expect(config.Comment).toBe('${self:service}-${self:provider.stage}');
+        });
+
         it('uses the AWS managed policy ids for CachingDisabled and AllViewerExceptHostHeader', () => {
             expect(CACHING_DISABLED_POLICY_ID).toBe(
                 '4135ea2d-6df8-44a3-9df3-4b5a84be39ad'

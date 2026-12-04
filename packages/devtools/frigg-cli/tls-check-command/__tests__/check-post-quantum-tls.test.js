@@ -70,6 +70,17 @@ describe('parseEndpoint', () => {
         });
     });
 
+    it('reads an IPv6 address without the URL brackets', () => {
+        expect(parseEndpoint('https://[::1]:8443/x')).toEqual({
+            host: '::1',
+            port: 8443,
+        });
+        expect(parseEndpoint('[2001:db8::1]')).toEqual({
+            host: '2001:db8::1',
+            port: 443,
+        });
+    });
+
     it('refuses plain http, because there is no TLS to check', () => {
         expect(() => parseEndpoint('http://example.com')).toThrow(/https/);
     });
@@ -181,21 +192,39 @@ describe('checkPostQuantumTls', () => {
         );
     });
 
-    it.each([
-        'ENOTFOUND',
-        'ECONNREFUSED',
-        'ECONNRESET',
-        'ETIMEDOUT',
-        'EHOSTUNREACH',
-    ])('reports unreachable for %s', async (code) => {
+    it.each(['ENOTFOUND', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH'])(
+        'reports unreachable for %s',
+        async (code) => {
+            const result = await checkPostQuantumTls({
+                host: 'api.example.com',
+                port: 443,
+                tlsModule: fakeTls({ event: 'error', error: codedError(code) }),
+            });
+
+            expect(result.result).toBe('unreachable');
+            expect(result.detail).toContain(code);
+        }
+    );
+
+    it('reports error, with a middlebox hint, when the connection closes during the handshake', async () => {
+        // ECONNRESET needs an open TCP connection (a refused one is ECONNREFUSED).
+        const tlsModule = fakeTls({
+            event: 'error',
+            error: codedError(
+                'ECONNRESET',
+                'Client network socket disconnected before secure TLS connection was established'
+            ),
+        });
+
         const result = await checkPostQuantumTls({
             host: 'api.example.com',
             port: 443,
-            tlsModule: fakeTls({ event: 'error', error: codedError(code) }),
+            tlsModule,
         });
 
-        expect(result.result).toBe('unreachable');
-        expect(result.detail).toContain(code);
+        expect(result.result).toBe('error');
+        expect(result.detail).toMatch(/during the TLS handshake/);
+        expect(result.detail).toMatch(/ClientHello/);
     });
 
     it('reports unreachable after the timeout and destroys the socket', async () => {

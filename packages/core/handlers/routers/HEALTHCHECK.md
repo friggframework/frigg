@@ -163,7 +163,7 @@ Kubernetes-style readiness probe. Returns whether the service is ready to receiv
   outbound call: AWS SDK calls (KMS, S3, SQS) and API module calls.
 - `supported`: OpenSSL in this runtime knows the group.
 - `offeredByDefault`: the default TLS settings offer it. This is `true` with
-  OpenSSL 3.5 or later (Node.js 22.20 or later, Node.js 24) when
+  OpenSSL 3.5 or later (Node.js 22.20 or later, Node.js 24.5 or later) when
   `tls.DEFAULT_ECDH_CURVE` is `auto`, or when an override lists the group.
 - The peer still chooses the group. AWS KMS, Secrets Manager and S3 accept
   it. A partner API that does not accept it gets classical key exchange.

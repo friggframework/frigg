@@ -36,6 +36,16 @@ class ReencryptLegacyFieldsUseCase {
      * @param {boolean} [params.dryRun] count without writing
      */
     async execute({ model, after = null, limit = 100, dryRun = false }) {
+        // While the upgrade switch writes v1, a rewrite would write v1 again
+        // (and in AES mode turn a v2 value under the old key into v1).
+        if (
+            typeof this.cryptor.getWriteVersion === 'function' &&
+            this.cryptor.getWriteVersion() !== 'v2'
+        ) {
+            throw new Error(
+                'Re-encryption writes v2 values: remove FRIGG_ENCRYPTION_WRITE_VERSION=v1 and deploy before you run it'
+            );
+        }
         const paths = this.getFieldPaths(model);
         if (!paths.length) {
             throw new Error(`Model ${model} has no encrypted fields`);

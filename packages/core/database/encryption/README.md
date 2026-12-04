@@ -547,7 +547,9 @@ the server caps one batch at 16 MB).
 For each value that needs it (v1, or in AES mode a key id other than
 `AES_KEY_ID`) it decrypts, encrypts as v2 under the current key, and replaces
 the stored value only if it is still the ciphertext it read, so a concurrent
-write by the app always wins. Values it cannot decrypt (for example under a
+write by the app always wins. The script refuses to run while
+`FRIGG_ENCRYPTION_WRITE_VERSION=v1` is set, because it would write v1 again.
+Values it cannot decrypt (for example under a
 key id nobody has any more) are listed in `failed` and left alone. The output
 gives `needingReencryption`, `reencrypted`, `changedConcurrently` and
 `failed` per execution.

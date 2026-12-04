@@ -233,6 +233,7 @@ function analyzeAppFeatures(appDefinition) {
         kms: appDefinition.encryption?.fieldLevelEncryptionMethod === 'kms',
         ssm: appDefinition.ssm?.enable === true,
         websockets: appDefinition.websockets?.enable === true,
+        cloudFront: appDefinition.cloudFront?.enable === true,
         // Add more feature detection as needed
     };
 
@@ -332,3 +333,4 @@ To use Terraform with GCP:
 }
 
 module.exports = generateCommand;
+module.exports.analyzeAppFeatures = analyzeAppFeatures;

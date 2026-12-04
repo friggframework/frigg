@@ -12,7 +12,7 @@ const FIRST_DEFAULT_OPENSSL = { major: 3, minor: 5 };
 
 const UPGRADE_RECOMMENDATION =
     'Outbound TLS from this runtime uses classical key exchange only. Use a ' +
-    'runtime with OpenSSL 3.5 or later (Node.js 22.20 or later, or Node.js 24) ' +
+    'runtime with OpenSSL 3.5 or later (Node.js 22.20 or later, or Node.js 24.5 or later) ' +
     `to get hybrid post-quantum key exchange (${HYBRID_POST_QUANTUM_GROUP}) ` +
     'on outbound TLS.';
 
@@ -30,9 +30,11 @@ function isAtLeast(version, minimum) {
 
 /**
  * Reports whether outbound TLS from this runtime offers hybrid post-quantum
- * key exchange. Every outbound call goes through Node's TLS stack (AWS SDK
- * calls to KMS, S3 and SQS, and API module calls through node-fetch), so the
- * answer covers all of them. The peer still decides which group it uses.
+ * key exchange with Node's default TLS settings. AWS SDK calls (KMS, S3, SQS)
+ * and API module calls through node-fetch use those defaults. A connection
+ * that sets its own `ecdhCurve`, or an OpenSSL config file, can still change
+ * the groups; this check cannot see that. The peer decides which group it
+ * uses.
  *
  * The check is local and cheap: it asks OpenSSL to accept the group and reads
  * the default curve list. It makes no network call.
@@ -61,8 +63,13 @@ class CheckTransportSecurityHealthUseCase {
         const opensslVersion = this.versions.openssl || null;
         const defaultEcdhCurve = this.tls.DEFAULT_ECDH_CURVE;
         const supported = this._isGroupSupported(HYBRID_POST_QUANTUM_GROUP);
+        // The hybrid group exists only in TLS 1.3.
+        const tls13Allowed = !/^TLSv1(\.[012])?$/.test(
+            String(this.tls.DEFAULT_MAX_VERSION || 'TLSv1.3')
+        );
         const offeredByDefault =
             supported &&
+            tls13Allowed &&
             this._isOfferedByDefault(defaultEcdhCurve, opensslVersion);
 
         const result = {
@@ -78,10 +85,10 @@ class CheckTransportSecurityHealthUseCase {
         };
 
         if (!offeredByDefault) {
-            result.recommendation = this._recommendation(
-                supported,
-                defaultEcdhCurve
-            );
+            result.recommendation = tls13Allowed
+                ? this._recommendation(supported, defaultEcdhCurve)
+                : `tls.DEFAULT_MAX_VERSION is set to "${this.tls.DEFAULT_MAX_VERSION}". ` +
+                  `${HYBRID_POST_QUANTUM_GROUP} needs TLS 1.3: remove the override.`;
         }
 
         return result;

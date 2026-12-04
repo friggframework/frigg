@@ -104,6 +104,23 @@ describe('CheckTransportSecurityHealthUseCase', () => {
         expect(result).not.toHaveProperty('recommendation');
     });
 
+    it('warns when tls.DEFAULT_MAX_VERSION is below TLS 1.3, which the hybrid group needs', () => {
+        const tlsModule = { ...acceptingTls('auto'), DEFAULT_MAX_VERSION: 'TLSv1.2' };
+
+        const result = build({ tlsModule }).execute();
+
+        expect(result.status).toBe('warning');
+        expect(result.postQuantumKeyExchange.offeredByDefault).toBe(false);
+        expect(result.recommendation).toMatch(/DEFAULT_MAX_VERSION/);
+        expect(result.recommendation).toMatch(/TLS 1\.3/);
+    });
+
+    it('names the first Node.js 24 release with OpenSSL 3.5 in the upgrade advice', () => {
+        const result = build({ tlsModule: rejectingTls('auto'), openssl: '3.0.15+quic' }).execute();
+
+        expect(result.recommendation).toMatch(/Node\.js 24\.5 or later/);
+    });
+
     it('does not throw on an OpenSSL version it cannot parse', () => {
         const result = build({
             tlsModule: acceptingTls('auto'),

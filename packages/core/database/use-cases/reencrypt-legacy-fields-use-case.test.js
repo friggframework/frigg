@@ -203,6 +203,20 @@ describe('ReencryptLegacyFieldsUseCase', () => {
         });
     });
 
+    it('refuses to run while FRIGG_ENCRYPTION_WRITE_VERSION=v1, which would write v1 again', async () => {
+        const tables = {
+            User: [{ id: 1, hashword: legacyV1('"x"', LEGACY_KEY, 'key-legacy') }],
+        };
+        const store = memoryStore(tables);
+        process.env.FRIGG_ENCRYPTION_WRITE_VERSION = 'v1';
+
+        await expect(useCaseFor(store).execute({ model: 'User' })).rejects.toThrow(
+            /FRIGG_ENCRYPTION_WRITE_VERSION/
+        );
+        expect(store.writes).toEqual([]);
+        expect(tables.User[0].hashword.startsWith('v2:')).toBe(false);
+    });
+
     it('does not stop at a short page: MongoDB caps one batch at 16 MB, so a page can be short before the end', async () => {
         const tables = {
             User: [1, 2, 3].map((id) => ({

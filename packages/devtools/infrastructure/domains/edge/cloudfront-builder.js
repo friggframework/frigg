@@ -129,8 +129,8 @@ class CloudFrontBuilder extends InfrastructureBuilder {
 
         const distributionConfig = {
             Enabled: true,
-            Comment:
-                'Frigg ${self:service}-${self:provider.stage}: hybrid post-quantum TLS for clients',
+            // CloudFront allows 128 characters; a stack name is at most 128.
+            Comment: '${self:service}-${self:provider.stage}',
             HttpVersion: 'http2and3',
             IPV6Enabled: true,
             PriceClass: config.priceClass || DEFAULT_PRICE_CLASS,

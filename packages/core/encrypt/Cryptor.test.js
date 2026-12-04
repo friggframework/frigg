@@ -764,6 +764,13 @@ describe('Cryptor', () => {
                 kmsMock.on(DecryptCommand).resolves({ Plaintext: dataKey });
             });
 
+            it('reports the write version: v2 by default, v1 while the switch is set', () => {
+                const cryptor = new Cryptor({ shouldUseAws: true });
+                expect(cryptor.getWriteVersion()).toBe('v2');
+                process.env.FRIGG_ENCRYPTION_WRITE_VERSION = 'v1';
+                expect(cryptor.getWriteVersion()).toBe('v1');
+            });
+
             it('writes v2 by default', async () => {
                 expectV2Envelope(await new Cryptor({ shouldUseAws: true }).encrypt('x'));
             });
