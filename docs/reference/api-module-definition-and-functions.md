@@ -236,9 +236,10 @@ that the runtime does not read: only `static rateLimit` on the API class counts.
 | `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`. Default: all three. A name that is not built in throws a `TypeError` when the API class is constructed. |
 | `resetDeltaUnit` | The unit of a delta in the reset headers: `'s'` (default) or `'ms'`. Set `'ms'` when the provider sends `X-RateLimit-Reset: 60000` for one minute. The size of a delta cannot show its unit (60000 s is also a real daily reset), so the parser cannot find it. Epoch values are not changed. Another value throws a `TypeError` when the API class is constructed. |
 | `classify` | Recognises a limit that is not a plain 429, or names its reason. See below. |
-| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots. `maxConcurrency` caps the queue worker: when the integration sets no `Definition.queueWorker.maximumConcurrency`, devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). That limit applies to the whole queue, for every tenant; set `Definition.queueWorker.maximumConcurrency` to another integer, or to `false` for no limit. |
+| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots and, with `shared: true`, of shared call slots; its optional `burst` (default 1) is how many calls may go at once. `maxConcurrency` caps the queue worker: when the integration sets no `Definition.queueWorker.maximumConcurrency`, devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). That limit applies to the whole queue, for every tenant; set `Definition.queueWorker.maximumConcurrency` to another integer, or to `false` for no limit. |
 | `pacing` | `false` turns [pacing](#pacing) off for this module. Default: on. |
 | `shared` | `true` keeps the pacing state of each scope key in the app database, so parallel workers (Lambda containers) share it. Default: `false` (state in the process only). |
+| `sharedCalls` | With `shared: true`: `false` turns the [shared call slots](#pacing) off, `true` uses them also for a window longer than 60 s. Default: on for a window of at most 60 s. |
 | `userHints` | Text and links per `reason` for the `RATE_LIMITED` warning that the queue worker writes on the integration, for example `{ daily: { message, links: [{ label, url }] } }`. `message` replaces the default text. Keep both client-safe. |
 
 ### Built-in parsers
@@ -376,7 +377,7 @@ message sees what the last one learned.
 2. **A check before each call.** When the key is blocked, or a `windows` token
    bucket is empty, the Requester sleeps when the wait fits its pacing budget:
    the larger of the caller's budget and `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`
-   (default 2 s), within the time left in the invocation. A short sleep costs
+   (default 5 s), within the time left in the invocation. A short sleep costs
    less than a deferral, also in a queue worker. A longer wait throws
    `RateLimitError` without a call, with `preempted: true` and `statusCode`
    429. The `frigg.apimodule.requests` counter shows it with status `paced`.
@@ -424,16 +425,54 @@ message sees what the last one learned.
    (`delegate.entity.id`) uses only its process state. Each process reads
    the block at most once per
    `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (default 1 s). A store call that fails,
-   or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 250 ms),
+   or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 1 s),
    never stops a call: the pacer logs `frigg.rate_limit.shared_state_failed`,
    counts `frigg.rate_limit.shared_state_failures`, uses its process state,
-   and tries the store again after 30 s. A store that cannot be made is
-   also tried again after 30 s.
+   and tries the store again after 5 s. A store that cannot be made is
+   also tried again after 5 s.
+7. **Shared call slots.** With `shared: true` and a `windows` entry of at
+   most 60 s (or a learned `RateLimit-Policy` quota), every call takes the
+   next call slot of the key, so all workers together stay at the rate, not
+   each process. The state is `nextCallMs` in the same
+   `data.friggRateLimit[<scope key>]`, apart from the retry slots. The slot
+   interval is `perMs / limit` of the shortest window. Admission is GCRA:
+   a call goes at `max(now, blockedUntil, nextCallMs - tolerance)`, and
+   `nextCallMs` moves one interval on. The tolerance is `(burst - 1)`
+   intervals: `windows: [{ limit: 10, perMs: 1_000, burst: 5 }]` lets 5
+   calls go at once, then one per 100 ms. `burst` defaults to 1 (strict
+   spacing). The call sleeps until its slot when the slot is within
+   `FRIGG_RATE_LIMIT_MAX_SLOT_HORIZON_MS` (default 5 s) and the caller's
+   pacing budget. Otherwise it takes no slot and is not sent: it throws the
+   paced `RateLimitError` (`preempted: true`), and the queue worker defers it
+   without a count against `FRIGG_QUEUE_MAX_DEFERRALS`. After the sleep the
+   call checks the block of its process again.
+   - PostgreSQL takes a slot in one `UPDATE ... RETURNING`. MongoDB and
+     DocumentDB use a compare-and-set (`findAndModify` on the values that
+     were read, up to 8 tries); under heavy contention a caller that loses
+     every try defers, with no call sent. Both use the clock of the
+     process, not of the database.
+   - When the store fails, each process paces at `limit / maxConcurrency`
+     (`maxConcurrency` defaults to 10) of the shortest window, not at the full
+     window, until the store answers again.
+   - Call slots are not used for a window longer than 60 s (a per-minute or
+     daily quota would space calls far apart), for a Requester with no
+     entity, or when the app encrypts any Entity field, because
+     `updateEntity` then writes the state it read back. `sharedCalls: true`
+     uses them for a longer window too, and `sharedCalls: false` turns them
+     off.
+   - The counter `frigg.rate_limit.paced` (labels `module`, `outcome`
+     `sent` / `slept` / `deferred`, `admission` `shared` / `degraded` /
+     `local`) shows the outcome of each paced call.
 
-The `windows` token buckets are in each process. N parallel workers can each
-use the full burst, so the total can be N times the window. Only the block
-and the retry slots are shared. Each bucket starts full, so a new process can
-send a full burst at once.
+Without call slots, the `windows` token buckets are in each process. N
+parallel workers can each use the full burst, so the total can be N times the
+window. Each bucket starts full, so a new process can send a full burst at
+once. A module whose provider counts a fixed window, or does not say, should
+declare a limit a little under the documented one.
+
+A paced module may also sleep out its first short hinted 429 within
+`FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`, also in a queue worker, so a message
+that already made calls is not replayed. A second hinted 429 defers as usual.
 
 `FRIGG_RATE_LIMIT_PACING=off` turns pacing off in the whole app, and
 `pacing: false` turns it off for one module. A token request inside an OAuth

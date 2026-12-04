@@ -5,9 +5,13 @@ const {
     stateMemberName,
 } = require('./rate-limit-state-repository-interface');
 const { slotStepMs } = require('./rate-limit-state-repository-memory');
+const { computeCallSlot } = require('./rate-limit-state-repository-interface');
 
 const COLLECTION = 'Entity';
 const MAX_ATTEMPTS = 5;
+// Compare-and-set rounds for a call slot. Under heavy contention the caller
+// gets "full" (a free deferral), never an error.
+const MAX_CALL_SLOT_ATTEMPTS = 8;
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 
 function toNumber(value) {
@@ -40,9 +44,16 @@ const entityFilter = (entityId) =>
  *   worker moved the sequence between them: try again.
  */
 class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
-    constructor({ prisma } = {}) {
+    /**
+     * @param {Object} [options]
+     * @param {Object} [options.prisma]
+     * @param {boolean} [options.callSlots=true] false when the app encrypts
+     *   an Entity field (see the PostgreSQL store).
+     */
+    constructor({ prisma, callSlots = true } = {}) {
         super();
         this.prisma = prisma ?? require('../../../../database/prisma').prisma;
+        this.callSlots = callSlots;
     }
 
     async _command(command) {
@@ -163,6 +174,52 @@ class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
         throw new Error(
             `rate-limit slot for ${scopeKey} not reserved after ${MAX_ATTEMPTS} attempts`
         );
+    }
+
+    /**
+     * Compare-and-set: read `nextCallMs` and `blockedUntil`, compute the
+     * slot with the caller's clock, then write the new `nextCallMs` only if
+     * both fields still hold what was read. One successful write hands out
+     * one slot. Works on MongoDB and DocumentDB (no update pipeline, no
+     * $$NOW).
+     */
+    async reserveCallSlot({ entityId, scopeKey }, options) {
+        if (!this.callSlots) return null;
+        const filter = entityFilter(entityId);
+        if (!filter) return null;
+        const member = stateMemberName(scopeKey);
+        const callPath = this._path(scopeKey, 'nextCallMs');
+        const blockPath = this._path(scopeKey, 'blockedUntil');
+        let call;
+        for (let attempt = 1; attempt <= MAX_CALL_SLOT_ATTEMPTS; attempt++) {
+            const found = await this._command({
+                find: COLLECTION,
+                filter,
+                projection: { [callPath]: 1, [blockPath]: 1 },
+                limit: 1,
+            });
+            const doc = found?.cursor?.firstBatch?.[0];
+            if (!doc) return null;
+            const state = doc.data?.[STATE_FIELD]?.[member] ?? {};
+            const nextCallMs = toNumber(state.nextCallMs);
+            const blockedUntil = toNumber(state.blockedUntil);
+            call = computeCallSlot({ nextCallMs, blockedUntil }, options);
+            if (!call.fits) return { full: true, nextAtMs: call.slotMs };
+            const written = await this._command({
+                findAndModify: COLLECTION,
+                query: {
+                    ...filter,
+                    [callPath]: nextCallMs,
+                    [blockPath]: blockedUntil,
+                },
+                update: { $set: { [callPath]: call.nextCallMs } },
+                fields: { _id: 1 },
+                new: false,
+            });
+            if (written?.value) return { slotMs: call.slotMs };
+        }
+        // Lost every round to other workers: the key is busy. Defer.
+        return { full: true, nextAtMs: call.slotMs + 1 };
     }
 }
 

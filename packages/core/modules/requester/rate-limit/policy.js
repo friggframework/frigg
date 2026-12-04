@@ -84,6 +84,13 @@ function normalizePolicy(raw, owner) {
     // and the retry slots in the app database, for parallel workers.
     if (raw.pacing === false) policy.pacing = false;
     if (raw.shared === true) policy.shared = true;
+    // With `shared: true`, every call takes a shared call slot when the
+    // shortest window is short (see the pacer). `sharedCalls: false` keeps
+    // only the shared block and retry slots; `true` forces call slots for a
+    // longer window too.
+    if (typeof raw.sharedCalls === 'boolean') {
+        policy.sharedCalls = raw.sharedCalls;
+    }
     if (isPlainObject(raw.userHints)) policy.userHints = raw.userHints;
 
     normalizedPolicies.add(policy);

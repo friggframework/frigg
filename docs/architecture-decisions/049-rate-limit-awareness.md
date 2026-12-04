@@ -458,7 +458,7 @@ newest 50 items. The stored messages append, and `testAuth` and
   workers defer before they call, with no extra read.
 - **Not now:** a distributed per-call bucket (DynamoDB, Redis). It adds a
   round trip per call, IAM and an SDK. ADR-031 rejected a DynamoDB lease table
-  for the same reasons. We build it only when data shows the need.
+  for the same reasons. We build it only when data shows the need. (Amended by item 11 below: a shared call slot on the entity row.)
 
 **Implemented (PR 5).** 2a and 2b, as described in the "Pacing" section of
 `docs/reference/api-module-definition-and-functions.md`:
@@ -540,7 +540,7 @@ its behaviour (A.4).
    burst limit is exactly the case that needs sharing.
 5. *Pacing sleep in a queue worker.* A queue worker's budget is 0 (decided
    item 3), but the pacer may sleep up to
-   `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS` (2 s) before a call. Such a sleep
+   `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS` (2 s, 5 s since item 11) before a call. Such a sleep
    happens before any call is sent and is shorter than a deferral round
    trip, which costs a send, a receive and a cold start. It is still within
    the time left in the invocation. A longer wait defers as before.
@@ -572,10 +572,45 @@ its behaviour (A.4).
     module fields because only the module knows its provider. The caller and
     the queue worker still decide every wait.
 
+11. *A shared call slot for each call (amends "Not now").* A load test
+    with one API key of 10 calls/s and about 20 parallel queue workers got
+    175 provider 429s with 2a and 2b: each process had its own token bucket,
+    so the fleet sent about 20 times the window, and a 1 s block read through
+    a 1 s cache came too late. The data that "Not now" waited for exists. So
+    a `shared: true` policy with a window of at most 60 s (or a learned
+    quota) now takes a shared call slot for each call: `nextCallMs` in the
+    same `Entity.data.friggRateLimit[<scope key>]`, apart from the retry
+    slots (`nextSlotMs`), which can run 900 s ahead and would hold back live
+    calls. Admission is GCRA with a tolerance of `(burst - 1)` intervals
+    (`windows[].burst`, default 1). It is one more write on a row we already
+    use, not a new table, SDK or IAM: PostgreSQL takes the slot in one
+    `UPDATE ... RETURNING`, MongoDB and DocumentDB in a compare-and-set of up
+    to 8 tries. Both use the process clock. A slot past
+    `FRIGG_RATE_LIMIT_MAX_SLOT_HORIZON_MS` (5 s) takes nothing and defers
+    the call as preempted, so it is free. Decisions with it:
+    - The horizon has its own cap. The caller's budget (10 s in HTTP, 300 s
+      outside an invocation) would let a caller take a slot minutes ahead.
+    - When the store fails, a process paces at `limit / maxConcurrency`
+      (default 10) and tries the store again after 5 s (was 30 s), never at
+      the full window. The store timeout is 1 s (was 250 ms).
+    - No call slots when the app encrypts any Entity field: `updateEntity`
+      then writes back the state it read, and would move `nextCallMs` back.
+    - No call slots for a longer window unless `sharedCalls: true`: 100 per
+      minute would space calls 600 ms apart.
+    - After the slot sleep, the call checks the block of its process again.
+    - A paced module may sleep out its first short hinted 429 within the
+      pacing cap, also in a queue worker (budget 0), so a message that
+      already made calls is not replayed.
+    - The counter `frigg.rate_limit.paced` (module, outcome, admission).
+    - Rejected for now: a deferral cap based on time (a burst of free
+      deferrals no longer counts), and a scope-keyed table. The table would
+      share one key across entities and is the better long-term home; it
+      stays follow-up work.
+
 The cost of 2b on the entity: only workers that call for the same entity
 share the state. Two entities on one credential or API key each keep their
-own, and `scope: 'app'` is not shared across entities. A shared bucket for
-each call, and a shared state across entities, are still not built.
+own, and `scope: 'app'` is not shared across entities. A shared state across
+entities is still not built.
 
 Pacing runs in the caller, from the module's `windows`, and the module stays
 descriptive. ADR-063 §19 plans the same pacing as "a token bucket per module

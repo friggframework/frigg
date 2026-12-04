@@ -13,17 +13,29 @@ const { SLOTS_FULL } = require('./state/rate-limit-state-repository-interface');
 const PACING_ENV = 'FRIGG_RATE_LIMIT_PACING';
 const SHARED_CACHE_MS_ENV = 'FRIGG_RATE_LIMIT_SHARED_CACHE_MS';
 const SHARED_TIMEOUT_MS_ENV = 'FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS';
+const MAX_SLOT_HORIZON_MS_ENV = 'FRIGG_RATE_LIMIT_MAX_SLOT_HORIZON_MS';
 const MAX_PACING_WAIT_MS_ENV = 'FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS';
 const MAX_BLOCK_MS_ENV = 'FRIGG_RATE_LIMIT_MAX_BLOCK_MS';
 const JITTER_MAX_MS_ENV = 'FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS';
 const DEFAULT_SHARED_CACHE_MS = 1_000;
-const DEFAULT_SHARED_TIMEOUT_MS = 250;
-const DEFAULT_MAX_PACING_WAIT_MS = 2_000;
+const DEFAULT_SHARED_TIMEOUT_MS = 1_000;
+const DEFAULT_MAX_PACING_WAIT_MS = 5_000;
+// The furthest ahead a call slot is booked, whatever the caller's budget (an
+// HTTP handler or a script can wait much longer than a queue worker).
+const DEFAULT_MAX_SLOT_HORIZON_MS = 5_000;
+// Call slots are used for windows up to this long. A longer window (100 per
+// minute, a daily quota) would space calls seconds apart; it keeps the
+// in-process bucket and the 429 path, unless `sharedCalls: true`.
+const MAX_CALL_WINDOW_MS = 60_000;
+// While the shared store fails, each process runs at limit / this (or
+// limit / maxConcurrency), not at the full rate: a database stall hits every
+// worker at once.
+const DEFAULT_DEGRADED_SHARE = 10;
 // A block stops every call on a key. A longer limit (a daily quota) is left to
 // the next call: its 429 defers that one message with the provider's time.
 const DEFAULT_MAX_BLOCK_MS = 15 * 60 * 1000;
 const DEFAULT_JITTER_MAX_MS = 5 * 60 * 1000;
-const SHARED_FAILURE_PAUSE_MS = 30_000;
+const SHARED_FAILURE_PAUSE_MS = 5_000;
 // A block that moves by less than this is not written again to the store.
 const MIN_SHARED_BLOCK_STEP_MS = 250;
 // The SQS delay range: a paced retry that can come back inside it stays in it.
@@ -60,6 +72,8 @@ const maxBlockMs = (env = process.env) =>
     readMs(env, MAX_BLOCK_MS_ENV, DEFAULT_MAX_BLOCK_MS);
 const jitterMaxMs = (env = process.env) =>
     readMs(env, JITTER_MAX_MS_ENV, DEFAULT_JITTER_MAX_MS);
+const maxSlotHorizonMs = (env = process.env) =>
+    readMs(env, MAX_SLOT_HORIZON_MS_ENV, DEFAULT_MAX_SLOT_HORIZON_MS);
 
 /**
  * A stable, short, one-way id for a scope value that must not be stored or
@@ -108,18 +122,29 @@ function intervalFromPolicyHeader(headers) {
     return best ? (best.w * 1000) / best.q : undefined;
 }
 
-/** The interval of the window with the shortest period. */
-function intervalFromWindows(policy) {
+function shortestWindow(policy) {
     const windows = bucketWindows(policy);
     if (windows.length === 0) return undefined;
-    const shortest = windows.reduce((a, b) => (b.perMs < a.perMs ? b : a));
-    return shortest.perMs / shortest.limit;
+    return windows.reduce((a, b) => (b.perMs < a.perMs ? b : a));
+}
+
+/** The interval of the window with the shortest period. */
+function intervalFromWindows(policy) {
+    const shortest = shortestWindow(policy);
+    return shortest ? shortest.perMs / shortest.limit : undefined;
+}
+
+/** `burst` of a window: calls allowed at once (GCRA), 1 to `limit`. */
+function windowBurst(window) {
+    const burst = window?.burst;
+    if (!Number.isInteger(burst) || burst < 1) return 1;
+    return Math.min(burst, window.limit);
 }
 
 class TokenBucket {
-    constructor({ limit, perMs }, now) {
+    constructor({ limit, perMs, ratePerMs }, now) {
         this.capacity = limit;
-        this.ratePerMs = limit / perMs;
+        this.ratePerMs = ratePerMs ?? limit / perMs;
         this.tokens = limit;
         this.updatedAt = now;
     }
@@ -218,6 +243,7 @@ class RateLimitPacer {
             if (this.scopes.size >= MAX_SCOPES) this._evictOne();
             scope = {
                 buckets: new Map(),
+                degradedBuckets: new Map(),
                 learnedIntervalMs: undefined,
                 localBlockedUntil: 0,
                 sharedBlockedUntil: 0,
@@ -369,6 +395,178 @@ class RateLimitPacer {
      * @returns {Promise<{ granted: boolean, waitMs: number, reason?: string }>}
      */
     async acquire({ scopeKey, entityId, policy, budgetMs = 0 }) {
+        const admission = this._callAdmission(scopeKey, policy, entityId);
+        if (admission) {
+            return this._acquireCallSlot({
+                scopeKey,
+                entityId,
+                policy,
+                budgetMs,
+                admission,
+            });
+        }
+        return this._acquireLocal({ scopeKey, entityId, policy, budgetMs });
+    }
+
+    /**
+     * Shared call admission (ADR-049 section 6, amended 2026-12): with
+     * `shared: true` and a short window, every call takes the next call slot
+     * of the key in the shared store, so all workers together stay at the
+     * rate. The slot interval is `perMs / limit` of the shortest window, and
+     * `burst` (default 1) calls may go at once (GCRA tolerance).
+     */
+    _callAdmission(scopeKey, policy, entityId) {
+        if (policy?.shared !== true || policy.sharedCalls === false) {
+            return null;
+        }
+        if (entityId === undefined || entityId === null) return null;
+        const window = shortestWindow(policy);
+        let intervalMs;
+        let toleranceMs = 0;
+        if (window) {
+            if (
+                window.perMs > MAX_CALL_WINDOW_MS &&
+                policy.sharedCalls !== true
+            ) {
+                return null;
+            }
+            intervalMs = window.perMs / window.limit;
+            toleranceMs = (windowBurst(window) - 1) * intervalMs;
+        } else {
+            intervalMs = this.scopes.get(scopeKey)?.learnedIntervalMs;
+        }
+        if (!(intervalMs > 0)) return null;
+        // A slot further apart than the horizon would defer every call.
+        if (intervalMs > maxSlotHorizonMs(this.env)) return null;
+        return { intervalMs, toleranceMs };
+    }
+
+    // The in-process gates: the local block and the local token buckets.
+    _localGate(scope, policy, now) {
+        const blockWaitMs = Math.max(0, scope.localBlockedUntil - now);
+        const buckets = this._buckets(scope, policy, now);
+        const bucketWaitMs = Math.max(0, ...buckets.map((b) => b.waitMs(now)));
+        return {
+            buckets,
+            blockWaitMs,
+            waitMs: Math.max(blockWaitMs, bucketWaitMs),
+            reason: blockWaitMs >= bucketWaitMs ? 'blocked' : 'window',
+        };
+    }
+
+    async _acquireCallSlot({
+        scopeKey,
+        entityId,
+        policy,
+        budgetMs,
+        admission,
+    }) {
+        const scope = this._scope(scopeKey);
+        const now = this.now();
+        const local = this._localGate(scope, policy, now);
+        if (local.waitMs > budgetMs) {
+            return {
+                granted: false,
+                waitMs: local.waitMs,
+                reason: local.reason,
+            };
+        }
+
+        const paused = now < this._sharedPausedUntil;
+        const store = paused ? null : this._shared(policy, entityId);
+        if (!store) {
+            // No store at all (not configured, or `data` encrypted): pacing
+            // stays in process, as before. A failing store: degraded rate.
+            return paused || this._sharedStore === undefined
+                ? this._acquireDegraded(scope, policy, now, budgetMs, local)
+                : this._acquireLocal({ scopeKey, entityId, policy, budgetMs });
+        }
+
+        const horizonMs = Math.min(budgetMs, maxSlotHorizonMs(this.env));
+        const result = await this._storeCall('reserveCallSlot', () =>
+            store.reserveCallSlot(
+                { entityId, scopeKey },
+                { nowMs: now, horizonMs, ...admission }
+            )
+        );
+        if (result === undefined) {
+            return this._acquireDegraded(
+                scope,
+                policy,
+                this.now(),
+                budgetMs,
+                local
+            );
+        }
+        if (result === null) {
+            // The store keeps no call slots for this entity (encrypted Entity
+            // fields, or no entity row): pacing stays in process.
+            return this._acquireLocal({ scopeKey, entityId, policy, budgetMs });
+        }
+        const after = this.now();
+        if (result.full) {
+            return {
+                granted: false,
+                waitMs: Math.max(local.waitMs, result.nextAtMs - after, 0),
+                reason: 'window',
+                shared: true,
+            };
+        }
+        for (const bucket of local.buckets) bucket.take();
+        const slotWaitMs = Math.max(0, result.slotMs - after);
+        const waitMs = Math.max(local.waitMs, slotWaitMs);
+        return {
+            granted: true,
+            waitMs,
+            ...(waitMs > 0 && {
+                reason: slotWaitMs >= local.waitMs ? 'slot' : local.reason,
+            }),
+            shared: true,
+        };
+    }
+
+    // The shared store fails: this process runs at a share of the rate, so
+    // a database stall that hits every worker does not open the key.
+    _acquireDegraded(scope, policy, now, budgetMs, local) {
+        const share = policy?.maxConcurrency ?? DEFAULT_DEGRADED_SHARE;
+        const buckets = bucketWindows(policy).map((window) => {
+            const id = `${window.name ?? ''}:${window.limit}/${window.perMs}`;
+            if (!scope.degradedBuckets.has(id)) {
+                scope.degradedBuckets.set(
+                    id,
+                    new TokenBucket(
+                        {
+                            limit: Math.max(
+                                1,
+                                Math.floor(window.limit / share)
+                            ),
+                            perMs: window.perMs,
+                            ratePerMs: window.limit / share / window.perMs,
+                        },
+                        now
+                    )
+                );
+            }
+            return scope.degradedBuckets.get(id);
+        });
+        const degradedWaitMs = Math.max(
+            0,
+            ...buckets.map((b) => b.waitMs(now))
+        );
+        const waitMs = Math.max(local.waitMs, degradedWaitMs);
+        if (waitMs > budgetMs) {
+            return { granted: false, waitMs, reason: 'window', degraded: true };
+        }
+        for (const bucket of [...local.buckets, ...buckets]) bucket.take();
+        return {
+            granted: true,
+            waitMs,
+            ...(waitMs > 0 && { reason: 'window' }),
+            degraded: true,
+        };
+    }
+
+    async _acquireLocal({ scopeKey, entityId, policy, budgetMs }) {
         const scope = this._scope(scopeKey);
         const sharedUntil = await this._sharedBlockedUntil(
             { entityId, scopeKey },
@@ -397,7 +595,8 @@ class RateLimitPacer {
         const jitterMs =
             reason === 'blocked'
                 ? Math.floor(
-                      this.random() * Math.min(blockWaitMs, MAX_RELEASE_JITTER_MS)
+                      this.random() *
+                          Math.min(blockWaitMs, MAX_RELEASE_JITTER_MS)
                   )
                 : 0;
         return {
@@ -482,6 +681,11 @@ class RateLimitPacer {
         );
     }
 
+    /** The end of the block this process holds on the key (epoch ms). */
+    localBlockedUntil(scopeKey) {
+        return this.scopes.get(scopeKey)?.localBlockedUntil ?? 0;
+    }
+
     /** The time one request uses, from `windows` or a learned header quota. */
     intervalMs({ scopeKey, policy }) {
         return (
@@ -560,10 +764,12 @@ function setRateLimitPacer(pacer) {
 module.exports = {
     DEFAULT_MAX_BLOCK_MS,
     DEFAULT_MAX_PACING_WAIT_MS,
+    DEFAULT_MAX_SLOT_HORIZON_MS,
     DEFAULT_SHARED_CACHE_MS,
     DEFAULT_SHARED_TIMEOUT_MS,
     MAX_BLOCK_MS_ENV,
     MAX_PACING_WAIT_MS_ENV,
+    MAX_SLOT_HORIZON_MS_ENV,
     PACING_ENV,
     RateLimitPacer,
     SHARED_CACHE_MS_ENV,

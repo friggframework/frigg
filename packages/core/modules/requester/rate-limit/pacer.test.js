@@ -39,14 +39,14 @@ describe('RateLimitPacer', () => {
             }
         });
 
-        it('reads the pacing wait cap, 2 s by default', () => {
-            expect(maxPacingWaitMs({})).toBe(2_000);
+        it('reads the pacing wait cap, 5 s by default', () => {
+            expect(maxPacingWaitMs({})).toBe(5_000);
             expect(
                 maxPacingWaitMs({ FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS: '500' })
             ).toBe(500);
             expect(
                 maxPacingWaitMs({ FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS: 'x' })
-            ).toBe(2_000);
+            ).toBe(5_000);
         });
 
         it('keeps one pacer per process', () => {
@@ -498,7 +498,7 @@ describe('RateLimitPacer', () => {
             ).toEqual({ granted: true, waitMs: 0 });
             expect(pacer.logger.warn).toHaveBeenCalled();
 
-            now.advance(5_000);
+            now.advance(4_000);
             await pacer.acquire({
                 scopeKey: KEY,
                 entityId: 'e1',

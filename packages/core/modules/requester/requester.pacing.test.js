@@ -356,6 +356,94 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         expect(gate.waitMs).toBeLessThanOrEqual(1_000);
     });
 
+    it('sleeps out the first short hinted 429 in a queue worker instead of a deferral', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValueOnce(response(429, { 'retry-after': '1' }))
+            .mockResolvedValue(response(200));
+
+        await inQueueWorker(() => make(fetch)._get({ url }));
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(delays.some((d) => d >= 900 && d <= 1_000)).toBe(true);
+    });
+
+    it('defers the second hinted 429 in a queue worker', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(429, { 'retry-after': '1' }));
+
+        const error = await inQueueWorker(() =>
+            make(fetch)._get({ url })
+        ).catch((e) => e);
+
+        expect(error).toBeInstanceOf(RateLimitError);
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('spaces the calls of a shared policy with shared call slots', async () => {
+        class Shared extends IetfApi {
+            static rateLimit = {
+                scope: 'credential',
+                shared: true,
+                windows: [{ name: 'burst', limit: 10, perMs: 1_000 }],
+            };
+        }
+        const store = new RateLimitStateRepositoryMemory();
+        // Another process took the first slot.
+        const other = new RateLimitPacer({
+            sharedStore: store,
+            random: () => 0,
+        });
+        await other.acquire({
+            scopeKey: 'acme:credential:c1',
+            entityId: 'e1',
+            policy: Shared.rateLimit,
+            budgetMs: 5_000,
+        });
+        setRateLimitPacer(
+            new RateLimitPacer({ sharedStore: store, random: () => 0 })
+        );
+        const count = jest.fn();
+        const requester = make(
+            jest.fn().mockResolvedValue(response(200)),
+            Shared
+        );
+        requester.telemetry = {
+            count,
+            span: (_name, fn) => fn({ setAttributes() {}, setAttribute() {} }),
+        };
+
+        await inQueueWorker(() => requester._get({ url }));
+
+        expect(delays.some((d) => d > 50 && d <= 100)).toBe(true);
+        expect(count).toHaveBeenCalledWith('frigg.rate_limit.paced', 1, {
+            module: expect.any(String),
+            outcome: 'slept',
+            admission: 'shared',
+        });
+    });
+
+    it('defers a call when a block came in while it slept for its slot', async () => {
+        const fetch = jest.fn().mockResolvedValue(response(200));
+        jest.spyOn(pacer, 'acquire').mockResolvedValue({
+            granted: true,
+            waitMs: 50,
+            reason: 'slot',
+            shared: true,
+        });
+        jest.spyOn(pacer, 'localBlockedUntil').mockReturnValue(
+            Date.now() + 600_000
+        );
+
+        const error = await inQueueWorker(() =>
+            make(fetch)._get({ url })
+        ).catch((e) => e);
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(error).toMatchObject({ preempted: true, paced: true });
+    });
+
     it('marks the errors of a module with a policy for the queue worker', async () => {
         const fetch = jest
             .fn()

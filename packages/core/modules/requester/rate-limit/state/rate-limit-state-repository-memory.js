@@ -1,6 +1,7 @@
 const {
     RateLimitStateRepositoryInterface,
     SLOTS_FULL,
+    computeCallSlot,
 } = require('./rate-limit-state-repository-interface');
 
 const MAX_KEYS = 10_000;
@@ -29,7 +30,7 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
             if (this.rows.size >= this.maxKeys) {
                 this.rows.delete(this.rows.keys().next().value);
             }
-            row = { blockedUntil: null, nextSlotMs: null };
+            row = { blockedUntil: null, nextSlotMs: null, nextCallMs: null };
             this.rows.set(key, row);
         }
         return row;
@@ -53,6 +54,20 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
         if (notAfter && slot > notAfter.getTime()) return SLOTS_FULL;
         row.nextSlotMs = slot + slotStepMs(intervalMs);
         return new Date(slot);
+    }
+
+    async reserveCallSlot(location, options) {
+        const row = this._row(location);
+        const call = computeCallSlot(
+            {
+                nextCallMs: row.nextCallMs,
+                blockedUntil: row.blockedUntil?.getTime(),
+            },
+            options
+        );
+        if (!call.fits) return { full: true, nextAtMs: call.slotMs };
+        row.nextCallMs = call.nextCallMs;
+        return { slotMs: call.slotMs };
     }
 }
 

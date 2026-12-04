@@ -268,6 +268,128 @@ run(
             expect(row.data.other).toBe('kept');
         });
 
+        describe('call slots (reserveCallSlot)', () => {
+            const callState = async () => {
+                const row = await clients[0].entity.findUnique({
+                    where: { id: entity.id },
+                });
+                return row.data.friggRateLimit?.[SCOPE] ?? {};
+            };
+            const reserveCalls = (nowMs, horizonMs = 60_000) =>
+                fanOut((repo) =>
+                    repo.reserveCallSlot(loc, {
+                        nowMs,
+                        intervalMs: INTERVAL,
+                        horizonMs,
+                    })
+                );
+            const granted = (results) =>
+                results
+                    .filter((r) => r && typeof r.slotMs === 'number')
+                    .map((r) => r.slotMs)
+                    .sort((a, b) => a - b);
+
+            it('gives parallel callers distinct slots one interval apart', async () => {
+                const nowMs = Date.now();
+                const results = await reserveCalls(nowMs);
+                const slots = granted(results);
+
+                // No result is lost: each is a slot or "full".
+                expect(
+                    results.every(
+                        (r) => r && (r.slotMs !== undefined || r.full)
+                    )
+                ).toBe(true);
+                expect(slots.length).toBeGreaterThan(0);
+                expect(slots[0]).toBe(nowMs);
+                for (let i = 1; i < slots.length; i++) {
+                    expect(slots[i] - slots[i - 1]).toBeGreaterThanOrEqual(
+                        INTERVAL
+                    );
+                }
+                expect((await callState()).nextCallMs).toBe(
+                    slots[slots.length - 1] + INTERVAL
+                );
+            });
+
+            it('gives every parallel caller a slot on PostgreSQL, in one statement', async () => {
+                if (Repository !== RateLimitStateRepositoryPostgres) return;
+                const nowMs = Date.now();
+                expect(granted(await reserveCalls(nowMs))).toEqual(
+                    contiguous(WORKERS * PER_WORKER).map((o) => nowMs + o)
+                );
+            });
+
+            it('gives no slot before a block', async () => {
+                const nowMs = Date.now();
+                const until = nowMs + 2_000;
+                await repos[0].block(loc, new Date(until));
+                const slots = granted(await reserveCalls(nowMs));
+                expect(slots.length).toBeGreaterThan(0);
+                expect(slots[0]).toBe(until);
+            });
+
+            it('writes nothing when the slot is past the horizon', async () => {
+                const nowMs = Date.now();
+                await repos[0].reserveCallSlot(loc, {
+                    nowMs,
+                    intervalMs: 10_000,
+                    horizonMs: 60_000,
+                });
+                const before = (await callState()).nextCallMs;
+
+                const results = await reserveCalls(nowMs, 1_000);
+
+                expect(results.every((r) => r.full === true)).toBe(true);
+                expect(results[0].nextAtMs).toBeGreaterThanOrEqual(
+                    before - 1_000
+                );
+                expect((await callState()).nextCallMs).toBe(before);
+            });
+
+            it('keeps nextCallMs when entity updates run at the same time', async () => {
+                const ModuleRepository = moduleRepositories()[0];
+                const moduleRepo = new ModuleRepository();
+                moduleRepo.prisma = clients[0];
+                const nowMs = Date.now();
+
+                const [results] = await Promise.all([
+                    reserveCalls(nowMs),
+                    Promise.all(
+                        Array.from({ length: 10 }, (_, i) =>
+                            moduleRepo.updateEntity(loc.entityId, {
+                                [`f${i}`]: i,
+                            })
+                        )
+                    ),
+                ]);
+
+                const slots = granted(results);
+                const state = await callState();
+                expect(state.nextCallMs).toBe(
+                    slots[slots.length - 1] + INTERVAL
+                );
+                const row = await clients[0].entity.findUnique({
+                    where: { id: entity.id },
+                });
+                expect(row.data.f9).toBe(9);
+                expect(row.data.other).toBe('kept');
+            });
+
+            it('has no call state for an entity that does not exist', async () => {
+                expect(
+                    await repos[0].reserveCallSlot(
+                        { entityId: missingId, scopeKey: SCOPE },
+                        {
+                            nowMs: Date.now(),
+                            intervalMs: INTERVAL,
+                            horizonMs: 1_000,
+                        }
+                    )
+                ).toBeNull();
+            });
+        });
+
         it('module repository: an update keeps encrypted Entity fields encrypted', async () => {
             const {
                 registerCustomSchema,

@@ -5,6 +5,7 @@ const {
     stateMemberName,
 } = require('./rate-limit-state-repository-interface');
 const { slotStepMs } = require('./rate-limit-state-repository-memory');
+const { callStepMs } = require('./rate-limit-state-repository-interface');
 
 const toEntityId = (entityId) => {
     const id = Number(entityId);
@@ -19,9 +20,17 @@ const toEntityId = (entityId) => {
  * `updatedAt`.
  */
 class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface {
-    constructor({ prisma } = {}) {
+    /**
+     * @param {Object} [options]
+     * @param {Object} [options.prisma]
+     * @param {boolean} [options.callSlots=true] false when the app encrypts
+     *   an Entity field: updateEntity then writes `data` back as it read it,
+     *   which would move `nextCallMs` back and give a slot twice.
+     */
+    constructor({ prisma, callSlots = true } = {}) {
         super();
         this.prisma = prisma ?? require('../../../../database/prisma').prisma;
+        this.callSlots = callSlots;
     }
 
     async read({ entityId, scopeKey }) {
@@ -109,6 +118,79 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
             SELECT 1 AS "found" FROM "Entity" WHERE "id" = ${id}
               AND ("data" IS NULL OR jsonb_typeof("data") = 'object')`;
         return exists.length > 0 ? SLOTS_FULL : null;
+    }
+
+    async reserveCallSlot(
+        { entityId, scopeKey },
+        { nowMs, intervalMs, toleranceMs = 0, horizonMs }
+    ) {
+        if (!this.callSlots) return null;
+        const id = toEntityId(entityId);
+        if (id === undefined) return null;
+        const member = stateMemberName(scopeKey);
+        const now = BigInt(Math.floor(nowMs));
+        const step = BigInt(callStepMs(intervalMs));
+        const tolerance = BigInt(Math.max(0, Math.floor(toleranceMs)));
+        const horizon = BigInt(Math.max(0, Math.floor(horizonMs)));
+        // tat = max(nextCallMs, blockedUntil); slot = max(now, blocked,
+        // tat - tolerance). The SET and the WHERE read the newest row version
+        // under the row lock, so each caller gets its own slot. RETURNING
+        // sees the new nextCallMs: slot = max(now, blocked, new - step - tol).
+        const rows = await this.prisma.$queryRaw`
+            UPDATE "Entity" SET "data" =
+                COALESCE("data", '{}'::jsonb) || jsonb_build_object(
+                    ${STATE_FIELD}::text,
+                    COALESCE("data" -> ${STATE_FIELD}::text, '{}'::jsonb)
+                    || jsonb_build_object(
+                        ${member}::text,
+                        COALESCE("data" -> ${STATE_FIELD}::text -> ${member}::text, '{}'::jsonb)
+                        || jsonb_build_object('nextCallMs', GREATEST(
+                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                                      ->> 'nextCallMs')::bigint, 0),
+                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                                      ->> 'blockedUntil')::bigint, 0),
+                            ${now}::bigint
+                        ) + ${step}::bigint)
+                    )
+                )
+            WHERE "id" = ${id}
+              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')
+              AND GREATEST(
+                    ${now}::bigint,
+                    COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                              ->> 'blockedUntil')::bigint, 0),
+                    GREATEST(
+                        COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                                  ->> 'nextCallMs')::bigint, 0),
+                        COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                                  ->> 'blockedUntil')::bigint, 0)
+                    ) - ${tolerance}::bigint
+                  ) <= ${now}::bigint + ${horizon}::bigint
+            RETURNING GREATEST(
+                    ${now}::bigint,
+                    COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                              ->> 'blockedUntil')::bigint, 0),
+                    ("data" -> ${STATE_FIELD}::text -> ${member}::text
+                     ->> 'nextCallMs')::bigint - ${step}::bigint - ${tolerance}::bigint
+                ) AS "slotMs"`;
+        if (rows.length > 0) return { slotMs: Number(rows[0].slotMs) };
+        // No row: the entity is gone, its data is not a JSON object, or the
+        // next slot is past the horizon. Read the slot for the retry time.
+        const state = await this.prisma.$queryRaw`
+            SELECT
+                COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                          ->> 'blockedUntil')::bigint, 0) AS "blocked",
+                COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
+                          ->> 'nextCallMs')::bigint, 0) AS "tat"
+            FROM "Entity" WHERE "id" = ${id}
+              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')`;
+        if (state.length === 0) return null;
+        const blocked = Number(state[0].blocked);
+        const tat = Math.max(Number(state[0].tat), blocked);
+        return {
+            full: true,
+            nextAtMs: Math.max(Number(now), blocked, tat - Number(tolerance)),
+        };
     }
 }
 

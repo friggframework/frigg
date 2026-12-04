@@ -39,6 +39,11 @@ declare module "@friggframework/module-plugin" {
     name: string;
     limit?: number;
     perMs?: number;
+    /**
+     * Calls that may go at once in the shared call slots (GCRA tolerance,
+     * default 1: strict spacing of perMs / limit).
+     */
+    burst?: number;
     rollingMs?: number;
     resets?: { at: string; tz: string };
   };
@@ -58,11 +63,18 @@ declare module "@friggframework/module-plugin" {
     /** Pace calls on the scope key before they are sent (default true). */
     pacing?: boolean;
     /**
-     * Keep the block and the retry slots of the scope key in Entity.data of
+     * Keep the block, the retry slots and the call slots of the scope key in Entity.data of
      * the calling entity, so that parallel workers on that entity share them
      * (default false).
      */
     shared?: boolean;
+    /**
+     * With shared: true, every call takes a shared call slot of the key, so
+     * all workers together keep the rate. Default: on when the shortest
+     * window is at most 60 s. false turns it off; true uses it also for a
+     * longer window.
+     */
+    sharedCalls?: boolean;
     /** Keyed by reason. Client-safe text and links for the RATE_LIMITED message. */
     userHints?: Record<
       string,

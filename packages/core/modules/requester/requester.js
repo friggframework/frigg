@@ -110,7 +110,9 @@ class Requester extends Delegate {
 
     // Resolved per read, so a delegate set after construction names the logger.
     get logger() {
-        return this._logger ?? getLogger(`module.${this._telemetryModuleLabel()}`);
+        return (
+            this._logger ?? getLogger(`module.${this._telemetryModuleLabel()}`)
+        );
     }
 
     set logger(logger) {
@@ -220,8 +222,8 @@ class Requester extends Delegate {
                 const status = err?.preempted
                     ? 'paced'
                     : code
-                      ? String(code)
-                      : 'error';
+                    ? String(code)
+                    : 'error';
                 if (
                     span &&
                     typeof span.setAttribute === 'function' &&
@@ -519,9 +521,19 @@ class Requester extends Delegate {
         const untimed = hint.waitMs === undefined;
         const mayWait =
             this.backOff.length > 0 && hinted.retries < MAX_HINTED_RETRIES;
+        // A paced module may sleep out its first short hinted 429 inside the
+        // pacing cap, even in a queue worker (budget 0 there): a deferral
+        // would replay every call the message already made.
+        const pacedRetryMs =
+            hinted.retries === 0 && this._pacingScopeKey()
+                ? maxPacingWaitMs()
+                : 0;
         const budgetMs = mayWait
             ? inProcessBudgetMs({
-                  maxInProcessWaitMs: invocationMaxInProcessWaitMs(),
+                  maxInProcessWaitMs: Math.max(
+                      invocationMaxInProcessWaitMs(),
+                      pacedRetryMs
+                  ),
                   requestTimeoutMs: this.requestTimeoutMs,
                   remainingMs: remainingInvocationMs(),
                   waitedMs: hinted.waitedMs,
@@ -623,16 +635,62 @@ class Requester extends Delegate {
             budgetMs,
         });
         if (gate.granted) {
+            this._countPaced(gate, gate.waitMs > 0 ? 'slept' : 'sent');
             if (gate.waitMs > 0) {
                 this._logPaced(gate, scopeKey);
                 hinted.waitedMs += gate.waitMs;
                 await new Promise((resolve) =>
                     setTimeout(resolve, gate.waitMs)
                 );
+                // A 429 seen while this call slept blocks the key: wait it
+                // out inside the budget, else do not send.
+                const blockMs = pacer.localBlockedUntil(scopeKey) - Date.now();
+                if (blockMs > 0) {
+                    if (blockMs > budgetMs - gate.waitMs) {
+                        return this._deferPaced({
+                            gate: {
+                                ...gate,
+                                waitMs: blockMs,
+                                reason: 'blocked',
+                            },
+                            pacer,
+                            scopeKey,
+                            entityId,
+                            policy,
+                            encodedUrl,
+                            options,
+                        });
+                    }
+                    hinted.waitedMs += blockMs;
+                    await new Promise((resolve) =>
+                        setTimeout(resolve, blockMs)
+                    );
+                }
             }
             return;
         }
+        return this._deferPaced({
+            gate,
+            pacer,
+            scopeKey,
+            entityId,
+            policy,
+            encodedUrl,
+            options,
+        });
+    }
 
+    // The call is not sent: throw a preempted RateLimitError, so the queue
+    // worker defers the message (free, see queue-deferral.js).
+    async _deferPaced({
+        gate,
+        pacer,
+        scopeKey,
+        entityId,
+        policy,
+        encodedUrl,
+        options,
+    }) {
         const now = Date.now();
         const retryAt = await pacer.reserveRetry({
             scopeKey,
@@ -654,8 +712,28 @@ class Requester extends Delegate {
         error.preempted = true;
         error.paced = true;
         error.message = `${error.message} paced: not sent`;
+        this._countPaced(gate, 'deferred');
         this._logPaced(gate, scopeKey, error);
         throw error;
+    }
+
+    // One counter for pacing outcomes, with low-cardinality labels only
+    // (never the scope key).
+    _countPaced(gate, outcome) {
+        if (outcome === 'sent' && !gate.shared && !gate.degraded) return;
+        try {
+            this.telemetry?.count?.('frigg.rate_limit.paced', 1, {
+                module: this._telemetryModuleLabel(),
+                outcome,
+                admission: gate.degraded
+                    ? 'degraded'
+                    : gate.shared
+                    ? 'shared'
+                    : 'local',
+            });
+        } catch {
+            // Telemetry must never stop a request.
+        }
     }
 
     async _observeRateLimit(response) {
@@ -703,7 +781,9 @@ class Requester extends Delegate {
     _logPaced(gate, scopeKey, error) {
         const logger = this.logger;
         logger.trace(error ? 'Request deferred by pacer' : 'Request paced', {
-            eventName: `${logger.name}.${error ? 'rate_limit_deferred' : 'rate_limit_paced'}`,
+            eventName: `${logger.name}.${
+                error ? 'rate_limit_deferred' : 'rate_limit_paced'
+            }`,
             waitMs: gate.waitMs,
             reason: gate.reason,
             scopeKey,

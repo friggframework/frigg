@@ -11,6 +11,11 @@
  * - `nextSlotMs` (epoch ms): the next free retry slot. Each deferred message
  *   takes one slot, so a backlog drains at the provider's rate and not all in
  *   the same second.
+ * - `nextCallMs` (epoch ms): the theoretical arrival time (GCRA) of the next
+ *   call. Every call of a policy with shared call admission takes one call
+ *   slot, so all workers together stay at the provider's rate. It is apart
+ *   from `nextSlotMs`: retry slots can run 900 s ahead and must not hold live
+ *   calls.
  *
  * Every method is one atomic database operation, safe under concurrent
  * callers: no read-then-write. A location without an entity, or an entity
@@ -51,6 +56,48 @@ class RateLimitStateRepositoryInterface {
     async reserveSlot(/* location, { notBefore, intervalMs } */) {
         throw new Error('reserveSlot must be implemented by subclass');
     }
+
+    /**
+     * Take the next call slot of the key (GCRA), in one atomic step. With
+     * `tat = max(nextCallMs, blockedUntil)`:
+     * `slot = max(nowMs, blockedUntil, tat - toleranceMs)`. When
+     * `slot <= nowMs + horizonMs`, `nextCallMs = max(tat, nowMs) + intervalMs`
+     * and the result is `{ slotMs }`. Otherwise nothing changes and the
+     * result is `{ full: true, nextAtMs: slot }`: the caller does not call.
+     * Two callers never get the same slot. A location without state gives
+     * null.
+     * @param {RateLimitLocation} location
+     * @param {{ nowMs: number, intervalMs: number, toleranceMs?: number,
+     *   horizonMs: number }} options
+     * @returns {Promise<{ slotMs: number }|{ full: true, nextAtMs: number }|null>}
+     */
+    async reserveCallSlot(/* location, options */) {
+        throw new Error('reserveCallSlot must be implemented by subclass');
+    }
+}
+
+/**
+ * The call slot of a GCRA state, in plain numbers. Shared by the stores that
+ * compute it in the process (memory, MongoDB compare-and-set).
+ * @returns {{ slotMs: number, nextCallMs: number, fits: boolean }}
+ */
+function computeCallSlot(
+    { nextCallMs, blockedUntil },
+    { nowMs, intervalMs, toleranceMs = 0, horizonMs }
+) {
+    const blocked = blockedUntil ?? 0;
+    const tat = Math.max(nextCallMs ?? 0, blocked);
+    const slotMs = Math.max(nowMs, blocked, tat - toleranceMs);
+    return {
+        slotMs,
+        nextCallMs: Math.max(tat, nowMs) + callStepMs(intervalMs),
+        fits: slotMs <= nowMs + horizonMs,
+    };
+}
+
+/** Whole milliseconds, at least 1. */
+function callStepMs(intervalMs) {
+    return Math.max(1, Math.ceil(intervalMs));
 }
 
 /** reserveSlot result: every slot up to `notAfter` is taken. */
@@ -69,6 +116,8 @@ function stateMemberName(scopeKey) {
 
 module.exports = {
     RateLimitStateRepositoryInterface,
+    callStepMs,
+    computeCallSlot,
     SLOTS_FULL,
     STATE_FIELD,
     stateMemberName,
