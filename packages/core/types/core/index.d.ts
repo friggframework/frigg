@@ -139,6 +139,111 @@ declare module "@friggframework/core" {
     options?: { now?: number }
   ): RateLimitHint | null;
 
+  /** Where a scope key keeps its shared rate-limit state. */
+  export type RateLimitLocation = { scopeKey: string };
+
+  /**
+   * A shared rate-limit store (the RateLimitState table by default). A
+   * method that returns `null` means the store does not keep that state.
+   */
+  export interface RateLimitStateStore {
+    read(
+      location: RateLimitLocation
+    ): Promise<{ blockedUntil: Date | null }>;
+    block(location: RateLimitLocation, until: Date): Promise<void>;
+    reserveSlot(
+      location: RateLimitLocation,
+      options: { notBefore: Date; notAfter?: Date; intervalMs: number }
+    ): Promise<Date | symbol | null>;
+    reserveCallSlot(
+      location: RateLimitLocation,
+      options: {
+        nowMs: number;
+        intervalMs: number;
+        toleranceMs?: number;
+        horizonMs: number;
+      }
+    ): Promise<
+      { slotMs: number } | { full: true; nextAtMs: number } | null
+    >;
+  }
+
+  export type RateLimitPacerOptions = {
+    localStore?: RateLimitStateStore;
+    /** The shared store, or a factory that makes it on first use. */
+    sharedStore?:
+      | RateLimitStateStore
+      | (() => RateLimitStateStore | undefined | null);
+    now?: () => number;
+    random?: () => number;
+    logger?: { warn(message: string, ...args: unknown[]): void };
+    telemetry?: {
+      count?(
+        name: string,
+        value: number,
+        attributes?: Record<string, string>
+      ): void;
+    };
+    env?: Record<string, string | undefined>;
+  };
+
+  export type RateLimitAcquireResult = {
+    granted: boolean;
+    waitMs: number;
+    reason?: 'blocked' | 'window' | 'slot';
+    shared?: boolean;
+    degraded?: boolean;
+  };
+
+  /** Paces the calls of each scope key in this process (one per process). */
+  export class RateLimitPacer {
+    constructor(options?: RateLimitPacerOptions);
+    now: () => number;
+    acquire(params: {
+      scopeKey: string;
+      policy?: RateLimitPolicy;
+      budgetMs?: number;
+    }): Promise<RateLimitAcquireResult>;
+    observe(params: {
+      scopeKey: string;
+      policy?: RateLimitPolicy;
+      headers: NonNullable<RateLimitSignal['headers']>;
+      status?: number;
+      /** When the request was sent (epoch ms). */
+      sentAt?: number;
+    }): Promise<void>;
+    block(params: {
+      scopeKey: string;
+      policy?: RateLimitPolicy;
+      until: Date;
+    }): Promise<void>;
+    localBlockedUntil(scopeKey: string): number;
+    intervalMs(params: {
+      scopeKey: string;
+      policy?: RateLimitPolicy;
+    }): number | undefined;
+    reserveRetry(params: {
+      scopeKey: string;
+      policy?: RateLimitPolicy;
+      notBefore: Date;
+      waitMs?: number;
+    }): Promise<Date>;
+  }
+
+  export function getRateLimitPacer(): RateLimitPacer;
+
+  export function setRateLimitPacer(pacer: RateLimitPacer | undefined): void;
+
+  /**
+   * The scope id as it goes into a scope key: an HMAC-SHA-256 with the app
+   * secret (FRIGG_RATE_LIMIT_SCOPE_SECRET, else AES_KEY), 32 hex characters.
+   * Undefined for an empty value.
+   */
+  export function hashRateLimitScope(
+    value: unknown,
+    options?: { secret?: string; env?: Record<string, string | undefined> }
+  ): string | undefined;
+
   type GetQueueURLParams = {
     QueueName: string;
     QueueOwnerAWSAccountId?: string;

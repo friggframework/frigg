@@ -323,6 +323,8 @@ class Requester extends Delegate {
 
         try {
             let response;
+            // A 2xx ends only the rate-limit blocks set before it was sent.
+            const sentAt = getRateLimitPacer().now();
             try {
                 response = await this.fetch(encodedUrl, fetchOptions);
             } catch (e) {
@@ -357,7 +359,7 @@ class Requester extends Delegate {
 
             const { status } = response;
 
-            await this._observeRateLimit(response, encodedUrl);
+            await this._observeRateLimit(response, encodedUrl, sentAt);
 
             const throttle = await this._detectThrottle(
                 response,
@@ -733,7 +735,7 @@ class Requester extends Delegate {
         }
     }
 
-    async _observeRateLimit(response, url) {
+    async _observeRateLimit(response, url, sentAt) {
         // A token endpoint can count on its own limit: its headers must not
         // block the API key.
         if (this._isExemptFromPacing(url)) return;
@@ -744,6 +746,7 @@ class Requester extends Delegate {
             policy: this._rateLimitPolicy,
             headers: response.headers,
             status: response.status,
+            sentAt,
         });
     }
 

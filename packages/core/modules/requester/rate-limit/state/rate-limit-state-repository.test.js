@@ -112,7 +112,7 @@ describe('RateLimitStateRepositoryMongo', () => {
     const commands = (prisma) =>
         prisma.$runCommandRaw.mock.calls
             .map(([command]) => command)
-            .filter((command) => !command.createIndexes);
+            .filter((command) => !command.createIndexes && !command.collMod);
 
     it('reads the block of the key from its own document', async () => {
         const { repo, prisma } = repoWith(async () => ({
@@ -149,10 +149,64 @@ describe('RateLimitStateRepositoryMongo', () => {
                         key: { expiresAt: 1 },
                         name: 'RateLimitState_expiresAt_ttl',
                         expireAfterSeconds: 0,
+                        background: true,
                     },
                 ],
             },
         ]);
+    });
+
+    it('makes the plain index from prisma db push a TTL index', async () => {
+        const { repo, prisma } = repoWith(async (command) => {
+            if (command.createIndexes) {
+                throw Object.assign(
+                    new Error(
+                        'An equivalent index already exists with the same name but different options'
+                    ),
+                    { code: 85 }
+                );
+            }
+            return { ok: 1 };
+        });
+        await repo.block(LOC, at(5_000));
+        await repo._ttlIndex;
+        const collMod = prisma.$runCommandRaw.mock.calls
+            .map(([command]) => command)
+            .filter((command) => command.collMod);
+        expect(collMod).toEqual([
+            {
+                collMod: 'RateLimitState',
+                index: {
+                    name: 'RateLimitState_expiresAt_ttl',
+                    expireAfterSeconds: 0,
+                },
+            },
+        ]);
+    });
+
+    it('waits 10 minutes before it tries a failed index again', async () => {
+        let nowMs = 1_000;
+        const prisma = {
+            $runCommandRaw: jest.fn(async (command) => {
+                if (command.createIndexes) throw new Error('not authorized');
+                return { ok: 1 };
+            }),
+        };
+        const repo = new RateLimitStateRepositoryMongo({
+            prisma,
+            now: () => nowMs,
+        });
+        const tries = () =>
+            prisma.$runCommandRaw.mock.calls.filter(
+                ([command]) => command.createIndexes
+            ).length;
+        await repo.block(LOC, at(5_000));
+        await repo._ttlIndex;
+        await repo.block(LOC, at(5_000));
+        expect(tries()).toBe(1);
+        nowMs += 10 * 60 * 1000;
+        await repo.block(LOC, at(5_000));
+        expect(tries()).toBe(2);
     });
 
     it('blocks with one $max upsert, so a block only moves later', async () => {

@@ -490,8 +490,10 @@ newest 50 items. The stored messages append, and `testAuth` and
   do not change, and a lock or migration on `Entity` never stops a paced
   call. Each row expires one hour after the latest time it holds: PostgreSQL
   deletes old rows (each process at most every 10 minutes), and MongoDB and
-  DocumentDB use a TTL index that the store creates on its first write
-  (Prisma cannot declare one).
+  DocumentDB use a TTL index on `expiresAt`. The Prisma schema declares the
+  index by name, so `prisma db push` keeps it, and the store sets its TTL at
+  run time (`createIndexes`, or `collMod` on the plain index from `db push`),
+  because Prisma cannot declare a TTL.
 
 A 429 blocks the key for the provider's time only: the `Retry-After`, reset
 or classified time, or for a static hint the `perMs` of the window that the

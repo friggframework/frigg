@@ -258,3 +258,55 @@ describe('RateLimitPacer shared call slots', () => {
         );
     });
 });
+
+describe('local tokens around the store call', () => {
+    it('takes the local token before it waits for the store', async () => {
+        const now = clock();
+        // A slow store that always has a slot now: only the local bucket
+        // can stop the second call.
+        const pending = [];
+        const store = Object.assign(new RateLimitStateRepositoryMemory(), {
+            reserveCallSlot: () =>
+                new Promise((resolve) => {
+                    pending.push(() => resolve({ slotMs: now() }));
+                }),
+        });
+        const [pacer] = workers(1, store, now);
+        const policy = perSecond(1);
+
+        const first = acquire(pacer, policy, 0);
+        const second = acquire(pacer, policy, 0);
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+        pending.splice(0).forEach((go) => go());
+
+        const results = await Promise.all([first, second]);
+        expect(results.filter((r) => r.granted)).toHaveLength(1);
+        expect(results.find((r) => !r.granted)).toMatchObject({
+            waitMs: 1_000,
+        });
+    });
+
+    it('gives the local token back when the store has no slot', async () => {
+        const now = clock();
+        const store = new RateLimitStateRepositoryMemory();
+        const [a, b] = workers(2, store, now);
+        // One shared slot every 500 ms; two local tokens per worker.
+        const policy = perSecond(2);
+
+        expect((await acquire(b, policy, 0)).granted).toBe(true);
+        // The store refuses worker a three times...
+        for (let i = 0; i < 3; i += 1) {
+            expect(await acquire(a, policy, 0)).toMatchObject({
+                granted: false,
+                waitMs: 500,
+            });
+        }
+        // ...and a still has its local tokens when the next slot opens.
+        now.advance(500);
+        expect(await acquire(a, policy, 0)).toEqual({
+            granted: true,
+            waitMs: 0,
+            shared: true,
+        });
+    });
+});

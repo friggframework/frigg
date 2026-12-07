@@ -74,6 +74,50 @@ describe('RateLimitPacer', () => {
         it('returns undefined without the header', () => {
             expect(intervalFromPolicyHeader(new Map())).toBeUndefined();
         });
+
+        it('ignores quota values out of range', () => {
+            const policy = (value) =>
+                intervalFromPolicyHeader(
+                    new Map([['ratelimit-policy', value]])
+                );
+            // Not finite, less than one request, longer than a day.
+            expect(policy(`"x"; q=${'9'.repeat(400)}; w=1`)).toBeUndefined();
+            expect(policy(`"x"; q=1; w=${'9'.repeat(400)}`)).toBeUndefined();
+            expect(policy('"x"; q=0.5; w=1')).toBeUndefined();
+            expect(policy('"x"; q=1; w=172800')).toBeUndefined();
+            // A bad item does not hide a good one.
+            expect(policy('"x"; q=0.5; w=1, "y"; q=10; w=2')).toBe(200);
+        });
+
+        it('keeps the interval between 1 ms and the SQS delay range', () => {
+            const policy = (value) =>
+                intervalFromPolicyHeader(
+                    new Map([['ratelimit-policy', value]])
+                );
+            expect(policy('"x"; q=1000000; w=1')).toBe(1);
+            // One call a day: no retry spacing (slots past 900 s are useless).
+            expect(policy('"x"; q=1; w=86400')).toBeUndefined();
+            expect(policy('"x"; q=96; w=86400')).toBe(900_000);
+        });
+
+        it('keeps a daily learned quota out of shared call slots', async () => {
+            const store = new RateLimitStateRepositoryMemory();
+            const reserveCallSlot = jest.spyOn(store, 'reserveCallSlot');
+            const pacer = new RateLimitPacer({
+                now: clock(),
+                sharedStore: store,
+                env: {},
+                logger: { warn: jest.fn() },
+            });
+            await pacer.observe({
+                scopeKey: KEY,
+                policy: { shared: true },
+                headers: new Map([['ratelimit-policy', '"d"; q=1; w=86400']]),
+                status: 200,
+            });
+            await pacer.acquire({ scopeKey: KEY, policy: { shared: true } });
+            expect(reserveCallSlot).not.toHaveBeenCalled();
+        });
     });
 
     describe('TokenBucket', () => {
@@ -409,6 +453,53 @@ describe('RateLimitPacer', () => {
             ).toMatchObject({ granted: false, waitMs: 5_000 });
         });
 
+        it('does not read back a store block that a 2xx already ended', async () => {
+            const now = clock();
+            const store = new RateLimitStateRepositoryMemory();
+            const writer = sharedPacer(store, now);
+            const reader = sharedPacer(store, now);
+            await writer.block({
+                scopeKey: KEY,
+                policy: shared,
+                until: new Date(now() + 30_000),
+            });
+            expect(
+                (await reader.acquire({ scopeKey: KEY, policy: shared }))
+                    .granted
+            ).toBe(false);
+
+            now.advance(100);
+            // No quota header: no call slots, only the block read.
+            await reader.observe({
+                scopeKey: KEY,
+                policy: shared,
+                headers: new Map([
+                    ['x-ratelimit-remaining', '5'],
+                    ['x-ratelimit-reset', '1'],
+                ]),
+                status: 200,
+                sentAt: now(),
+            });
+            // Past the read cache: the store still holds the old block.
+            now.advance(10_000);
+            expect(
+                (await reader.acquire({ scopeKey: KEY, policy: shared }))
+                    .granted
+            ).toBe(true);
+
+            // A later block in the store applies again.
+            await writer.block({
+                scopeKey: KEY,
+                policy: shared,
+                until: new Date(now() + 60_000),
+            });
+            now.advance(10_000);
+            expect(
+                (await reader.acquire({ scopeKey: KEY, policy: shared }))
+                    .granted
+            ).toBe(false);
+        });
+
         it('shares the retry slots across workers', async () => {
             const now = clock();
             const store = new RateLimitStateRepositoryMemory();
@@ -670,6 +761,48 @@ describe('RateLimitPacer', () => {
                 granted: true,
                 waitMs: 0,
             });
+        });
+
+        it('keeps a block that a 429 set while a slow 2xx was in flight', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({ now, env: {} });
+            const sentAt = now();
+            now.advance(100);
+            // Another call got a 429 after the slow call was sent.
+            await pacer.block({
+                scopeKey: KEY,
+                until: new Date(now() + 5_000),
+            });
+            now.advance(100);
+            await pacer.observe({
+                scopeKey: KEY,
+                headers: ietfHeaders(5),
+                status: 200,
+                sentAt,
+            });
+            expect(await pacer.acquire({ scopeKey: KEY })).toMatchObject({
+                granted: false,
+                waitMs: 4_900,
+            });
+        });
+
+        it('ends a block that was set before the 2xx was sent', async () => {
+            const now = clock();
+            const pacer = new RateLimitPacer({ now, env: {} });
+            await pacer.block({
+                scopeKey: KEY,
+                until: new Date(now() + 5_000),
+            });
+            now.advance(100);
+            const sentAt = now();
+            now.advance(100);
+            await pacer.observe({
+                scopeKey: KEY,
+                headers: ietfHeaders(5),
+                status: 200,
+                sentAt,
+            });
+            expect((await pacer.acquire({ scopeKey: KEY })).granted).toBe(true);
         });
 
         it('keeps a block when an error response says requests remain', async () => {

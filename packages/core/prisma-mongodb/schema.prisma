@@ -457,8 +457,9 @@ model UsageCounter {
 /// Shared rate-limit state of one scope key (ADR-049 section 6, pacing 2b):
 /// one document per key (_id = the scope key), shared by every worker that
 /// calls with that key. Times are epoch milliseconds. Written only by raw
-/// atomic commands (modules/requester/rate-limit/state), which also create the
-/// TTL index on expiresAt (Prisma cannot declare a TTL index).
+/// atomic commands (modules/requester/rate-limit/state). The index on expiresAt
+/// is declared here so that `prisma db push` keeps it; the store makes it a TTL
+/// index (expireAfterSeconds 0) at run time, because Prisma cannot.
 model RateLimitState {
   scopeKey     String    @id @map("_id")
   blockedUntil Float?
@@ -466,5 +467,6 @@ model RateLimitState {
   nextCallMs   Float?
   expiresAt    DateTime?
 
+  @@index([expiresAt], map: "RateLimitState_expiresAt_ttl")
   @@map("RateLimitState")
 }

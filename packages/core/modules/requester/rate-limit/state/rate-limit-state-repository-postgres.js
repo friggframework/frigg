@@ -176,12 +176,16 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
 
     /** Delete expired rows, up to one batch. @returns {Promise<number>} */
     async prune(nowMs = this.now()) {
+        const cutoff = BigInt(Math.floor(nowMs));
+        // The outer test is not redundant: when a worker refreshes a row
+        // after the subquery picked it, PostgreSQL waits for that worker and
+        // then tests the new row version again, so a live row stays.
         return this.prisma.$executeRaw`
             DELETE FROM "RateLimitState" WHERE "scopeKey" IN (
                 SELECT "scopeKey" FROM "RateLimitState"
-                WHERE "expiresAt" < ${BigInt(Math.floor(nowMs))}
+                WHERE "expiresAt" < ${cutoff}
                 LIMIT ${PRUNE_BATCH}
-            )`;
+            ) AND "expiresAt" < ${cutoff}`;
     }
 }
 

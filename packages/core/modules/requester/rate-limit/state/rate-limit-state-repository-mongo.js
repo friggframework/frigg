@@ -13,6 +13,10 @@ const {
 const MAX_ATTEMPTS = 5;
 const DUPLICATE_KEY = 11000;
 const TTL_INDEX = 'RateLimitState_expiresAt_ttl';
+const INDEX_OPTIONS_CONFLICT = 85;
+// After a failed index command, wait this long before the next try, so a
+// user without the index privilege does not send one command per write.
+const TTL_INDEX_RETRY_MS = 10 * 60 * 1000;
 
 function toNumber(value) {
     if (value === null || value === undefined) return null;
@@ -47,18 +51,23 @@ const notBlockedAt = (nowMs) => ({
  *   none loses its slot to another. Only when both miss (another worker
  *   moved the sequence between them) does the caller try again.
  *
- * A TTL index on `expiresAt` deletes old documents. Prisma cannot declare a
- * TTL index, so the store creates it on its first write in each process.
+ * A TTL index on `expiresAt` deletes old documents. The Prisma schema
+ * declares the index by name (so `prisma db push` keeps it), but Prisma
+ * cannot set `expireAfterSeconds`. So on its first write in each process the
+ * store creates the TTL index, or, when `db push` already made a plain index
+ * with that name, makes it a TTL index with `collMod`.
  */
 class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
     /**
      * @param {Object} [options]
      * @param {Object} [options.prisma]
      */
-    constructor({ prisma } = {}) {
+    constructor({ prisma, now = Date.now } = {}) {
         super();
         this.prisma = prisma ?? require('../../../../database/prisma').prisma;
+        this.now = now;
         this._ttlIndex = null;
+        this._ttlIndexRetryAt = 0;
     }
 
     async _command(command) {
@@ -85,19 +94,37 @@ class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
     }
 
     _ensureTtlIndex() {
-        this._ttlIndex ??= this._command({
-            createIndexes: STATE_TABLE,
-            indexes: [
-                {
-                    key: { expiresAt: 1 },
-                    name: TTL_INDEX,
-                    expireAfterSeconds: 0,
-                },
-            ],
-        }).catch(() => {
-            // Try again in a later write; old documents only take space.
+        if (this._ttlIndex || this.now() < this._ttlIndexRetryAt) return;
+        this._ttlIndex = this._createTtlIndex().catch(() => {
+            // Try again later; old documents only take space until then.
             this._ttlIndex = null;
+            this._ttlIndexRetryAt = this.now() + TTL_INDEX_RETRY_MS;
         });
+    }
+
+    async _createTtlIndex() {
+        try {
+            await this._command({
+                createIndexes: STATE_TABLE,
+                indexes: [
+                    {
+                        key: { expiresAt: 1 },
+                        name: TTL_INDEX,
+                        expireAfterSeconds: 0,
+                        // DocumentDB builds in the foreground unless told
+                        // otherwise, which blocks writes to the collection.
+                        background: true,
+                    },
+                ],
+            });
+        } catch (error) {
+            if (!isIndexOptionsConflict(error)) throw error;
+            // `prisma db push` made the index without a TTL.
+            await this._command({
+                collMod: STATE_TABLE,
+                index: { name: TTL_INDEX, expireAfterSeconds: 0 },
+            });
+        }
     }
 
     async read({ scopeKey }) {
@@ -313,6 +340,15 @@ function isDuplicateKey(error) {
     );
 }
 
+function isIndexOptionsConflict(error) {
+    return (
+        error?.code === INDEX_OPTIONS_CONFLICT ||
+        /IndexOptionsConflict|same name but different options/i.test(
+            String(error?.message ?? '')
+        )
+    );
+}
+
 // A findAndModify matched a document, or inserted one.
 function matched(result) {
     if (!result) return false;
@@ -321,4 +357,9 @@ function matched(result) {
     return Boolean(last?.updatedExisting || last?.upserted);
 }
 
-module.exports = { RateLimitStateRepositoryMongo, toNumber };
+module.exports = {
+    RateLimitStateRepositoryMongo,
+    TTL_INDEX,
+    TTL_INDEX_RETRY_MS,
+    toNumber,
+};

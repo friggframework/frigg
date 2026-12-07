@@ -145,20 +145,40 @@ function intervalFromPolicyHeader(headers) {
  * length. The window length decides whether call slots apply, as for a
  * declared window.
  */
+// Bounds of a learned RateLimit-Policy quota. A header is provider input: a
+// value out of range is ignored, never trusted.
+const MAX_LEARNED_QUOTA = 1_000_000;
+const MAX_LEARNED_WINDOW_S = 24 * 60 * 60;
+const MIN_LEARNED_INTERVAL_MS = 1;
+// Retry slots further apart than the SQS delay range would never be used.
+const MAX_LEARNED_INTERVAL_MS = 900_000;
+
 function quotaFromPolicyHeader(headers) {
     const raw = headerValue(headers, 'ratelimit-policy');
     if (raw === undefined) return undefined;
     let best;
-    for (const item of raw.split(',')) {
+    for (const item of String(raw).split(',')) {
         const q = Number(/(?:^|;)\s*q\s*=\s*(\d+(?:\.\d+)?)/.exec(item)?.[1]);
         const w = Number(/(?:^|;)\s*w\s*=\s*(\d+(?:\.\d+)?)/.exec(item)?.[1]);
-        if (q > 0 && w > 0 && (best === undefined || w < best.w)) {
-            best = { q, w };
-        }
+        const valid =
+            Number.isFinite(q) &&
+            Number.isFinite(w) &&
+            q >= 1 &&
+            q <= MAX_LEARNED_QUOTA &&
+            w > 0 &&
+            w <= MAX_LEARNED_WINDOW_S;
+        if (valid && (best === undefined || w < best.w)) best = { q, w };
     }
-    return best
-        ? { intervalMs: (best.w * 1000) / best.q, windowMs: best.w * 1000 }
-        : undefined;
+    if (!best) return undefined;
+    const intervalMs = Math.max(
+        MIN_LEARNED_INTERVAL_MS,
+        (best.w * 1000) / best.q
+    );
+    return {
+        intervalMs:
+            intervalMs <= MAX_LEARNED_INTERVAL_MS ? intervalMs : undefined,
+        windowMs: best.w * 1000,
+    };
 }
 
 function shortestWindow(policy) {
@@ -207,6 +227,11 @@ class TokenBucket {
     // The token can be one in the future: the caller sleeps until it exists.
     take() {
         this.tokens -= 1;
+    }
+
+    // Give back a token that was taken but not used.
+    give() {
+        this.tokens += 1;
     }
 }
 
@@ -287,7 +312,13 @@ class RateLimitPacer {
                 learnedIntervalMs: undefined,
                 learnedWindowMs: undefined,
                 localBlockedUntil: 0,
+                // When each block was last moved later (epoch ms): a 2xx
+                // ends only the blocks that are older than its request.
+                localBlockSetAt: -Infinity,
                 sharedBlockedUntil: 0,
+                sharedBlockSetAt: -Infinity,
+                // A store block that a 2xx already ended in this process.
+                sharedEndedUntil: 0,
                 sharedCheckedAt: -Infinity,
                 sharedRead: null,
                 sharedWrittenUntil: 0,
@@ -426,10 +457,17 @@ class RateLimitPacer {
         )
             .then((row) => {
                 if (row !== undefined) {
-                    scope.sharedBlockedUntil = Math.max(
+                    let until = Math.max(
                         0,
                         row?.blockedUntil?.getTime?.() ?? 0
                     );
+                    // The store keeps a block until it ends; this process
+                    // already saw a 2xx after it.
+                    if (until <= scope.sharedEndedUntil) until = 0;
+                    if (until > scope.sharedBlockedUntil) {
+                        scope.sharedBlockSetAt = this.now();
+                    }
+                    scope.sharedBlockedUntil = until;
                 }
             })
             .finally(() => {
@@ -526,10 +564,17 @@ class RateLimitPacer {
                 reason: local.reason,
             };
         }
+        // Take the local tokens before the store call: a parallel acquire on
+        // this key must see them gone while this one waits for the store.
+        for (const bucket of local.buckets) bucket.take();
+        const giveBack = () => {
+            for (const bucket of local.buckets) bucket.give();
+        };
 
         const paused = this._sharedPaused(scopeKey, now);
         const store = paused ? null : this._shared(policy, scopeKey);
         if (!store) {
+            giveBack();
             // No store at all (a custom factory gave none): pacing stays in
             // process, as before. A failing store: degraded rate.
             return paused || this._sharedStore === undefined
@@ -545,6 +590,7 @@ class RateLimitPacer {
             )
         );
         if (result === undefined) {
+            giveBack();
             return this._acquireDegraded(
                 scope,
                 policy,
@@ -556,10 +602,12 @@ class RateLimitPacer {
         if (result === null) {
             // A custom store that keeps no call slots: pacing stays in
             // process.
+            giveBack();
             return this._acquireLocal({ scopeKey, policy, budgetMs });
         }
         const after = this.now();
         if (result.full) {
+            giveBack();
             return {
                 granted: false,
                 waitMs: Math.max(local.waitMs, result.nextAtMs - after, 0),
@@ -567,7 +615,6 @@ class RateLimitPacer {
                 shared: true,
             };
         }
-        for (const bucket of local.buckets) bucket.take();
         const slotWaitMs = Math.max(0, result.slotMs - after);
         const waitMs = Math.max(local.waitMs, slotWaitMs);
         return {
@@ -664,10 +711,12 @@ class RateLimitPacer {
     /**
      * Read the rate-limit headers of any response, a 2xx too. A `remaining`
      * of 0 blocks the key until the reset. A 2xx with calls remaining ends a
-     * block that this process holds. A `RateLimit-Policy` quota sets the
-     * spacing of retry slots when the module declares no window.
+     * block that this process holds, if the block is older than the request
+     * (`sentAt`, epoch ms): a slow 2xx does not end a block that a 429 set
+     * while it was in flight. A `RateLimit-Policy` quota sets the spacing of
+     * retry slots when the module declares no window.
      */
-    async observe({ scopeKey, policy, headers, status }) {
+    async observe({ scopeKey, policy, headers, status, sentAt }) {
         try {
             const now = this.now();
             const scope = this._scope(scopeKey);
@@ -701,7 +750,7 @@ class RateLimitPacer {
                     status >= 200 &&
                     status < 300
                 ) {
-                    this._unblockLocal(scope);
+                    this._unblockLocal(scope, sentAt ?? Infinity);
                 }
                 return;
             }
@@ -710,11 +759,21 @@ class RateLimitPacer {
         }
     }
 
-    // The provider just accepted a call and says calls remain. A shared block
-    // in the store stays (it only moves later) and is capped by the maximum.
-    _unblockLocal(scope) {
-        scope.localBlockedUntil = 0;
-        scope.sharedBlockedUntil = 0;
+    // The provider accepted a call sent at `sentAt` and says calls remain.
+    // That ends each block set before the call was sent (a block set in the
+    // same millisecond stays). Without `sentAt`, it ends every block. A block set while
+    // the call was in flight (another call got a 429) stays. A shared block
+    // in the store stays too (it only moves later): this process ignores it
+    // from now on, and other processes end it with their own 2xx.
+    _unblockLocal(scope, sentAt) {
+        if (scope.localBlockSetAt < sentAt) scope.localBlockedUntil = 0;
+        if (scope.sharedBlockSetAt < sentAt) {
+            scope.sharedEndedUntil = Math.max(
+                scope.sharedEndedUntil,
+                scope.sharedBlockedUntil
+            );
+            scope.sharedBlockedUntil = 0;
+        }
     }
 
     /**
@@ -726,7 +785,10 @@ class RateLimitPacer {
         if (!Number.isFinite(requested)) return;
         const at = Math.min(requested, this.now() + maxBlockMs(this.env));
         const scope = this._scope(scopeKey);
-        scope.localBlockedUntil = Math.max(scope.localBlockedUntil, at);
+        if (at > scope.localBlockedUntil) {
+            scope.localBlockedUntil = at;
+            scope.localBlockSetAt = this.now();
+        }
 
         const store = this._shared(policy, scopeKey);
         if (
@@ -736,7 +798,10 @@ class RateLimitPacer {
             return;
         }
         scope.sharedWrittenUntil = at;
-        scope.sharedBlockedUntil = Math.max(scope.sharedBlockedUntil, at);
+        if (at > scope.sharedBlockedUntil) {
+            scope.sharedBlockedUntil = at;
+            scope.sharedBlockSetAt = this.now();
+        }
         await this._storeCall('block', scopeKey, () =>
             store.block({ scopeKey }, new Date(at))
         );

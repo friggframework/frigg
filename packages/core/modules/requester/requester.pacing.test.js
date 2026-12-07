@@ -534,6 +534,37 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         expect(error).toMatchObject({ preempted: true, paced: true });
     });
 
+    it('keeps a 429 block when a slow 2xx that was sent before it ends', async () => {
+        let finishSlowCall;
+        const fetch = jest
+            .fn()
+            // A slow call, sent first: its 2xx says calls remain.
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finishSlowCall = () =>
+                            resolve(response(200, ietfHeaders(9)));
+                    })
+            )
+            // A second call, sent while the first is in flight, gets a 429.
+            .mockResolvedValueOnce(response(429, { 'retry-after': '600' }))
+            .mockResolvedValue(response(200, ietfHeaders(9)));
+
+        const slow = inQueueWorker(() => make(fetch)._get({ url }));
+        while (!finishSlowCall) await new Promise((r) => setImmediate(r));
+        await inQueueWorker(() => make(fetch)._get({ url })).catch(() => {});
+        finishSlowCall();
+        await slow;
+
+        // The next message must not call while the 429 block holds.
+        const error = await inQueueWorker(() =>
+            make(fetch)._get({ url })
+        ).catch((e) => e);
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(error).toMatchObject({ preempted: true, paced: true });
+        expect(error.waitMs).toBeGreaterThan(590_000);
+    });
+
     it('marks the errors of a module with a policy for the queue worker', async () => {
         const fetch = jest
             .fn()

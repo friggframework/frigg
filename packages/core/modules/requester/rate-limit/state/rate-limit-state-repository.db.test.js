@@ -331,12 +331,68 @@ run(
                 expect(await rowOf(old)).toBeNull();
                 expect(await rowOf()).not.toBeNull();
             });
+
+            it('keeps a row that a worker refreshes while prune runs', async () => {
+                const key = `${loc.scopeKey}:refresh`;
+                await repos[0].block(
+                    { scopeKey: key },
+                    new Date(Date.now() - 2 * 3_600_000)
+                );
+                let pruning;
+                await clients[1].$transaction(async (tx) => {
+                    // The worker holds the row lock with a fresh expiry...
+                    await tx.$executeRaw`
+                        UPDATE "RateLimitState"
+                        SET "expiresAt" = ${BigInt(Date.now() + 3_600_000)}
+                        WHERE "scopeKey" = ${key}`;
+                    // ...while prune already picked the row as expired and
+                    // waits for the lock.
+                    pruning = repos[0].prune(Date.now());
+                    await new Promise((resolve) => setTimeout(resolve, 300));
+                });
+                await pruning;
+
+                expect(await rowOf({ scopeKey: key })).not.toBeNull();
+            });
         }
 
         if (name === 'mongo') {
             it('has a TTL index on expiresAt after the first write', async () => {
                 await repos[0].block(loc, new Date(Date.now() + 1_000));
                 await repos[0]._ttlIndex;
+                const result = await clients[0].$runCommandRaw({
+                    listIndexes: 'RateLimitState',
+                });
+                const ttl = result.cursor.firstBatch.find(
+                    (index) => index.name === 'RateLimitState_expiresAt_ttl'
+                );
+                expect(ttl).toMatchObject({
+                    key: { expiresAt: 1 },
+                    expireAfterSeconds: 0,
+                });
+            });
+
+            it('keeps the TTL index when prisma db push made it plain', async () => {
+                // What `prisma db push` makes from the schema: the index
+                // with the same name, without expireAfterSeconds.
+                await clients[0].$runCommandRaw({
+                    dropIndexes: 'RateLimitState',
+                    index: 'RateLimitState_expiresAt_ttl',
+                });
+                await clients[0].$runCommandRaw({
+                    createIndexes: 'RateLimitState',
+                    indexes: [
+                        {
+                            key: { expiresAt: 1 },
+                            name: 'RateLimitState_expiresAt_ttl',
+                        },
+                    ],
+                });
+                const repo = new RateLimitStateRepositoryMongo({
+                    prisma: clients[0],
+                });
+                await repo.block(loc, new Date(Date.now() + 1_000));
+                await repo._ttlIndex;
                 const result = await clients[0].$runCommandRaw({
                     listIndexes: 'RateLimitState',
                 });

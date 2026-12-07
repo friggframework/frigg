@@ -398,9 +398,15 @@ message sees what the last one learned.
    reads the `ietf` and `resetHeaders` parsers and the module's own
    function parsers that `parsers` names (`retryAfter` is not read). When
    `remaining` is 0, it blocks the key until the reset. A 2xx that says calls
-   remain ends the block in this process. The pacer also learns the burst
+   remain ends, in this process, each block that was set before that request
+   was sent. A block that a 429 set while a slow request was in flight stays,
+   and so does a store block, which this process then ignores until a later
+   one comes. The pacer also learns the burst
    quota from `RateLimit-Policy`: `q=10; w=1` is one call per 100 ms. With
-   several policies, the one with the shortest window sets the rate.
+   several policies, the one with the shortest window sets the rate. A
+   policy item with `q` under 1 or over 1,000,000, a `w` over one day, or a
+   value that is not a finite number is ignored. A learned interval is at
+   least 1 ms; one longer than 900 s gives no retry spacing.
 2. **A check before each call.** When the key is blocked, or a `windows` token
    bucket is empty, the Requester sleeps when the wait fits its pacing budget:
    the larger of the caller's budget and `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`
@@ -443,8 +449,13 @@ message sees what the last one learned.
    `Entity`: entity reads and `updateEntity` never see it, and field-level
    encryption does not change it. Each row has an `expiresAt` one hour after
    the latest time it holds. PostgreSQL deletes old rows (each process at
-   most every 10 minutes); MongoDB and DocumentDB use a TTL index that the
-   store creates on its first write. The table comes with the core
+   most every 10 minutes); MongoDB and DocumentDB use a TTL index on
+   `expiresAt`. The Prisma schema declares the index by name, so `prisma db
+   push` keeps it; Prisma cannot set its TTL, so the store creates it (or
+   makes the plain index from `db push` a TTL index with `collMod`) on its
+   first write in each process. When that fails, for example without the
+   index privilege, the store tries again after 10 minutes, and old rows only
+   take space until then. The table comes with the core
    migrations (`prisma migrate deploy` on PostgreSQL, `prisma db push` on
    MongoDB). Each process reads the block at most once per
    `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (default 1 s). A store call that fails,
@@ -477,6 +488,15 @@ message sees what the last one learned.
      stale sequence with a second `findAndModify` (upsert). Only classic
      update operators are used, so DocumentDB accepts them. Both use the
      clock of the process, not of the database.
+   - The process takes its local `windows` tokens before the store call, so
+     parallel calls in one process cannot both pass the local check while
+     they wait for the store. It gives them back when the store has no slot.
+   - Known limit: on an idle key, the first slot is "now" as the process saw
+     it before the store call. The call goes when the store answers, so it
+     sits closer to the next slot by the time the store call took (a few ms;
+     on MongoDB about 100 ms when several workers insert the first document
+     of a key at once). A token-bucket or fixed-window provider accepts this;
+     a strict sliding-log limit can see one call too many in that window.
    - When the store fails, each process paces at `limit / maxConcurrency`
      (`maxConcurrency` defaults to 10) of the shortest window, not at the full
      window, until the store answers again.
