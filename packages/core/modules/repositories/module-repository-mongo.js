@@ -1,7 +1,7 @@
 const { prisma } = require('../../database/prisma');
 const {
     canMergeEntityDataRaw,
-    dataSetPaths,
+    dataUpdatePaths,
     entityDataFields,
     RATE_LIMIT_STATE_FIELD,
 } = require('./entity-data');
@@ -352,9 +352,9 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
         if (moduleName !== undefined) schemaUpdates.moduleName = moduleName;
         if (externalId !== undefined) schemaUpdates.externalId = externalId;
 
-        // A shallow merge with one `$set` path for each field: the rate-limit
-        // state that the pacer writes in the same document is never written
-        // back. A key that cannot be a path segment, or an app that encrypts
+        // A shallow merge with one `$set` path for each field (an undefined
+        // value `$unset`s its key): the rate-limit state that the pacer
+        // writes in the same document is never written back. A key that cannot be a path segment, or an app that encrypts
         // an Entity field (a raw command skips encryption), falls back to a
         // whole `data` write through the Prisma model, which keeps the state
         // as it was read.
@@ -364,13 +364,13 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
                 existing.data &&
                 typeof existing.data === 'object' &&
                 canMergeEntityDataRaw()
-                    ? dataSetPaths(fields)
+                    ? dataUpdatePaths(fields)
                     : null;
             if (paths) {
                 const result = await this.prisma.$runCommandRaw({
                     update: 'Entity',
                     updates: [
-                        { q: { _id: { $oid: entityId } }, u: { $set: paths } },
+                        { q: { _id: { $oid: entityId } }, u: paths },
                     ],
                 });
                 const writeError =

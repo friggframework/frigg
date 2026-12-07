@@ -3,6 +3,7 @@ const {
     canMergeEntityDataRaw,
     entityDataFields,
     RATE_LIMIT_STATE_FIELD,
+    splitDataFields,
 } = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
@@ -402,6 +403,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
         const fields = entityDataFields(dynamicData);
         const hasFields = Object.keys(fields).length > 0;
         const rawMerge = hasFields && canMergeEntityDataRaw();
+        const { set, unsetKeys } = splitDataFields(fields);
         if (hasFields && !rawMerge) {
             const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
             schemaUpdates.data = {
@@ -419,9 +421,11 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             const entity = rawMerge
                 ? (
                       await this.prisma.$transaction([
+                          // An undefined value removes its key, as the
+                          // whole-object write through Prisma does.
                           this.prisma.$executeRaw`
                               UPDATE "Entity"
-                              SET "data" = COALESCE("data", '{}'::jsonb) || ${JSON.stringify(fields)}::jsonb
+                              SET "data" = (COALESCE("data", '{}'::jsonb) - ${unsetKeys}::text[]) || ${JSON.stringify(set)}::jsonb
                               WHERE "id" = ${intId}`,
                           update,
                       ])

@@ -27,18 +27,44 @@ const isPathSafeKey = (key) =>
     !key.startsWith('$');
 
 /**
- * `$set` paths for a shallow merge into Entity.data: one `data.<key>` path
- * for each field. Returns null when a key cannot be a path segment.
+ * Splits fields for a shallow merge into Entity.data. A field whose value is
+ * `undefined` removes its key, as a whole-object write through Prisma does
+ * (Prisma drops undefined keys from a Json value).
+ * @returns {{ set: Object, unsetKeys: string[] }}
  */
-function dataSetPaths(fields) {
-    const paths = {};
+function splitDataFields(fields) {
+    const set = {};
+    const unsetKeys = [];
+    for (const [key, value] of Object.entries(fields)) {
+        if (value === undefined) unsetKeys.push(key);
+        else set[key] = value;
+    }
+    return { set, unsetKeys };
+}
+
+/**
+ * `$set` and `$unset` operators for a shallow merge into Entity.data: one
+ * `data.<key>` path for each field. A field whose value is `undefined` is
+ * unset. An operator with no path is left out (Amazon DocumentDB rejects an
+ * empty one). Returns null when a key cannot be a path segment.
+ * @returns {{ $set?: Object, $unset?: Object } | null}
+ */
+function dataUpdatePaths(fields) {
+    const $set = {};
+    const $unset = {};
     for (const [key, value] of Object.entries(fields)) {
         if (!isPathSafeKey(key)) return null;
-        // The same JSON shape that a Prisma Json field stores.
-        paths[`data.${key}`] =
-            value === undefined ? null : JSON.parse(JSON.stringify(value));
+        if (value === undefined) {
+            $unset[`data.${key}`] = '';
+        } else {
+            // The same JSON shape that a Prisma Json field stores.
+            $set[`data.${key}`] = JSON.parse(JSON.stringify(value));
+        }
     }
-    return paths;
+    return {
+        ...(Object.keys($set).length > 0 && { $set }),
+        ...(Object.keys($unset).length > 0 && { $unset }),
+    };
 }
 
 /**
@@ -66,7 +92,8 @@ function entityDataHoldsRateLimitState() {
 module.exports = {
     RATE_LIMIT_STATE_FIELD: STATE_FIELD,
     canMergeEntityDataRaw,
-    dataSetPaths,
+    dataUpdatePaths,
     entityDataFields,
     entityDataHoldsRateLimitState,
+    splitDataFields,
 };

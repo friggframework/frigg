@@ -522,5 +522,36 @@ run(
                 expect(view).not.toHaveProperty('friggRateLimit');
             }
         });
+
+        it('module repository: an undefined value removes the key, and keeps the state', async () => {
+            const [ModuleRepository] = moduleRepositories();
+            const moduleRepo = new ModuleRepository();
+            moduleRepo.prisma = clients[0];
+            const until = new Date(Date.now() + 60_000);
+            await repos[0].block(loc, until);
+            await moduleRepo.updateEntity(loc.entityId, {
+                cursor: 'stale',
+                kept: 1,
+            });
+
+            const updated = await moduleRepo.updateEntity(loc.entityId, {
+                cursor: undefined,
+                added: 2,
+            });
+            const found = await moduleRepo.findEntityById(loc.entityId);
+
+            for (const view of [updated, found]) {
+                expect(view).toMatchObject({ kept: 1, added: 2 });
+                expect(view).not.toHaveProperty('cursor');
+            }
+            expect(await repos[1].read(loc)).toEqual({ blockedUntil: until });
+
+            // Only undefined values: the keys go, nothing else changes.
+            await moduleRepo.updateEntity(loc.entityId, { added: undefined });
+            const after = await moduleRepo.findEntityById(loc.entityId);
+            expect(after).toMatchObject({ kept: 1 });
+            expect(after).not.toHaveProperty('added');
+            expect(await repos[1].read(loc)).toEqual({ blockedUntil: until });
+        });
     }
 );

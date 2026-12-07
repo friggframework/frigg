@@ -8,7 +8,11 @@ const { prisma } = require('../../../database/prisma');
 const {
     ModuleRepositoryDocumentDB,
 } = require('../module-repository-documentdb');
-const { dataSetPaths, entityDataFields } = require('../entity-data');
+const {
+    dataUpdatePaths,
+    entityDataFields,
+    splitDataFields,
+} = require('../entity-data');
 
 // Entity.data also holds the pacer's shared rate-limit state
 // (`friggRateLimit`, ADR-049 section 6). Entity reads and updates must never
@@ -36,17 +40,38 @@ describe('entityDataFields', () => {
     });
 });
 
-describe('dataSetPaths', () => {
+describe('dataUpdatePaths', () => {
     it('gives one data.<key> path for each field, as JSON', () => {
         const at = new Date('2026-12-03T00:00:00.000Z');
-        expect(dataSetPaths({ a: 1, b: { c: at } })).toEqual({
-            'data.a': 1,
-            'data.b': { c: '2026-12-03T00:00:00.000Z' },
+        expect(dataUpdatePaths({ a: 1, b: { c: at } })).toEqual({
+            $set: {
+                'data.a': 1,
+                'data.b': { c: '2026-12-03T00:00:00.000Z' },
+            },
+        });
+    });
+
+    it('unsets the key of an undefined value, and keeps null', () => {
+        expect(dataUpdatePaths({ a: undefined, b: null })).toEqual({
+            $set: { 'data.b': null },
+            $unset: { 'data.a': '' },
+        });
+        expect(dataUpdatePaths({ a: undefined })).toEqual({
+            $unset: { 'data.a': '' },
         });
     });
 
     it.each(['a.b', '$set', ''])('gives null for the key %p', (key) => {
-        expect(dataSetPaths({ [key]: 1 })).toBeNull();
+        expect(dataUpdatePaths({ [key]: 1 })).toBeNull();
+    });
+});
+
+describe('splitDataFields', () => {
+    it('puts undefined values in unsetKeys', () => {
+        expect(splitDataFields({ a: 1, b: undefined, c: null })).toEqual({
+            set: { a: 1, c: null },
+            unsetKeys: ['b'],
+        });
     });
 });
 
@@ -81,6 +106,25 @@ describe('ModuleRepositoryDocumentDB updateEntity and the rate-limit state', () 
         });
         const { $set } = updateCommand().updates[0].u;
         expect($set).toEqual({ 'data.other': 'changed' });
+    });
+
+    it('unsets the key of an undefined value', async () => {
+        await repository.updateEntity(id.toHexString(), {
+            other: undefined,
+            added: 1,
+        });
+        const { u } = updateCommand().updates[0];
+        expect(u).toEqual({
+            $set: { 'data.added': 1 },
+            $unset: { 'data.other': '' },
+        });
+    });
+
+    it('sends no empty $set when every field is undefined', async () => {
+        await repository.updateEntity(id.toHexString(), { other: undefined });
+        expect(updateCommand().updates[0].u).toEqual({
+            $unset: { 'data.other': '' },
+        });
     });
 
     it('keeps the state as read when a key cannot be a path', async () => {
