@@ -101,6 +101,35 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         expect(error.waitMs).toBeLessThanOrEqual(1_000);
     });
 
+    it("reads the module's own function parser on a 2xx", async () => {
+        class VendorApi extends IetfApi {
+            static rateLimit = {
+                scope: 'credential',
+                parsers: [
+                    (headers) => ({
+                        remaining: Number(headers.get('x-vendor-remaining')),
+                        waitMs: 10_000,
+                    }),
+                ],
+            };
+        }
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, { 'x-vendor-remaining': '0' }));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+
+        await inQueueWorker(() => make(fetch, VendorApi)._get({ url }));
+        const error = await inQueueWorker(() =>
+            make(fetch, VendorApi)._get({ url })
+        ).catch((e) => e);
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(error).toBeInstanceOf(RateLimitError);
+        expect(error).toMatchObject({ preempted: true, source: 'pacer' });
+        expect(error.waitMs).toBeGreaterThan(9_000);
+        expect(error.waitMs).toBeLessThanOrEqual(11_000);
+    });
+
     it('sleeps a short block instead of deferring', async () => {
         const fetch = jest
             .fn()
