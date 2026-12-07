@@ -21,11 +21,17 @@ const toBoom = (err) => {
     return Boom.boomify(err);
 };
 
+const keepRawBody = (req, res, buf) => {
+    req.rawBody = buf;
+};
+
 const createApp = (applyMiddleware) => {
     const app = express();
 
-    app.use(bodyParser.json({ limit: '10mb' }));
-    app.use(bodyParser.urlencoded({ extended: true }));
+    // Keep the exact bytes as req.rawBody: signature checks (e.g. HubSpot v3) hash what the sender
+    // signed, and re-serializing the parsed body changes spacing and escapes.
+    app.use(bodyParser.json({ limit: '10mb', verify: keepRawBody }));
+    app.use(bodyParser.urlencoded({ extended: true, verify: keepRawBody }));
     app.use(
         cors({
             origin: '*',

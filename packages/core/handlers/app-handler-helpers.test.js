@@ -1,4 +1,5 @@
 const express = require('express');
+const serverlessHttp = require('serverless-http');
 const Boom = require('@hapi/boom');
 const { createApp } = require('./app-handler-helpers');
 const { createMemorySink } = require('../logs');
@@ -223,5 +224,81 @@ describe('createApp error middleware (ADR-048 Phase 2)', () => {
         );
 
         expect(res).toEqual({ status: 500, body: { error: 'Internal Server Error' } });
+    });
+});
+
+describe('createApp raw body', () => {
+    // Signature checks (e.g. HubSpot v3) hash the exact bytes the sender signed; re-serializing
+    // the parsed JSON changes spacing and escapes, so the parsed body alone cannot verify them.
+    async function post(router, { path = '/echo', body, contentType = 'application/json' }) {
+        const app = createApp((a) => a.use(router));
+        const server = await new Promise((resolve) => {
+            const s = app.listen(0, () => resolve(s));
+        });
+        try {
+            const { port } = server.address();
+            const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+                method: 'POST',
+                headers: { 'content-type': contentType },
+                body,
+            });
+            return res.json();
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
+    }
+
+    const echoRouter = () => {
+        const router = express.Router();
+        router.post('/echo', (req, res) =>
+            res.json({
+                rawBody: Buffer.isBuffer(req.rawBody) ? req.rawBody.toString('utf8') : null,
+                body: req.body,
+            })
+        );
+        return router;
+    };
+
+    it('keeps the exact JSON bytes as req.rawBody next to the parsed body', async () => {
+        const sent = '{ "name" : "Caf\\u00e9",\n "path": "a\\/b" }';
+
+        const res = await post(echoRouter(), { body: sent });
+
+        expect(res.rawBody).toBe(sent);
+        expect(res.body).toEqual({ name: 'Café', path: 'a/b' });
+        expect(JSON.stringify(res.body)).not.toBe(sent);
+    });
+
+    it('keeps req.rawBody for a Lambda event, the way createAppHandler runs the app', async () => {
+        const handler = serverlessHttp(createApp((a) => a.use(echoRouter())));
+        const sent = '{ "name" : "Caf\\u00e9" }';
+
+        const out = await handler(
+            {
+                version: '2.0',
+                routeKey: '$default',
+                rawPath: '/echo',
+                rawQueryString: '',
+                headers: { 'content-type': 'application/json' },
+                requestContext: { http: { method: 'POST', path: '/echo', sourceIp: '127.0.0.1' } },
+                body: sent,
+                isBase64Encoded: false,
+            },
+            {}
+        );
+
+        expect(JSON.parse(out.body)).toEqual({ rawBody: sent, body: { name: 'Café' } });
+    });
+
+    it('keeps the exact form bytes as req.rawBody', async () => {
+        const sent = 'a=1&b=caf%C3%A9';
+
+        const res = await post(echoRouter(), {
+            body: sent,
+            contentType: 'application/x-www-form-urlencoded',
+        });
+
+        expect(res.rawBody).toBe(sent);
+        expect(res.body).toEqual({ a: '1', b: 'café' });
     });
 });
