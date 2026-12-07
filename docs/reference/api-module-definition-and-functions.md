@@ -432,36 +432,33 @@ message sees what the last one learned.
    message takes no slot and comes back at a random point before the end of
    the range. A burst backlog never leaves the delay tier.
 6. **Shared state.** With `shared: true`, the block and the retry slots live
-   on the Entity row of the module that makes the call, in
-   `data.friggRateLimit[<scope key>]` as `{ blockedUntil, nextSlotMs }`
-   (epoch ms). There is no extra table and no migration. Each write is one
-   atomic statement (a PostgreSQL `UPDATE ... RETURNING` on the `data`
-   column, a MongoDB `update` or `findAndModify` with `$inc` on the entity
-   `_id`), so parallel workers never get the same slot. The write does not
-   change `updatedAt` or the other fields of `data`. Entity reads do not
-   show `friggRateLimit`, and `updateEntity` merges its own fields into
-   `data` in one statement, so it never writes the state back. When the app
-   lists an Entity field for encryption (`encryption.schema.Entity`, opted
-   out too), `updateEntity`
-   writes `data` through the Prisma model so the field stays encrypted, and
-   writes the state back as it read it; a newer block can then be lost.
-   When the app encrypts the whole `data` field, the shared state is not
-   used. Only workers that call
-   for the same entity share the state: two entities on one credential or
-   one API key each keep their own. A Requester with no entity
-   (`delegate.entity.id`) uses only its process state. Each process reads
-   the block at most once per
+   in the `RateLimitState` table (collection), one row for each scope key,
+   as `{ blockedUntil, nextSlotMs }` (epoch ms). Every worker that calls with
+   the same scope key shares the row, for any entity: two entities on one
+   credential, or two credentials with one hashed API key (see below), share
+   it. A Requester with no entity shares it too. Each write is one atomic
+   statement (a PostgreSQL `INSERT ... ON CONFLICT DO UPDATE`, a MongoDB
+   `update` or `findAndModify` with `$max`, `$inc` or `$set`, upsert), so
+   parallel workers never get the same slot. The table is apart from
+   `Entity`: entity reads and `updateEntity` never see it, and field-level
+   encryption does not change it. Each row has an `expiresAt` one hour after
+   the latest time it holds. PostgreSQL deletes old rows (each process at
+   most every 10 minutes); MongoDB and DocumentDB use a TTL index that the
+   store creates on its first write. The table comes with the core
+   migrations (`prisma migrate deploy` on PostgreSQL, `prisma db push` on
+   MongoDB). Each process reads the block at most once per
    `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (default 1 s). A store call that fails,
    or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 1 s),
    never stops a call: the pacer logs `frigg.rate_limit.shared_state_failed`,
-   counts `frigg.rate_limit.shared_state_failures`, uses its process state,
-   and tries the store again after 5 s. A store that cannot be made is
-   also tried again after 5 s.
+   counts `frigg.rate_limit.shared_state_failures`, uses its process state
+   for that scope key, and tries the store again for that key after 5 s.
+   Other keys go on using the store. A store that cannot be made is tried
+   again after 5 s, for all keys.
 7. **Shared call slots.** With `shared: true` and a `windows` entry of at
    most 60 s (or a learned `RateLimit-Policy` quota), every call takes the
    next call slot of the key, so all workers together stay at the rate, not
-   each process. The state is `nextCallMs` in the same
-   `data.friggRateLimit[<scope key>]`, apart from the retry slots. The slot
+   each process. The state is `nextCallMs` in the same `RateLimitState` row,
+   apart from the retry slots. The slot
    interval is `perMs / limit` of the shortest window. Admission is GCRA:
    a call goes at `max(now, blockedUntil, nextCallMs - tolerance)`, and
    `nextCallMs` moves one interval on. The tolerance is `(burst - 1)`
@@ -473,20 +470,19 @@ message sees what the last one learned.
    paced `RateLimitError` (`preempted: true`), and the queue worker defers it
    without a count against `FRIGG_QUEUE_MAX_DEFERRALS`. After the sleep the
    call checks the block of its process again.
-   - PostgreSQL takes a slot in one `UPDATE ... RETURNING`. MongoDB and
-     DocumentDB use a compare-and-set (`findAndModify` on the values that
-     were read, up to 8 tries); under heavy contention a caller that loses
-     every try defers, with no call sent. Both use the clock of the
-     process, not of the database.
+   - PostgreSQL takes a slot in one `INSERT ... ON CONFLICT DO UPDATE ...
+     RETURNING`. MongoDB and DocumentDB take it with a `findAndModify` that
+     `$inc`s `nextCallMs` while the sequence is ahead of now (one command
+     under load, so no caller loses its slot to another), and restart a
+     stale sequence with a second `findAndModify` (upsert). Only classic
+     update operators are used, so DocumentDB accepts them. Both use the
+     clock of the process, not of the database.
    - When the store fails, each process paces at `limit / maxConcurrency`
      (`maxConcurrency` defaults to 10) of the shortest window, not at the full
      window, until the store answers again.
    - Call slots are not used for a window longer than 60 s (a per-minute or
-     daily quota would space calls far apart), for a Requester with no
-     entity, or when the app encrypts any Entity field, because
-     `updateEntity` then writes the state it read back. `sharedCalls: true`
-     uses them for a longer window too, and `sharedCalls: false` turns them
-     off.
+     daily quota would space calls far apart). `sharedCalls: true` uses them
+     for a longer window too, and `sharedCalls: false` turns them off.
    - The counter `frigg.rate_limit.paced` (labels `module`, `outcome`
      `sent` / `slept` / `deferred`, `admission` `shared` / `degraded` /
      `local`) shows the outcome of each paced call.
@@ -515,8 +511,8 @@ package exports `RateLimitPacer`, `getRateLimitPacer()` and
 
 `scope: 'credential'` keys the limit on the id of the Frigg credential row.
 When the provider counts per API key and two credential rows can hold the same
-key, give a function that returns a one-way id of the key. This keys the
-process state on the API key. The shared state stays on each entity row.
+key, give a function that returns a one-way id of the key. This keys both the
+process state and the shared state on the API key.
 
 ```javascript
 const { ApiKeyRequester, hashRateLimitScope } = require('@friggframework/core');
@@ -530,9 +526,20 @@ class Api extends ApiKeyRequester {
 }
 ```
 
-`hashRateLimitScope(value)` returns the first 32 hex characters of the SHA-256
-of the value. Never return the raw key from `scope`: the scope key goes into
-logs, errors and `Entity.data`.
+`hashRateLimitScope(value)` returns the first 32 hex characters of an
+HMAC-SHA-256 of the value, with a key derived from an app secret:
+`FRIGG_RATE_LIMIT_SCOPE_SECRET`, else `AES_KEY`. Without the secret, a stored
+or logged id cannot be checked against guessed values. Every function of the
+app must see the same secret; a new secret only starts new, empty state. With
+neither variable set, it falls back to a plain SHA-256, which is safe only for
+high-entropy values such as random API keys: an app that uses KMS encryption
+should set `FRIGG_RATE_LIMIT_SCOPE_SECRET`. Never return the raw key from
+`scope`: the scope key goes into logs, errors and the `RateLimitState` table.
+
+A scope function decides which tenants share a limit. Return the value that
+the provider counts against. A coarse value (a constant, a subdomain that many
+tenants share) makes tenants share one row: a 429 for one of them then blocks
+all of them, for up to `FRIGG_RATE_LIMIT_MAX_BLOCK_MS`.
 
 #### The queue worker
 

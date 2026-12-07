@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { createHash, createHmac } = require('node:crypto');
 const { headerValue, runParser } = require('./parsers');
 const {
     RateLimitStateRepositoryMemory,
@@ -6,9 +6,9 @@ const {
 const { SLOTS_FULL } = require('./state/rate-limit-state-repository-interface');
 
 // ADR-049 section 6: pacing. 2a is the in-process part (token buckets from
-// `windows`, a block from the headers). 2b is the shared part: the block and
-// the retry slots of one scope key, in Entity.data of the calling entity, for
-// parallel workers.
+// `windows`, a block from the headers). 2b is the shared part: the block, the
+// retry slots and the call slots of one scope key, in the RateLimitState
+// table, for parallel workers.
 
 const PACING_ENV = 'FRIGG_RATE_LIMIT_PACING';
 const SHARED_CACHE_MS_ENV = 'FRIGG_RATE_LIMIT_SHARED_CACHE_MS';
@@ -75,17 +75,44 @@ const jitterMaxMs = (env = process.env) =>
 const maxSlotHorizonMs = (env = process.env) =>
     readMs(env, MAX_SLOT_HORIZON_MS_ENV, DEFAULT_MAX_SLOT_HORIZON_MS);
 
+const SCOPE_SECRET_ENV = 'FRIGG_RATE_LIMIT_SCOPE_SECRET';
+const SCOPE_HASH_LABEL = 'frigg.rate-limit-scope.v1';
+const scopeHashKeys = new Map();
+
+// The HMAC key for scope hashes: derived from the app secret, so the raw
+// secret is never the key of two different uses.
+function scopeHashKey(secret) {
+    let key = scopeHashKeys.get(secret);
+    if (!key) {
+        key = createHmac('sha256', secret).update(SCOPE_HASH_LABEL).digest();
+        if (scopeHashKeys.size >= 16) scopeHashKeys.clear();
+        scopeHashKeys.set(secret, key);
+    }
+    return key;
+}
+
 /**
  * A stable, short, one-way id for a scope value that must not be stored or
  * logged, such as an API key. For a module whose provider counts per key:
  * `scope: (api) => hashRateLimitScope(api.api_key)`.
+ *
+ * It is an HMAC-SHA-256 with a key derived from an app secret:
+ * `FRIGG_RATE_LIMIT_SCOPE_SECRET`, else `AES_KEY`. So a stored or logged id
+ * cannot be checked against guessed values without the secret. Every worker
+ * of the app must see the same secret; a new secret only starts new (empty)
+ * state. With no secret it falls back to a plain SHA-256, which is safe only
+ * for high-entropy values such as random API keys.
+ *
+ * @param {*} value
+ * @param {{ secret?: string, env?: Object }} [options]
  */
-function hashRateLimitScope(value) {
+function hashRateLimitScope(value, { secret, env = process.env } = {}) {
     if (value === undefined || value === null || value === '') return undefined;
-    return createHash('sha256')
-        .update(String(value))
-        .digest('hex')
-        .slice(0, 32);
+    const appSecret = secret || env[SCOPE_SECRET_ENV] || env.AES_KEY;
+    const hash = appSecret
+        ? createHmac('sha256', scopeHashKey(String(appSecret)))
+        : createHash('sha256');
+    return hash.update(String(value)).digest('hex').slice(0, 32);
 }
 
 /** The windows of a policy that a token bucket can enforce. */
@@ -204,7 +231,8 @@ class RateLimitPacer {
      * @param {Object} [options]
      * @param {Object} [options.localStore] in-process state (default: memory)
      * @param {Object|Function} [options.sharedStore] the shared store, or a
-     *   factory that makes it on first use. Default: Entity.data in the app database.
+     *   factory that makes it on first use. Default: the RateLimitState
+     *   table in the app database.
      * @param {Function} [options.now]
      * @param {Function} [options.random]
      * @param {Object} [options.logger] default: the `frigg.rate_limit` logger
@@ -250,6 +278,7 @@ class RateLimitPacer {
                 sharedCheckedAt: -Infinity,
                 sharedRead: null,
                 sharedWrittenUntil: 0,
+                sharedPausedUntil: 0,
             };
             this.scopes.set(scopeKey, scope);
         }
@@ -281,11 +310,18 @@ class RateLimitPacer {
         return [...scope.buckets.values()];
     }
 
-    // Shared state lives on the Entity row, so it needs an entity id.
-    _shared(policy, entityId) {
+    // The store is paused for one key after a failure on it, and for all
+    // keys only when it cannot be made.
+    _sharedPaused(scopeKey, now = this.now()) {
+        return (
+            now < this._sharedPausedUntil ||
+            now < (this.scopes.get(scopeKey)?.sharedPausedUntil ?? 0)
+        );
+    }
+
+    _shared(policy, scopeKey) {
         if (policy?.shared !== true) return null;
-        if (entityId === undefined || entityId === null) return null;
-        if (this.now() < this._sharedPausedUntil) return null;
+        if (this._sharedPaused(scopeKey)) return null;
         if (this._sharedStore !== undefined) return this._sharedStore;
         try {
             const option = this._sharedStoreOption;
@@ -310,14 +346,17 @@ class RateLimitPacer {
         return this._sharedStore;
     }
 
-    // Every store call is bounded: a slow database must not hold the API call.
-    _storeCall(operation, call) {
+    // Every store call is bounded: a slow database must not hold the API
+    // call. A failure pauses the store for this key only: a slow or locked
+    // row of one key does not send every other key to the degraded rate.
+    _storeCall(operation, scopeKey, call) {
         return withTimeout(
             Promise.resolve().then(call),
             sharedTimeoutMs(this.env),
             operation
         ).catch((error) => {
-            this._sharedPausedUntil = this.now() + SHARED_FAILURE_PAUSE_MS;
+            this._scope(scopeKey).sharedPausedUntil =
+                this.now() + SHARED_FAILURE_PAUSE_MS;
             this._reportFailure(operation, error);
             return undefined;
         });
@@ -362,14 +401,16 @@ class RateLimitPacer {
     }
 
     async _sharedBlockedUntil(location, scope, policy, now) {
-        const store = this._shared(policy, location.entityId);
+        const store = this._shared(policy, location.scopeKey);
         // A paused store still honours the last block it gave.
         if (!store) return scope.sharedBlockedUntil;
         if (now - scope.sharedCheckedAt < sharedCacheMs(this.env)) {
             return scope.sharedBlockedUntil;
         }
         // One read at a time for each key in this process.
-        scope.sharedRead ??= this._storeCall('read', () => store.read(location))
+        scope.sharedRead ??= this._storeCall('read', location.scopeKey, () =>
+            store.read(location)
+        )
             .then((row) => {
                 if (row !== undefined) {
                     scope.sharedBlockedUntil = Math.max(
@@ -394,18 +435,17 @@ class RateLimitPacer {
      *
      * @returns {Promise<{ granted: boolean, waitMs: number, reason?: string }>}
      */
-    async acquire({ scopeKey, entityId, policy, budgetMs = 0 }) {
-        const admission = this._callAdmission(scopeKey, policy, entityId);
+    async acquire({ scopeKey, policy, budgetMs = 0 }) {
+        const admission = this._callAdmission(scopeKey, policy);
         if (admission) {
             return this._acquireCallSlot({
                 scopeKey,
-                entityId,
                 policy,
                 budgetMs,
                 admission,
             });
         }
-        return this._acquireLocal({ scopeKey, entityId, policy, budgetMs });
+        return this._acquireLocal({ scopeKey, policy, budgetMs });
     }
 
     /**
@@ -415,11 +455,10 @@ class RateLimitPacer {
      * rate. The slot interval is `perMs / limit` of the shortest window, and
      * `burst` (default 1) calls may go at once (GCRA tolerance).
      */
-    _callAdmission(scopeKey, policy, entityId) {
+    _callAdmission(scopeKey, policy) {
         if (policy?.shared !== true || policy.sharedCalls === false) {
             return null;
         }
-        if (entityId === undefined || entityId === null) return null;
         const window = shortestWindow(policy);
         let intervalMs;
         let toleranceMs = 0;
@@ -454,13 +493,7 @@ class RateLimitPacer {
         };
     }
 
-    async _acquireCallSlot({
-        scopeKey,
-        entityId,
-        policy,
-        budgetMs,
-        admission,
-    }) {
+    async _acquireCallSlot({ scopeKey, policy, budgetMs, admission }) {
         const scope = this._scope(scopeKey);
         const now = this.now();
         const local = this._localGate(scope, policy, now);
@@ -472,20 +505,20 @@ class RateLimitPacer {
             };
         }
 
-        const paused = now < this._sharedPausedUntil;
-        const store = paused ? null : this._shared(policy, entityId);
+        const paused = this._sharedPaused(scopeKey, now);
+        const store = paused ? null : this._shared(policy, scopeKey);
         if (!store) {
-            // No store at all (not configured, or `data` encrypted): pacing
-            // stays in process, as before. A failing store: degraded rate.
+            // No store at all (a custom factory gave none): pacing stays in
+            // process, as before. A failing store: degraded rate.
             return paused || this._sharedStore === undefined
                 ? this._acquireDegraded(scope, policy, now, budgetMs, local)
-                : this._acquireLocal({ scopeKey, entityId, policy, budgetMs });
+                : this._acquireLocal({ scopeKey, policy, budgetMs });
         }
 
         const horizonMs = Math.min(budgetMs, maxSlotHorizonMs(this.env));
-        const result = await this._storeCall('reserveCallSlot', () =>
+        const result = await this._storeCall('reserveCallSlot', scopeKey, () =>
             store.reserveCallSlot(
-                { entityId, scopeKey },
+                { scopeKey },
                 { nowMs: now, horizonMs, ...admission }
             )
         );
@@ -499,9 +532,9 @@ class RateLimitPacer {
             );
         }
         if (result === null) {
-            // The store keeps no call slots for this entity (encrypted Entity
-            // fields, or no entity row): pacing stays in process.
-            return this._acquireLocal({ scopeKey, entityId, policy, budgetMs });
+            // A custom store that keeps no call slots: pacing stays in
+            // process.
+            return this._acquireLocal({ scopeKey, policy, budgetMs });
         }
         const after = this.now();
         if (result.full) {
@@ -566,10 +599,10 @@ class RateLimitPacer {
         };
     }
 
-    async _acquireLocal({ scopeKey, entityId, policy, budgetMs }) {
+    async _acquireLocal({ scopeKey, policy, budgetMs }) {
         const scope = this._scope(scopeKey);
         const sharedUntil = await this._sharedBlockedUntil(
-            { entityId, scopeKey },
+            { scopeKey },
             scope,
             policy,
             this.now()
@@ -612,7 +645,7 @@ class RateLimitPacer {
      * block that this process holds. A `RateLimit-Policy` quota sets the
      * spacing of retry slots when the module declares no window.
      */
-    async observe({ scopeKey, entityId, policy, headers, status }) {
+    async observe({ scopeKey, policy, headers, status }) {
         try {
             const now = this.now();
             const scope = this._scope(scopeKey);
@@ -635,7 +668,6 @@ class RateLimitPacer {
                 if (hint.remaining <= 0 && hint.waitMs > 0) {
                     await this.block({
                         scopeKey,
-                        entityId,
                         policy,
                         until: new Date(now + hint.waitMs),
                     });
@@ -664,14 +696,14 @@ class RateLimitPacer {
      * No call on the key before `until`, in this process and, if shared, in
      * all. A block is never longer than FRIGG_RATE_LIMIT_MAX_BLOCK_MS.
      */
-    async block({ scopeKey, entityId, policy, until }) {
+    async block({ scopeKey, policy, until }) {
         const requested = until?.getTime?.();
         if (!Number.isFinite(requested)) return;
         const at = Math.min(requested, this.now() + maxBlockMs(this.env));
         const scope = this._scope(scopeKey);
         scope.localBlockedUntil = Math.max(scope.localBlockedUntil, at);
 
-        const store = this._shared(policy, entityId);
+        const store = this._shared(policy, scopeKey);
         if (
             !store ||
             at - scope.sharedWrittenUntil < MIN_SHARED_BLOCK_STEP_MS
@@ -680,8 +712,8 @@ class RateLimitPacer {
         }
         scope.sharedWrittenUntil = at;
         scope.sharedBlockedUntil = Math.max(scope.sharedBlockedUntil, at);
-        await this._storeCall('block', () =>
-            store.block({ entityId, scopeKey }, new Date(at))
+        await this._storeCall('block', scopeKey, () =>
+            store.block({ scopeKey }, new Date(at))
         );
     }
 
@@ -720,7 +752,7 @@ class RateLimitPacer {
      *
      * @returns {Promise<Date>}
      */
-    async reserveRetry({ scopeKey, entityId, policy, notBefore, waitMs = 0 }) {
+    async reserveRetry({ scopeKey, policy, notBefore, waitMs = 0 }) {
         const nb = notBefore.getTime();
         const delayEnd = this.now() + MAX_PACED_RETRY_MS;
         const intervalMs = scopeKey
@@ -737,10 +769,10 @@ class RateLimitPacer {
 
         const options = { notBefore, intervalMs, notAfter: new Date(delayEnd) };
         let slot;
-        const store = this._shared(policy, entityId);
+        const store = this._shared(policy, scopeKey);
         if (store) {
-            slot = await this._storeCall('reserveSlot', () =>
-                store.reserveSlot({ entityId, scopeKey }, options)
+            slot = await this._storeCall('reserveSlot', scopeKey, () =>
+                store.reserveSlot({ scopeKey }, options)
             );
         }
         slot ??= await this.localStore.reserveSlot({ scopeKey }, options);
@@ -776,6 +808,7 @@ module.exports = {
     MAX_SLOT_HORIZON_MS_ENV,
     PACING_ENV,
     RateLimitPacer,
+    SCOPE_SECRET_ENV,
     SHARED_CACHE_MS_ENV,
     SHARED_TIMEOUT_MS_ENV,
     TokenBucket,

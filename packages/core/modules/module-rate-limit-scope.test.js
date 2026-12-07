@@ -176,7 +176,7 @@ describe('Module rate-limit scope key', () => {
 
         expect(fetch).toHaveBeenCalledTimes(2);
     });
-    it('writes shared state for the entity of the module', async () => {
+    it('writes shared state for the scope key, whatever the entity', async () => {
         class SharedApi extends ApiKeyRequester {
             static rateLimit = { scope: 'credential', shared: true };
         }
@@ -196,7 +196,7 @@ describe('Module rate-limit scope key', () => {
         );
 
         expect(block).toHaveBeenCalledWith(
-            { entityId: 'entity-1', scopeKey: 'acme:credential:cred-1' },
+            { scopeKey: 'acme:credential:cred-1' },
             expect.any(Date)
         );
     });

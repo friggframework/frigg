@@ -2,6 +2,7 @@ const {
     RateLimitStateRepositoryInterface,
     SLOTS_FULL,
     computeCallSlot,
+    slotStepMs,
 } = require('./rate-limit-state-repository-interface');
 
 const MAX_KEYS = 10_000;
@@ -9,7 +10,7 @@ const MAX_KEYS = 10_000;
 /**
  * In-process state. It is shared by every requester in one process (one
  * Lambda container), but not across containers. It is the reference for the
- * semantics of the shared stores. The entity id is optional here.
+ * semantics of the shared stores.
  */
 class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
     constructor({ maxKeys = MAX_KEYS } = {}) {
@@ -18,12 +19,8 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
         this.rows = new Map();
     }
 
-    _key({ entityId, scopeKey }) {
-        return `${entityId ?? ''}\u0000${scopeKey}`;
-    }
-
-    _row(location) {
-        const key = this._key(location);
+    _row({ scopeKey }) {
+        const key = String(scopeKey);
         let row = this.rows.get(key);
         if (!row) {
             // A long-lived process can see many keys. Drop the oldest one.
@@ -36,9 +33,9 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
         return row;
     }
 
-    async read(location) {
-        const row = this.rows.get(this._key(location));
-        return row ? { blockedUntil: row.blockedUntil } : null;
+    async read({ scopeKey }) {
+        const row = this.rows.get(String(scopeKey));
+        return { blockedUntil: row?.blockedUntil ?? null };
     }
 
     async block(location, until) {
@@ -69,11 +66,6 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
         row.nextCallMs = call.nextCallMs;
         return { slotMs: call.slotMs };
     }
-}
-
-/** Whole milliseconds, at least 1, so slots stay apart. */
-function slotStepMs(intervalMs) {
-    return Math.max(1, Math.ceil(intervalMs));
 }
 
 module.exports = { RateLimitStateRepositoryMemory, slotStepMs };

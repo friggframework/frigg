@@ -1,10 +1,4 @@
 const { prisma } = require('../../database/prisma');
-const {
-    canMergeEntityDataRaw,
-    entityDataFields,
-    RATE_LIMIT_STATE_FIELD,
-    splitDataFields,
-} = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
 /**
@@ -142,7 +136,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -170,7 +164,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -198,7 +192,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -230,7 +224,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -277,7 +271,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -305,7 +299,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -334,7 +328,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name,
             moduleName,
             externalId,
-            data: entityDataFields(dynamicData),
+            data: dynamicData,
         };
 
         const entity = await this.prisma.entity.create({
@@ -350,7 +344,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -395,42 +389,15 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
         if (moduleName !== undefined) schemaUpdates.moduleName = moduleName;
         if (externalId !== undefined) schemaUpdates.externalId = externalId;
 
-        // A shallow merge in one statement: the rate-limit state that the
-        // pacer writes in the same column is never written back. The merge
-        // and the update of the other columns commit together. When the app
-        // encrypts an Entity field, a raw statement would skip encryption,
-        // so the whole `data` goes through the Prisma model instead.
-        const fields = entityDataFields(dynamicData);
-        const hasFields = Object.keys(fields).length > 0;
-        const rawMerge = hasFields && canMergeEntityDataRaw();
-        const { set, unsetKeys } = splitDataFields(fields);
-        if (hasFields && !rawMerge) {
-            const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
-            schemaUpdates.data = {
-                ...entityDataFields(existing.data),
-                ...fields,
-                ...(state !== undefined && { [RATE_LIMIT_STATE_FIELD]: state }),
-            };
+        if (Object.keys(dynamicData).length > 0) {
+            schemaUpdates.data = { ...(existing.data || {}), ...dynamicData };
         }
 
         try {
-            const update = this.prisma.entity.update({
+            const entity = await this.prisma.entity.update({
                 where: { id: intId },
                 data: schemaUpdates,
             });
-            const entity = rawMerge
-                ? (
-                      await this.prisma.$transaction([
-                          // An undefined value removes its key, as the
-                          // whole-object write through Prisma does.
-                          this.prisma.$executeRaw`
-                              UPDATE "Entity"
-                              SET "data" = (COALESCE("data", '{}'::jsonb) - ${unsetKeys}::text[]) || ${JSON.stringify(set)}::jsonb
-                              WHERE "id" = ${intId}`,
-                          update,
-                      ])
-                  )[1]
-                : await update;
 
             const credentialObj = await this._fetchCredential(entity.credentialId);
 
@@ -441,7 +408,7 @@ class ModuleRepositoryPostgres extends ModuleRepositoryInterface {
                 name: entity.name,
                 externalId: entity.externalId,
                 moduleName: entity.moduleName,
-                ...entityDataFields(entity.data),
+                ...(entity.data || {}),
             };
         } catch (error) {
             if (error.code === 'P2025') {

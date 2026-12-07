@@ -1,197 +1,188 @@
 const {
     RateLimitStateRepositoryInterface,
     SLOTS_FULL,
-    STATE_FIELD,
-    stateMemberName,
+    STATE_RETENTION_MS,
+    callStepMs,
+    slotStepMs,
 } = require('./rate-limit-state-repository-interface');
-const { slotStepMs } = require('./rate-limit-state-repository-memory');
-const { callStepMs } = require('./rate-limit-state-repository-interface');
 
-const toEntityId = (entityId) => {
-    const id = Number(entityId);
-    return Number.isSafeInteger(id) && id > 0 ? id : undefined;
-};
+// Each process deletes expired rows at most this often.
+const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
+const PRUNE_BATCH = 1_000;
+// No limit: the largest bigint, so a WHERE on it always passes.
+const NO_LIMIT = 9223372036854775807n;
 
 /**
- * PostgreSQL: the state is in the `data` JSONB column of "Entity". Each write
- * is one UPDATE statement. PostgreSQL locks the row and evaluates the SET on
- * the newest row version, so concurrent workers each get their own slot and a
- * block only moves later. The UPDATE writes only `data`; it does not touch
- * `updatedAt`.
+ * PostgreSQL: one row of "RateLimitState" for each scope key. The table is
+ * narrow, has no secondary index and a fillfactor of 50 (see its migration),
+ * so the frequent updates stay HOT and vacuum has little to do. It is apart
+ * from the business tables: a lock or a migration on "Entity" never stops a
+ * paced call.
+ *
+ * Each write is one `INSERT ... ON CONFLICT DO UPDATE` statement. PostgreSQL
+ * locks the row and evaluates the SET and the WHERE on the newest row
+ * version, so concurrent workers each get their own slot and a block only
+ * moves later. A conflict WHERE that is false writes nothing.
  */
 class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface {
     /**
      * @param {Object} [options]
      * @param {Object} [options.prisma]
-     * @param {boolean} [options.callSlots=true] false when the app encrypts
-     *   an Entity field: updateEntity then writes `data` back as it read it,
-     *   which would move `nextCallMs` back and give a slot twice.
+     * @param {() => number} [options.now] the clock for the expiry delete
      */
-    constructor({ prisma, callSlots = true } = {}) {
+    constructor({ prisma, now = Date.now } = {}) {
         super();
         this.prisma = prisma ?? require('../../../../database/prisma').prisma;
-        this.callSlots = callSlots;
+        this.now = now;
+        this._prunedAt = -Infinity;
     }
 
-    async read({ entityId, scopeKey }) {
-        const id = toEntityId(entityId);
-        if (id === undefined) return null;
-        const member = stateMemberName(scopeKey);
+    async read({ scopeKey }) {
         const rows = await this.prisma.$queryRaw`
-            SELECT ("data" -> ${STATE_FIELD}::text -> ${member}::text
-                    ->> 'blockedUntil')::bigint AS "blockedUntil"
-            FROM "Entity" WHERE "id" = ${id}`;
-        if (rows.length === 0) return null;
-        const value = rows[0].blockedUntil;
+            SELECT "blockedUntil" FROM "RateLimitState"
+            WHERE "scopeKey" = ${String(scopeKey)}`;
+        const value = rows[0]?.blockedUntil;
         return {
-            blockedUntil: value === null ? null : new Date(Number(value)),
+            blockedUntil:
+                value === null || value === undefined
+                    ? null
+                    : new Date(Number(value)),
         };
     }
 
-    async block({ entityId, scopeKey }, until) {
-        const id = toEntityId(entityId);
-        if (id === undefined) return;
-        const member = stateMemberName(scopeKey);
+    async block({ scopeKey }, until) {
         const untilMs = BigInt(until.getTime());
+        const retention = BigInt(STATE_RETENTION_MS);
         await this.prisma.$executeRaw`
-            UPDATE "Entity" SET "data" =
-                COALESCE("data", '{}'::jsonb) || jsonb_build_object(
-                    ${STATE_FIELD}::text,
-                    COALESCE("data" -> ${STATE_FIELD}::text, '{}'::jsonb)
-                    || jsonb_build_object(
-                        ${member}::text,
-                        COALESCE("data" -> ${STATE_FIELD}::text -> ${member}::text, '{}'::jsonb)
-                        || jsonb_build_object('blockedUntil', GREATEST(
-                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                                      ->> 'blockedUntil')::bigint, 0),
-                            ${untilMs}::bigint
-                        ))
-                    )
-                )
-            WHERE "id" = ${id}
-              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')`;
+            INSERT INTO "RateLimitState" AS t
+                ("scopeKey", "blockedUntil", "expiresAt")
+            VALUES (${String(scopeKey)}, ${untilMs}, ${untilMs + retention})
+            ON CONFLICT ("scopeKey") DO UPDATE SET
+                "blockedUntil" = EXCLUDED."blockedUntil",
+                "expiresAt" = GREATEST(t."expiresAt", EXCLUDED."expiresAt")
+            WHERE t."blockedUntil" IS NULL
+               OR t."blockedUntil" < EXCLUDED."blockedUntil"`;
+        this._maybePrune();
     }
 
-    async reserveSlot(
-        { entityId, scopeKey },
-        { notBefore, notAfter, intervalMs }
-    ) {
-        const id = toEntityId(entityId);
-        if (id === undefined) return null;
-        const member = stateMemberName(scopeKey);
+    async reserveSlot({ scopeKey }, { notBefore, notAfter, intervalMs }) {
         const step = BigInt(slotStepMs(intervalMs));
         const notBeforeMs = BigInt(notBefore.getTime());
-        // No limit: the largest bigint, so the WHERE always passes.
-        const notAfterMs = notAfter
-            ? BigInt(notAfter.getTime())
-            : 9223372036854775807n;
+        const notAfterMs = notAfter ? BigInt(notAfter.getTime()) : NO_LIMIT;
+        if (notBeforeMs > notAfterMs) return SLOTS_FULL;
+        const retention = BigInt(STATE_RETENTION_MS);
+        // slot = max(nextSlotMs, notBefore); the row stores slot + step and
+        // RETURNING gives it back. A new row starts at notBefore.
         const rows = await this.prisma.$queryRaw`
-            UPDATE "Entity" SET "data" =
-                COALESCE("data", '{}'::jsonb) || jsonb_build_object(
-                    ${STATE_FIELD}::text,
-                    COALESCE("data" -> ${STATE_FIELD}::text, '{}'::jsonb)
-                    || jsonb_build_object(
-                        ${member}::text,
-                        COALESCE("data" -> ${STATE_FIELD}::text -> ${member}::text, '{}'::jsonb)
-                        || jsonb_build_object('nextSlotMs', GREATEST(
-                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                                      ->> 'nextSlotMs')::bigint, 0),
-                            ${notBeforeMs}::bigint
-                        ) + ${step}::bigint)
-                    )
+            INSERT INTO "RateLimitState" AS t
+                ("scopeKey", "nextSlotMs", "expiresAt")
+            VALUES (
+                ${String(scopeKey)},
+                ${notBeforeMs + step},
+                ${notBeforeMs + step + retention}
+            )
+            ON CONFLICT ("scopeKey") DO UPDATE SET
+                "nextSlotMs" =
+                    GREATEST(COALESCE(t."nextSlotMs", 0), ${notBeforeMs}::bigint)
+                    + ${step}::bigint,
+                "expiresAt" = GREATEST(
+                    t."expiresAt",
+                    GREATEST(COALESCE(t."nextSlotMs", 0), ${notBeforeMs}::bigint)
+                        + ${step}::bigint + ${retention}::bigint
                 )
-            WHERE "id" = ${id}
-              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')
-              AND GREATEST(
-                    COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                              ->> 'nextSlotMs')::bigint, 0),
-                    ${notBeforeMs}::bigint
-                  ) <= ${notAfterMs}::bigint
-            RETURNING ("data" -> ${STATE_FIELD}::text -> ${member}::text
-                       ->> 'nextSlotMs')::bigint AS "nextSlotMs"`;
-        if (rows.length > 0) {
-            return new Date(Number(rows[0].nextSlotMs) - Number(step));
-        }
-        // No row: the entity is gone, its data is not a JSON object (an
-        // encrypted value), or every slot up to notAfter is taken.
-        const exists = await this.prisma.$queryRaw`
-            SELECT 1 AS "found" FROM "Entity" WHERE "id" = ${id}
-              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')`;
-        return exists.length > 0 ? SLOTS_FULL : null;
+            WHERE GREATEST(COALESCE(t."nextSlotMs", 0), ${notBeforeMs}::bigint)
+                  <= ${notAfterMs}::bigint
+            RETURNING "nextSlotMs"`;
+        this._maybePrune();
+        // No row: every slot up to notAfter is taken.
+        if (rows.length === 0) return SLOTS_FULL;
+        return new Date(Number(rows[0].nextSlotMs) - Number(step));
     }
 
     async reserveCallSlot(
-        { entityId, scopeKey },
+        { scopeKey },
         { nowMs, intervalMs, toleranceMs = 0, horizonMs }
     ) {
-        if (!this.callSlots) return null;
-        const id = toEntityId(entityId);
-        if (id === undefined) return null;
-        const member = stateMemberName(scopeKey);
+        const key = String(scopeKey);
         const now = BigInt(Math.floor(nowMs));
         const step = BigInt(callStepMs(intervalMs));
         const tolerance = BigInt(Math.max(0, Math.floor(toleranceMs)));
         const horizon = BigInt(Math.max(0, Math.floor(horizonMs)));
+        const retention = BigInt(STATE_RETENTION_MS);
         // tat = max(nextCallMs, blockedUntil); slot = max(now, blocked,
-        // tat - tolerance). The SET and the WHERE read the newest row version
-        // under the row lock, so each caller gets its own slot. RETURNING
-        // sees the new nextCallMs: slot = max(now, blocked, new - step - tol).
+        // tat - tolerance). A new row has no block and no tat: slot = now.
+        // RETURNING sees the new nextCallMs = max(tat, now) + step, so
+        // slot = max(now, blocked, new - step - tolerance).
         const rows = await this.prisma.$queryRaw`
-            UPDATE "Entity" SET "data" =
-                COALESCE("data", '{}'::jsonb) || jsonb_build_object(
-                    ${STATE_FIELD}::text,
-                    COALESCE("data" -> ${STATE_FIELD}::text, '{}'::jsonb)
-                    || jsonb_build_object(
-                        ${member}::text,
-                        COALESCE("data" -> ${STATE_FIELD}::text -> ${member}::text, '{}'::jsonb)
-                        || jsonb_build_object('nextCallMs', GREATEST(
-                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                                      ->> 'nextCallMs')::bigint, 0),
-                            COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                                      ->> 'blockedUntil')::bigint, 0),
-                            ${now}::bigint
-                        ) + ${step}::bigint)
-                    )
-                )
-            WHERE "id" = ${id}
-              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')
-              AND GREATEST(
-                    ${now}::bigint,
-                    COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                              ->> 'blockedUntil')::bigint, 0),
+            INSERT INTO "RateLimitState" AS t
+                ("scopeKey", "nextCallMs", "expiresAt")
+            VALUES (${key}, ${now + step}, ${now + step + retention})
+            ON CONFLICT ("scopeKey") DO UPDATE SET
+                "nextCallMs" = GREATEST(
+                    COALESCE(t."nextCallMs", 0),
+                    COALESCE(t."blockedUntil", 0),
+                    ${now}::bigint
+                ) + ${step}::bigint,
+                "expiresAt" = GREATEST(
+                    t."expiresAt",
                     GREATEST(
-                        COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                                  ->> 'nextCallMs')::bigint, 0),
-                        COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                                  ->> 'blockedUntil')::bigint, 0)
+                        COALESCE(t."nextCallMs", 0),
+                        COALESCE(t."blockedUntil", 0),
+                        ${now}::bigint
+                    ) + ${step}::bigint + ${retention}::bigint
+                )
+            WHERE GREATEST(
+                    ${now}::bigint,
+                    COALESCE(t."blockedUntil", 0),
+                    GREATEST(
+                        COALESCE(t."nextCallMs", 0),
+                        COALESCE(t."blockedUntil", 0)
                     ) - ${tolerance}::bigint
                   ) <= ${now}::bigint + ${horizon}::bigint
             RETURNING GREATEST(
                     ${now}::bigint,
-                    COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                              ->> 'blockedUntil')::bigint, 0),
-                    ("data" -> ${STATE_FIELD}::text -> ${member}::text
-                     ->> 'nextCallMs')::bigint - ${step}::bigint - ${tolerance}::bigint
+                    COALESCE("blockedUntil", 0),
+                    "nextCallMs" - ${step}::bigint - ${tolerance}::bigint
                 ) AS "slotMs"`;
+        this._maybePrune();
         if (rows.length > 0) return { slotMs: Number(rows[0].slotMs) };
-        // No row: the entity is gone, its data is not a JSON object, or the
-        // next slot is past the horizon. Read the slot for the retry time.
+        // No row: the next slot is past the horizon. Read it for the retry
+        // time; nothing was written.
         const state = await this.prisma.$queryRaw`
-            SELECT
-                COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                          ->> 'blockedUntil')::bigint, 0) AS "blocked",
-                COALESCE(("data" -> ${STATE_FIELD}::text -> ${member}::text
-                          ->> 'nextCallMs')::bigint, 0) AS "tat"
-            FROM "Entity" WHERE "id" = ${id}
-              AND ("data" IS NULL OR jsonb_typeof("data") = 'object')`;
-        if (state.length === 0) return null;
-        const blocked = Number(state[0].blocked);
-        const tat = Math.max(Number(state[0].tat), blocked);
+            SELECT COALESCE("blockedUntil", 0) AS "blocked",
+                   COALESCE("nextCallMs", 0) AS "tat"
+            FROM "RateLimitState" WHERE "scopeKey" = ${key}`;
+        const blocked = Number(state[0]?.blocked ?? 0);
+        const tat = Math.max(Number(state[0]?.tat ?? 0), blocked);
         return {
             full: true,
             nextAtMs: Math.max(Number(now), blocked, tat - Number(tolerance)),
         };
     }
+
+    /**
+     * Delete rows whose times all passed an hour ago, at most once every ten
+     * minutes in each process. It never holds the caller: errors are ignored,
+     * the next prune tries again.
+     */
+    _maybePrune() {
+        const now = this.now();
+        if (now - this._prunedAt < PRUNE_INTERVAL_MS) return;
+        this._prunedAt = now;
+        Promise.resolve()
+            .then(() => this.prune(now))
+            .catch(() => {});
+    }
+
+    /** Delete expired rows, up to one batch. @returns {Promise<number>} */
+    async prune(nowMs = this.now()) {
+        return this.prisma.$executeRaw`
+            DELETE FROM "RateLimitState" WHERE "scopeKey" IN (
+                SELECT "scopeKey" FROM "RateLimitState"
+                WHERE "expiresAt" < ${BigInt(Math.floor(nowMs))}
+                LIMIT ${PRUNE_BATCH}
+            )`;
+    }
 }
 
-module.exports = { RateLimitStateRepositoryPostgres };
+module.exports = { RateLimitStateRepositoryPostgres, PRUNE_INTERVAL_MS };

@@ -1,5 +1,4 @@
 const { prisma } = require('../../database/prisma');
-const { entityDataFields, RATE_LIMIT_STATE_FIELD } = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
 /**
@@ -48,7 +47,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -72,7 +71,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -96,7 +95,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -124,7 +123,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -169,7 +168,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -193,7 +192,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -237,7 +236,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -281,14 +280,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
         if (externalId !== undefined) schemaUpdates.externalId = externalId;
 
         if (Object.keys(dynamicData).length > 0) {
-            // The pacer's state is never taken from the caller, and is
-            // written back as it was read (ADR-049 section 6, 2b).
-            const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
-            schemaUpdates.data = {
-                ...entityDataFields(existing.data),
-                ...entityDataFields(dynamicData),
-                ...(state !== undefined && { [RATE_LIMIT_STATE_FIELD]: state }),
-            };
+            schemaUpdates.data = { ...(existing.data || {}), ...dynamicData };
         }
 
         try {
@@ -305,7 +297,7 @@ class ModuleRepository extends ModuleRepositoryInterface {
                 name: entity.name,
                 externalId: entity.externalId,
                 moduleName: entity.moduleName,
-                ...entityDataFields(entity.data),
+                ...(entity.data || {}),
             };
         } catch (error) {
             if (error.code === 'P2025') {

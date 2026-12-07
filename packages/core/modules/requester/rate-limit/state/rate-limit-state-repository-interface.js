@@ -1,11 +1,11 @@
 /**
  * Port for the shared rate-limit state of one scope key (ADR-049 section 6,
- * pacing 2b). The state lives on the Entity row of the module that makes the
- * call, in `data.friggRateLimit[<scope key>]`: no table of its own and no
- * migration. Parallel workers (Lambda containers) that call for the same
- * entity share it.
+ * pacing 2b). The state lives in its own small table (collection),
+ * `RateLimitState`, with one row for each scope key. Every worker (Lambda
+ * container) that calls with the same scope key shares the row, whatever
+ * entity it calls for: two entities on one credential or API key share it.
  *
- * Each scope key holds:
+ * Each row holds:
  * - `blockedUntil` (epoch ms): no call on the key before this time. It only
  *   moves later.
  * - `nextSlotMs` (epoch ms): the next free retry slot. Each deferred message
@@ -16,19 +16,21 @@
  *   slot, so all workers together stay at the provider's rate. It is apart
  *   from `nextSlotMs`: retry slots can run 900 s ahead and must not hold live
  *   calls.
+ * - `expiresAt`: one hour after the latest time above. After it the row
+ *   holds nothing that changes a decision, and the store deletes it.
  *
- * Every method is one atomic database operation, safe under concurrent
- * callers: no read-then-write. A location without an entity, or an entity
- * that does not exist, has no shared state: `read` and `reserveSlot` return
- * null and `block` does nothing. The pacer treats every error as "no shared
- * state" and goes on (fail open).
+ * Every method is one atomic database operation (or, on MongoDB, a short
+ * sequence of atomic operations that each hand out at most one slot), safe
+ * under concurrent callers: no read-then-write. A key with no row has no
+ * block and free slots. The pacer treats every error as "no shared state"
+ * and goes on (fail open).
  *
- * @typedef {{ entityId?: string|number, scopeKey: string }} RateLimitLocation
+ * @typedef {{ scopeKey: string }} RateLimitLocation
  */
 class RateLimitStateRepositoryInterface {
     /**
      * @param {RateLimitLocation} location
-     * @returns {Promise<{ blockedUntil: Date|null }|null>}
+     * @returns {Promise<{ blockedUntil: Date|null }>}
      */
     async read(/* location */) {
         throw new Error('read must be implemented by subclass');
@@ -51,7 +53,7 @@ class RateLimitStateRepositoryInterface {
      * never runs further ahead than the caller can wait.
      * @param {RateLimitLocation} location
      * @param {{ notBefore: Date, notAfter?: Date, intervalMs: number }} options
-     * @returns {Promise<Date|null|typeof SLOTS_FULL>} the start of the slot
+     * @returns {Promise<Date|typeof SLOTS_FULL>} the start of the slot
      */
     async reserveSlot(/* location, { notBefore, intervalMs } */) {
         throw new Error('reserveSlot must be implemented by subclass');
@@ -64,12 +66,11 @@ class RateLimitStateRepositoryInterface {
      * `slot <= nowMs + horizonMs`, `nextCallMs = max(tat, nowMs) + intervalMs`
      * and the result is `{ slotMs }`. Otherwise nothing changes and the
      * result is `{ full: true, nextAtMs: slot }`: the caller does not call.
-     * Two callers never get the same slot. A location without state gives
-     * null.
+     * Two callers never get the same slot.
      * @param {RateLimitLocation} location
      * @param {{ nowMs: number, intervalMs: number, toleranceMs?: number,
      *   horizonMs: number }} options
-     * @returns {Promise<{ slotMs: number }|{ full: true, nextAtMs: number }|null>}
+     * @returns {Promise<{ slotMs: number }|{ full: true, nextAtMs: number }>}
      */
     async reserveCallSlot(/* location, options */) {
         throw new Error('reserveCallSlot must be implemented by subclass');
@@ -78,7 +79,7 @@ class RateLimitStateRepositoryInterface {
 
 /**
  * The call slot of a GCRA state, in plain numbers. Shared by the stores that
- * compute it in the process (memory, MongoDB compare-and-set).
+ * compute it in the process (memory, MongoDB).
  * @returns {{ slotMs: number, nextCallMs: number, fits: boolean }}
  */
 function computeCallSlot(
@@ -100,25 +101,26 @@ function callStepMs(intervalMs) {
     return Math.max(1, Math.ceil(intervalMs));
 }
 
+/** Whole milliseconds, at least 1, so retry slots stay apart. */
+function slotStepMs(intervalMs) {
+    return Math.max(1, Math.ceil(intervalMs));
+}
+
 /** reserveSlot result: every slot up to `notAfter` is taken. */
 const SLOTS_FULL = Symbol.for('@friggframework/core.rate-limit-slots-full');
 
-/** The JSON field in Entity.data that holds the state. */
-const STATE_FIELD = 'friggRateLimit';
+/** The table (collection) that holds the state. */
+const STATE_TABLE = 'RateLimitState';
 
-/**
- * The scope key as a JSON member name that MongoDB accepts in a dotted path:
- * no '.', and no leading '$'.
- */
-function stateMemberName(scopeKey) {
-    return String(scopeKey).replace(/[.$]/g, '_');
-}
+/** A row expires this long after the latest time it holds. */
+const STATE_RETENTION_MS = 60 * 60 * 1000;
 
 module.exports = {
     RateLimitStateRepositoryInterface,
     callStepMs,
     computeCallSlot,
+    slotStepMs,
     SLOTS_FULL,
-    STATE_FIELD,
-    stateMemberName,
+    STATE_RETENTION_MS,
+    STATE_TABLE,
 };

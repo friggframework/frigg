@@ -616,11 +616,6 @@ class Requester extends Delegate {
         return computeScopeKey(policy, this);
     }
 
-    // Shared state (`shared: true`) lives on the Entity row of the module.
-    _pacingEntityId() {
-        return this.delegate?.entity?.id ?? undefined;
-    }
-
     async _paceRequest(encodedUrl, options, hinted) {
         // A token request must not wait for the key, or defer: a refused
         // token call fails the refresh or the grant, and the credential is
@@ -642,10 +637,8 @@ class Requester extends Delegate {
             remainingMs: remainingInvocationMs(),
             waitedMs: hinted.waitedMs,
         });
-        const entityId = this._pacingEntityId();
         const gate = await pacer.acquire({
             scopeKey,
-            entityId,
             policy,
             budgetMs,
         });
@@ -670,7 +663,6 @@ class Requester extends Delegate {
                             },
                             pacer,
                             scopeKey,
-                            entityId,
                             policy,
                             encodedUrl,
                             options,
@@ -688,7 +680,6 @@ class Requester extends Delegate {
             gate,
             pacer,
             scopeKey,
-            entityId,
             policy,
             encodedUrl,
             options,
@@ -697,19 +688,10 @@ class Requester extends Delegate {
 
     // The call is not sent: throw a preempted RateLimitError, so the queue
     // worker defers the message (free, see queue-deferral.js).
-    async _deferPaced({
-        gate,
-        pacer,
-        scopeKey,
-        entityId,
-        policy,
-        encodedUrl,
-        options,
-    }) {
+    async _deferPaced({ gate, pacer, scopeKey, policy, encodedUrl, options }) {
         const now = Date.now();
         const retryAt = await pacer.reserveRetry({
             scopeKey,
-            entityId,
             policy,
             notBefore: new Date(now + gate.waitMs),
             waitMs: gate.waitMs,
@@ -759,7 +741,6 @@ class Requester extends Delegate {
         if (!scopeKey || !response?.headers) return;
         await getRateLimitPacer().observe({
             scopeKey,
-            entityId: this._pacingEntityId(),
             policy: this._rateLimitPolicy,
             headers: response.headers,
             status: response.status,
@@ -772,7 +753,6 @@ class Requester extends Delegate {
         if (!scopeKey || !Number.isFinite(untilMs)) return;
         await getRateLimitPacer().block({
             scopeKey,
-            entityId: this._pacingEntityId(),
             policy: this._rateLimitPolicy,
             until: new Date(untilMs),
         });
@@ -785,7 +765,6 @@ class Requester extends Delegate {
         const now = Date.now();
         const retryAt = await getRateLimitPacer().reserveRetry({
             scopeKey,
-            entityId: this._pacingEntityId(),
             policy: this._rateLimitPolicy,
             notBefore: new Date(now + waitMs),
             waitMs,

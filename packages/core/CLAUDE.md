@@ -956,7 +956,8 @@ Use test doubles from `@friggframework/test` package for consistent mocking.
 - `FRIGG_RATE_LIMIT_MAX_SLOT_HORIZON_MS` - Furthest ahead in ms a shared call slot may be taken; a later slot defers the call without sending it (default 5 s)
 - `FRIGG_RATE_LIMIT_MAX_BLOCK_MS` - Longest block of a scope key in ms (default 15 min)
 - `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` - How long in ms a worker keeps the shared block it read (default 1 s)
-- `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` - Longest wait in ms for the shared rate-limit store before pacing goes on in process at a reduced rate (default 1 s)
+- `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` - Longest wait in ms for the shared rate-limit store before pacing goes on in process at a reduced rate (default 1 s). A failure pauses the store for that scope key for 5 s
+- `FRIGG_RATE_LIMIT_SCOPE_SECRET` - App secret for the HMAC in `hashRateLimitScope` (falls back to `AES_KEY`, then to a plain SHA-256). The shared pacing state (`rateLimit.shared: true`) lives in the `RateLimitState` table, one row per scope key
 
 ## Version Information
 

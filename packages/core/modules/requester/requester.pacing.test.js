@@ -211,7 +211,6 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         });
         await other.block({
             scopeKey: 'acme:credential:c1',
-            entityId: 'e1',
             policy: { shared: true },
             until: new Date(Date.now() + 60_000),
         });
@@ -489,7 +488,6 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         });
         await other.acquire({
             scopeKey: 'acme:credential:c1',
-            entityId: 'e1',
             policy: Shared.rateLimit,
             budgetMs: 5_000,
         });

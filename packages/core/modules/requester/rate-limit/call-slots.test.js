@@ -40,7 +40,7 @@ const perSecond = (limit, extra = {}) => ({
 });
 
 const acquire = (pacer, policy, budgetMs = BUDGET) =>
-    pacer.acquire({ scopeKey: KEY, entityId: 'e1', policy, budgetMs });
+    pacer.acquire({ scopeKey: KEY, policy, budgetMs });
 
 describe('computeCallSlot (GCRA)', () => {
     const options = { nowMs: 1_000, intervalMs: 100, horizonMs: 500 };
@@ -138,7 +138,6 @@ describe('RateLimitPacer shared call slots', () => {
         const policy = perSecond(10);
         await a.block({
             scopeKey: KEY,
-            entityId: 'e1',
             policy,
             until: new Date(now() + 1_000),
         });
@@ -179,7 +178,6 @@ describe('RateLimitPacer shared call slots', () => {
         const policy = { shared: true };
         await pacer.observe({
             scopeKey: KEY,
-            entityId: 'e1',
             policy,
             status: 200,
             headers: new Map([['ratelimit-policy', '"s"; q=4; w=1']]),
@@ -221,7 +219,7 @@ describe('RateLimitPacer shared call slots', () => {
         expect(pacer.logger.warn).not.toHaveBeenCalled();
     });
 
-    it('needs an entity for shared call slots', async () => {
+    it('takes shared call slots without an entity', async () => {
         const now = clock();
         const store = new RateLimitStateRepositoryMemory();
         jest.spyOn(store, 'reserveCallSlot');
@@ -231,6 +229,9 @@ describe('RateLimitPacer shared call slots', () => {
             policy: perSecond(10),
             budgetMs: 0,
         });
-        expect(store.reserveCallSlot).not.toHaveBeenCalled();
+        expect(store.reserveCallSlot).toHaveBeenCalledWith(
+            { scopeKey: KEY },
+            expect.objectContaining({ intervalMs: 100 })
+        );
     });
 });

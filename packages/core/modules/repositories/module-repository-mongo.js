@@ -1,10 +1,4 @@
 const { prisma } = require('../../database/prisma');
-const {
-    canMergeEntityDataRaw,
-    dataUpdatePaths,
-    entityDataFields,
-    RATE_LIMIT_STATE_FIELD,
-} = require('./entity-data');
 const { ModuleRepositoryInterface } = require('./module-repository-interface');
 
 /**
@@ -108,7 +102,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -134,7 +128,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -160,7 +154,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -190,7 +184,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -236,7 +230,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -264,7 +258,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: e.name,
             externalId: e.externalId,
             moduleName: e.moduleName,
-            ...entityDataFields(e.data),
+            ...(e.data || {}),
         }));
     }
 
@@ -293,7 +287,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name,
             moduleName,
             externalId,
-            data: entityDataFields(dynamicData),
+            data: dynamicData,
         };
 
         const entity = await this.prisma.entity.create({
@@ -309,7 +303,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
             name: entity.name,
             externalId: entity.externalId,
             moduleName: entity.moduleName,
-            ...entityDataFields(entity.data),
+            ...(entity.data || {}),
         };
     }
 
@@ -352,46 +346,8 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
         if (moduleName !== undefined) schemaUpdates.moduleName = moduleName;
         if (externalId !== undefined) schemaUpdates.externalId = externalId;
 
-        // A shallow merge with one `$set` path for each field (an undefined
-        // value `$unset`s its key): the rate-limit state that the pacer
-        // writes in the same document is never written back. A key that cannot be a path segment, or an app that encrypts
-        // an Entity field (a raw command skips encryption), falls back to a
-        // whole `data` write through the Prisma model, which keeps the state
-        // as it was read.
-        const fields = entityDataFields(dynamicData);
-        if (Object.keys(fields).length > 0) {
-            const paths =
-                existing.data &&
-                typeof existing.data === 'object' &&
-                canMergeEntityDataRaw()
-                    ? dataUpdatePaths(fields)
-                    : null;
-            if (paths) {
-                const result = await this.prisma.$runCommandRaw({
-                    update: 'Entity',
-                    updates: [
-                        { q: { _id: { $oid: entityId } }, u: paths },
-                    ],
-                });
-                const writeError =
-                    result?.writeErrors?.[0] || result?.writeConcernError;
-                if (writeError || (result && result.ok !== undefined && !result.ok)) {
-                    throw new Error(
-                        `Entity data update failed: ${
-                            writeError?.errmsg || 'command not acknowledged'
-                        }`
-                    );
-                }
-            } else {
-                const state = existing.data?.[RATE_LIMIT_STATE_FIELD];
-                schemaUpdates.data = {
-                    ...entityDataFields(existing.data),
-                    ...fields,
-                    ...(state !== undefined && {
-                        [RATE_LIMIT_STATE_FIELD]: state,
-                    }),
-                };
-            }
+        if (Object.keys(dynamicData).length > 0) {
+            schemaUpdates.data = { ...(existing.data || {}), ...dynamicData };
         }
 
         try {
@@ -409,7 +365,7 @@ class ModuleRepositoryMongo extends ModuleRepositoryInterface {
                 name: entity.name,
                 externalId: entity.externalId,
                 moduleName: entity.moduleName,
-                ...entityDataFields(entity.data),
+                ...(entity.data || {}),
             };
         } catch (error) {
             if (error.code === 'P2025') {
