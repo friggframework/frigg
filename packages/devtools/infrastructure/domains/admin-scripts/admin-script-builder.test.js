@@ -44,6 +44,12 @@ describe('AdminScriptBuilder', () => {
             expect(adminScriptBuilder.shouldExecute(appDefinition)).toBe(true);
         });
 
+        it('should return true when only the built-in scripts are enabled', () => {
+            expect(
+                adminScriptBuilder.shouldExecute({ admin: { includeBuiltinScripts: true } })
+            ).toBe(true);
+        });
+
         it('should return false when adminScripts is not an array', () => {
             const appDefinition = {
                 adminScripts: { name: 'test' },
@@ -740,6 +746,27 @@ describe('AdminScriptBuilder', () => {
 
             expect(result.resources.ReportQueue).toBeDefined();
             expect(result.functions.reportExecutor).toBeDefined();
+        });
+
+        it('creates the script queue, executor and routes when only the built-in scripts are enabled', async () => {
+            const result = await adminScriptBuilder.build(
+                { admin: { includeBuiltinScripts: true } },
+                {}
+            );
+
+            expect(result.resources.AdminScriptQueue).toBeDefined();
+            expect(result.functions.adminScriptExecutor).toBeDefined();
+            expect(result.functions.adminScriptRouter).toBeDefined();
+        });
+
+        it('provisions scheduling for the built-in scripts', async () => {
+            const result = await adminScriptBuilder.build(
+                { admin: { includeBuiltinScripts: true, enableScheduling: true } },
+                {}
+            );
+
+            expect(result.resources.AdminScriptQueue).toBeDefined();
+            expect(JSON.stringify(result.resources)).toMatch(/Schedule/);
         });
 
         it('does NOT create ReportQueue or reportExecutor when only adminScripts are present', async () => {

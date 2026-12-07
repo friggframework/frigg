@@ -145,6 +145,11 @@ function bootstrapAdminScripts() {
         } = loadAppDefinition();
 
         registerScripts(scriptFactory, adminScripts);
+        // After the app's scripts, so an app script with the same name wins.
+        if (admin.includeBuiltinScripts) {
+            const { BUILTIN_SCRIPTS } = require('../builtin-scripts');
+            registerScripts(scriptFactory, BUILTIN_SCRIPTS);
+        }
         registerReports(reportFactory, scriptFactory, reports);
 
         if (admin.includeBuiltinReports) {
