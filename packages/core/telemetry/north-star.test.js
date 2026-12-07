@@ -113,6 +113,35 @@ describe('createNorthStarDerivationSubscriber', () => {
         expect(emitted.find((m) => m.name === 'contacts_synced')).toBeDefined();
     });
 
+    it('does not derive from a call the pacer deferred (never sent)', () => {
+        const { telemetry, emitted } = harness({
+            byType: {
+                hubspot: {
+                    name: 'contacts_synced',
+                    deriveFrom: {
+                        apiRequest: { endpoint: '/contacts', method: 'POST' },
+                    },
+                },
+            },
+        });
+
+        telemetry.count(
+            'frigg.apimodule.requests',
+            1,
+            {
+                module: 'hubspotApi',
+                method: 'POST',
+                status: 'paced',
+                integration_type: 'hubspot',
+            },
+            { url: 'https://api.hubapi.com/crm/v3/objects/contacts' }
+        );
+
+        expect(
+            emitted.find((m) => m.name === 'contacts_synced')
+        ).toBeUndefined();
+    });
+
     it('does not loop on its own emission', () => {
         const { telemetry, emitted } = harness({
             byType: {

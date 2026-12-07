@@ -47,6 +47,8 @@ function matchesDeriveFrom(
         const rule = deriveFrom.apiRequest;
         return (
             name === 'frigg.apimodule.requests' &&
+            // A call the pacer deferred was never sent.
+            attributes.status !== 'paced' &&
             (!rule.method || attributes.method === rule.method) &&
             (!rule.endpoint ||
                 (typeof context.url === 'string' &&

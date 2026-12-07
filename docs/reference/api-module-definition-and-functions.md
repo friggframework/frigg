@@ -236,7 +236,7 @@ that the runtime does not read: only `static rateLimit` on the API class counts.
 | `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`, or a function of the module (see [A parser of the module](#a-parser-of-the-module)). Default: the three built-in parsers. A name that is not built in throws a `TypeError` when the API class is constructed. |
 | `resetDeltaUnit` | The unit of a delta in the reset headers: `'s'` (default) or `'ms'`. Set `'ms'` when the provider sends `X-RateLimit-Reset: 60000` for one minute. The size of a delta cannot show its unit (60000 s is also a real daily reset), so the parser cannot find it. Epoch values are not changed. Another value throws a `TypeError` when the API class is constructed. |
 | `classify` | Recognises a limit that is not a plain 429, or names its reason. See below. |
-| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots and, with `shared: true`, of shared call slots; its optional `burst` (default 1) is how many calls may go at once. `maxConcurrency` caps the queue worker: when the integration sets no `Definition.queueWorker.maximumConcurrency`, devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). That limit applies to the whole queue, for every tenant; set `Definition.queueWorker.maximumConcurrency` to another integer, or to `false` for no limit. |
+| `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots and, with `shared: true`, of shared call slots; its optional `burst` (default 1) is how many calls may go at once. `maxConcurrency` describes one provider key: it sets the reduced pacing rate when the shared store fails, and the build reports it. It does not limit the queue worker. To limit the whole queue, for every tenant, the integration sets `Definition.queueWorker.maximumConcurrency` (an integer from 2 to 1000, or `false`), which becomes the SQS event source's `maximumConcurrency`. |
 | `pacing` | `false` turns [pacing](#pacing) off for this module. Default: on. |
 | `shared` | `true` keeps the pacing state of each scope key in the app database, so parallel workers (Lambda containers) share it. Default: `false` (state in the process only). |
 | `sharedCalls` | With `shared: true`: `false` turns the [shared call slots](#pacing) off, `true` uses them also for a window longer than 60 s. Default: on for a window of at most 60 s. |
@@ -502,8 +502,12 @@ A paced module may also sleep out its first short hinted 429 within
 that already made calls is not replayed. A second hinted 429 defers as usual.
 
 `FRIGG_RATE_LIMIT_PACING=off` turns pacing off in the whole app, and
-`pacing: false` turns it off for one module. A token request inside an OAuth
-refresh is never paced, and its response headers do not block the key. The
+`pacing: false` turns it off for one module. A token request is never paced:
+a request inside an OAuth refresh, and any call to the module's token endpoint
+(`_isTokenRequest(url)`; for an `OAuth2Requester`, `tokenUri`), for example a
+code exchange or a client-credentials or password grant. Its response headers
+and its 429 do not block the key. A refused token call would otherwise mark the
+credential invalid although nothing was sent. The
 package exports `RateLimitPacer`, `getRateLimitPacer()` and
 `setRateLimitPacer(pacer)`, for example to give the pacer another store.
 

@@ -86,6 +86,8 @@ declare module "@friggframework/core" {
       receiveCount?: number;
       deferrals: number;
       deferredMs: number;
+      /** Deferrals by the pacer (no call sent); they do not count in `deferrals`. */
+      pacedDeferrals: number;
     };
   };
 
