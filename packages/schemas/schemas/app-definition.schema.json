@@ -1018,6 +1018,11 @@
           "description": "Register Frigg's built-in reports",
           "default": false
         },
+        "includeBuiltinScripts": {
+          "type": "boolean",
+          "description": "Register Frigg's built-in admin scripts (refresh-oauth-tokens)",
+          "default": false
+        },
         "enableScheduling": {
           "type": "boolean",
           "description": "Provision scheduling for admin scripts"

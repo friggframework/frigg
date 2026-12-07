@@ -117,6 +117,10 @@ declare module "@friggframework/module-plugin" {
     _put(options: RequestOptions): Promise<any>;
     _delete(options: RequestOptions): Promise<any>;
     refreshAuth(): Promise<any>;
+    /** Refreshes now through the shared refresh that the 401 retry uses. */
+    refreshAuthNow(): Promise<boolean>;
+    /** True when a scheduled refresher may refresh ahead of expiry. False by default. */
+    isProactiveRefreshEnabled(): boolean;
     _adoptNewerCredential(): Promise<boolean>;
   }
 
@@ -203,8 +207,16 @@ declare module "@friggframework/module-plugin" {
     scope: string;
     state: any;
     username: string;
+    /** Refresh before a request when the token expires within this many ms. 0 is off. */
+    refreshBeforeExpiryMs: number;
+    static refreshBeforeExpiryMs?: number;
 
     constructor(params: OAuth2RequesterConstructor);
+
+    /** True when opted in, a refresh token is held, and the grant is not client_credentials. */
+    isProactiveRefreshEnabled(): boolean;
+    /** Refreshes now through the shared refresh that the 401 retry uses. */
+    refreshAuthNow(): Promise<boolean>;
 
     addAuthHeaders(headers: object): Promise<object>;
     getAuthorizationUri(): string;
@@ -276,6 +288,7 @@ declare module "@friggframework/module-plugin" {
     username?: string;
     password?: string;
     state?: any;
+    refreshBeforeExpiryMs?: number;
   };
 
   export const ModuleConstants: {
