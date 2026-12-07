@@ -357,7 +357,7 @@ class Requester extends Delegate {
 
             const { status } = response;
 
-            await this._observeRateLimit(response);
+            await this._observeRateLimit(response, encodedUrl);
 
             const throttle = await this._detectThrottle(
                 response,
@@ -393,7 +393,7 @@ class Requester extends Delegate {
                 clearRequestTimer();
                 const delay = this.backOff[attempt] * 1000;
                 if (throttle?.throttled) {
-                    await this._blockScope(Date.now() + delay);
+                    await this._blockScope(Date.now() + delay, encodedUrl);
                 }
                 await new Promise((resolve) => setTimeout(resolve, delay));
                 return this._rawRequest(url, options, attempt + 1, hinted);
@@ -568,7 +568,8 @@ class Requester extends Delegate {
                     Math.max(
                         scopeBlockMs(hint, this._rateLimitPolicy),
                         MIN_SCOPE_BLOCK_MS
-                    )
+                    ),
+                encodedUrl
             );
         }
         if (fits) {
@@ -621,9 +622,10 @@ class Requester extends Delegate {
     }
 
     async _paceRequest(encodedUrl, options, hinted) {
-        // A token request inside a refresh must not wait for the key, or
-        // defer: the refresh would fail and the credential would be lost.
-        if (this._isInsideRefreshFlow()) return;
+        // A token request must not wait for the key, or defer: a refused
+        // token call fails the refresh or the grant, and the credential is
+        // marked invalid although nothing was sent.
+        if (this._isExemptFromPacing(encodedUrl)) return;
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey) return;
 
@@ -749,10 +751,10 @@ class Requester extends Delegate {
         }
     }
 
-    async _observeRateLimit(response) {
+    async _observeRateLimit(response, url) {
         // A token endpoint can count on its own limit: its headers must not
         // block the API key.
-        if (this._isInsideRefreshFlow()) return;
+        if (this._isExemptFromPacing(url)) return;
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey || !response?.headers) return;
         await getRateLimitPacer().observe({
@@ -764,8 +766,8 @@ class Requester extends Delegate {
         });
     }
 
-    async _blockScope(untilMs) {
-        if (this._isInsideRefreshFlow()) return;
+    async _blockScope(untilMs, url) {
+        if (this._isExemptFromPacing(url)) return;
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey || !Number.isFinite(untilMs)) return;
         await getRateLimitPacer().block({
@@ -1151,6 +1153,17 @@ class Requester extends Delegate {
      */
     _isTokenRequest(_url) {
         return false;
+    }
+
+    /**
+     * True for a request that pacing must not touch: any request of this
+     * instance's own refresh, and any call to its token endpoint (a refresh,
+     * a code exchange, a client-credentials or password grant). The token
+     * endpoint often has its own limit, and a refused token call would mark
+     * the credential invalid.
+     */
+    _isExemptFromPacing(url) {
+        return this._isInsideRefreshFlow() || this._isTokenRequest(url);
     }
 
     /** True while this instance runs its own refresh. */

@@ -295,6 +295,69 @@ describe('Requester pacing (ADR-049 section 6)', () => {
 
         expect(fetch).toHaveBeenCalledTimes(2);
     });
+    describe('a direct call to the token endpoint', () => {
+        const tokenUrl = 'https://api.example.com/oauth/token';
+        class TokenApi extends IetfApi {
+            _isTokenRequest(u) {
+                return typeof u === 'string' && u.split('?')[0] === tokenUrl;
+            }
+        }
+
+        it('is sent while the key is blocked', async () => {
+            const fetch = jest
+                .fn()
+                .mockResolvedValue(response(200, ietfHeaders(0)));
+            process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+            const requester = make(fetch, TokenApi);
+            await inQueueWorker(() => requester._get({ url }));
+
+            // A client-credentials or password grant outside a refresh.
+            await inQueueWorker(() =>
+                requester._post({ url: tokenUrl, body: {} })
+            );
+
+            expect(fetch).toHaveBeenCalledTimes(2);
+            // The API call is still deferred.
+            const error = await inQueueWorker(() =>
+                requester._get({ url })
+            ).catch((e) => e);
+            expect(error.preempted).toBe(true);
+        });
+
+        it('does not block the key with its headers', async () => {
+            const fetch = jest
+                .fn()
+                .mockResolvedValueOnce(response(200, ietfHeaders(0)))
+                .mockResolvedValue(response(200));
+            process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+            const requester = make(fetch, TokenApi);
+            await inQueueWorker(() =>
+                requester._post({ url: `${tokenUrl}?grant=1`, body: {} })
+            );
+
+            await inQueueWorker(() => requester._get({ url }));
+
+            expect(fetch).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not block the key with its 429', async () => {
+            const fetch = jest
+                .fn()
+                .mockResolvedValueOnce(response(429, { 'retry-after': '30' }))
+                .mockResolvedValue(response(200));
+            const requester = make(fetch, TokenApi);
+            await inQueueWorker(() =>
+                requester._post({ url: tokenUrl, body: {} })
+            ).catch(() => {});
+
+            const gate = await pacer.acquire({
+                scopeKey: 'acme:credential:c1',
+                policy: TokenApi.rateLimit,
+            });
+            expect(gate.granted).toBe(true);
+        });
+    });
+
     it("blocks the key for the provider's wait, not for minRetryAfterMs", async () => {
         class SlowRetryApi extends IetfApi {
             static rateLimit = {
