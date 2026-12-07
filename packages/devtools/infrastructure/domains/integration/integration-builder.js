@@ -34,7 +34,6 @@ const {
 } = require('../shared/utilities/nested-node-modules');
 const { queueArnFromUrl } = require('../shared/utilities/sqs-queue-arn');
 const {
-    declaredMaxConcurrency,
     queueWorkerConcurrencySource,
     queueWorkerMaximumConcurrency,
 } = require('./queue-worker-concurrency');
@@ -442,8 +441,9 @@ class IntegrationBuilder extends InfrastructureBuilder {
         // Create Queue Worker function
         const queueWorkerName = `${integrationName}QueueWorker`;
         const queueWorkerReservedConcurrency = 20;
-        // ADR-049 section 6, 2a: the integration's queueWorker setting, else
-        // the modules' maxConcurrency, caps the whole queue worker.
+        // ADR-049 section 6, 2a: only the integration's queueWorker setting
+        // caps the whole queue worker. A module's maxConcurrency describes one
+        // provider key and is reported, not applied.
         const maximumConcurrency = queueWorkerMaximumConcurrency(
             integration,
             queueWorkerReservedConcurrency
@@ -485,11 +485,15 @@ class IntegrationBuilder extends InfrastructureBuilder {
         }
         if (maximumConcurrency !== undefined) {
             console.log(
-                `      ✓ Queue worker maximumConcurrency ${maximumConcurrency} for the whole queue (${
-                    concurrencySource.source === 'integration'
-                        ? 'Definition.queueWorker.maximumConcurrency'
-                        : `smallest module maxConcurrency ${declaredMaxConcurrency(integration)}; set Definition.queueWorker.maximumConcurrency to change or false to turn off`
-                })`
+                `      ✓ Queue worker maximumConcurrency ${maximumConcurrency} for the whole queue (Definition.queueWorker.maximumConcurrency)`
+            );
+        }
+        if (
+            concurrencySource.source === 'none' &&
+            concurrencySource.advised !== undefined
+        ) {
+            console.log(
+                `      ⚠ A module declares maxConcurrency ${concurrencySource.advised} for one provider key. The queue worker has no maximumConcurrency: set Definition.queueWorker.maximumConcurrency to limit the whole queue, for every tenant`
             );
         }
     }

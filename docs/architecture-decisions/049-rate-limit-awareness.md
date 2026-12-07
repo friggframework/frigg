@@ -468,13 +468,14 @@ newest 50 items. The stored messages append, and `testAuth` and
   end of a block each add a random part of it (up to 1 s, inside their
   budget), so many processes do not all call at
   the reset. Devtools sets the SQS event source's `maximumConcurrency` of
-  the queue worker. `maximumConcurrency` limits the whole queue, for every
-  tenant, while `maxConcurrency` describes one key, so the integration
-  decides: `Definition.queueWorker.maximumConcurrency` sets it (an
-  integer) or turns it off (`false`). With no setting, devtools uses the
-  smallest `maxConcurrency` of the integration's modules and says so in the
-  build output (at least 2, the AWS minimum; not set when it is not below
-  the reserved concurrency of 20). Unlike a lower reserved concurrency,
+  the queue worker only when the integration asks for it. `maximumConcurrency`
+  limits the whole queue, for every tenant, while `maxConcurrency` describes
+  one key, so only `Definition.queueWorker.maximumConcurrency` sets it (an
+  integer from 2 to 1000; `false` or no setting sets none; not set when it is
+  not below the reserved concurrency of 20). A module's `maxConcurrency` is
+  reported in the build output, not applied: an earlier draft applied it with
+  no opt-in, which would have cut the throughput of every tenant on the next
+  deploy, and shared call slots (item 11) already pace each key. Unlike a lower reserved concurrency,
   `maximumConcurrency` leaves extra messages in the queue and does not
   spend their receives.
 - 2b: the state lives on the entity, as planned (question 14), in

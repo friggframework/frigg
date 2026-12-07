@@ -393,7 +393,7 @@ describe('IntegrationBuilder', () => {
             expect(result.functions.testQueueWorker.reservedConcurrency).toBe(20);
         });
 
-        describe('maximumConcurrency from the modules (ADR-049 section 6, 2a)', () => {
+        describe('queue worker maximumConcurrency (ADR-049 section 6, 2a)', () => {
             const withModules = (...limits) => ({
                 integrations: [
                     {
@@ -421,18 +421,20 @@ describe('IntegrationBuilder', () => {
             const sqsOf = (result) =>
                 result.functions.testQueueWorker.events[0].sqs;
 
-            it('sets the smallest maxConcurrency of the modules', async () => {
+            it('sets no limit from the modules: maxConcurrency describes one key', async () => {
+                const log = jest.spyOn(console, 'log').mockImplementation(() => {});
                 const result = await integrationBuilder.build(
                     withModules(10, 5, undefined),
                     {}
                 );
-                expect(sqsOf(result).maximumConcurrency).toBe(5);
+                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
                 expect(result.functions.testQueueWorker.reservedConcurrency).toBe(20);
-            });
-
-            it('raises a value under 2 to the SQS minimum of 2', async () => {
-                const result = await integrationBuilder.build(withModules(1), {});
-                expect(sqsOf(result).maximumConcurrency).toBe(2);
+                expect(
+                    log.mock.calls.some(([line]) =>
+                        String(line).includes('declares maxConcurrency 5')
+                    )
+                ).toBe(true);
+                log.mockRestore();
             });
 
             it('sets nothing when no module declares maxConcurrency', async () => {
@@ -440,11 +442,6 @@ describe('IntegrationBuilder', () => {
                     withModules(undefined),
                     {}
                 );
-                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
-            });
-
-            it('sets nothing when the value is not below the reserved concurrency', async () => {
-                const result = await integrationBuilder.build(withModules(50), {});
                 expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
             });
 
@@ -456,7 +453,7 @@ describe('IntegrationBuilder', () => {
                 return app;
             };
 
-            it('uses Definition.queueWorker.maximumConcurrency over the modules', async () => {
+            it('uses Definition.queueWorker.maximumConcurrency, whatever the modules declare', async () => {
                 const result = await integrationBuilder.build(
                     withSetting(8, 3),
                     {}
@@ -464,10 +461,21 @@ describe('IntegrationBuilder', () => {
                 expect(sqsOf(result).maximumConcurrency).toBe(8);
             });
 
-            it('refuses a Definition.queueWorker.maximumConcurrency that is not an integer or false', async () => {
-                await expect(
-                    integrationBuilder.build(withSetting('8', 3), {})
-                ).rejects.toThrow('must be an integer from 2 to 1000, or false');
+            it.each(['8', 1, 0, 1001, 2.5])(
+                'refuses a Definition.queueWorker.maximumConcurrency of %p',
+                async (setting) => {
+                    await expect(
+                        integrationBuilder.build(withSetting(setting, 3), {})
+                    ).rejects.toThrow('must be an integer from 2 to 1000, or false');
+                }
+            );
+
+            it('sets nothing when the setting is not below the reserved concurrency', async () => {
+                const result = await integrationBuilder.build(
+                    withSetting(1000),
+                    {}
+                );
+                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
             });
 
             it('sets nothing when Definition.queueWorker.maximumConcurrency is false', async () => {

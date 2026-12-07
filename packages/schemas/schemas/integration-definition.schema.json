@@ -318,7 +318,7 @@
       "description": "Deployment settings of the integration's queue worker",
       "properties": {
         "maximumConcurrency": {
-          "description": "The most queue worker instances that run at once for this integration (the SQS event source maximumConcurrency, 2 to 1000). It limits the whole queue, for every tenant. Leave it out to use the smallest maxConcurrency of the modules' static rateLimit; false sets no limit",
+          "description": "The most queue worker instances that run at once for this integration (the SQS event source maximumConcurrency, 2 to 1000). It limits the whole queue, for every tenant. Leave it out, or set false, for no limit; a module's maxConcurrency describes one provider key and is not applied",
           "oneOf": [
             { "type": "integer", "minimum": 2, "maximum": 1000 },
             { "const": false }

@@ -1,22 +1,22 @@
 /**
- * ADR-049 section 6, pacing 2a: the queue worker's maximum concurrency comes
- * from the `maxConcurrency` that the integration's API modules declare in
- * `static rateLimit`. The module only describes the provider; devtools
- * decides the deployment.
+ * ADR-049 section 6, pacing 2a: the queue worker's maximum concurrency.
  *
  * `maximumConcurrency` limits the whole queue of the integration, for every
- * tenant, while `maxConcurrency` describes one key of the provider. So the
- * integration decides it: `Definition.queueWorker.maximumConcurrency` sets
- * it (an integer), or turns it off (`false`). When the integration sets
- * nothing, the value is the smallest `maxConcurrency` of its modules.
- * It becomes the SQS event source's `maximumConcurrency`, which AWS bounds to
- * 2..1000, and never more than the worker's reserved concurrency. An SQS
- * event source that hits `maximumConcurrency` leaves the messages in the
- * queue: unlike a lower reserved concurrency, it does not throttle them and
- * does not spend their receives.
+ * tenant, while a module's `maxConcurrency` (in `static rateLimit`)
+ * describes one key of the provider. So only the integration sets it:
+ * `Definition.queueWorker.maximumConcurrency` is an integer from 2 to 1000
+ * (the AWS bounds of the SQS event source's `maximumConcurrency`), or
+ * `false`. With no setting, devtools sets no limit, and the build only says
+ * which value the modules declare. Shared call slots pace each key, so the
+ * queue needs no limit to keep a key's rate. The value is never more than
+ * the worker's reserved concurrency. An SQS event source that hits
+ * `maximumConcurrency` leaves the messages in the queue: unlike a lower
+ * reserved concurrency, it does not throttle them and does not spend their
+ * receives.
  */
 
 const SQS_MIN_MAXIMUM_CONCURRENCY = 2;
+const SQS_MAX_MAXIMUM_CONCURRENCY = 1000;
 
 function moduleApiClasses(integration) {
     const modules = integration?.Definition?.modules ?? {};
@@ -44,40 +44,44 @@ function declaredMaxConcurrency(integration) {
 }
 
 /**
- * Where the value comes from: the integration's own setting, or its modules.
- * Throws for a setting that is neither a positive integer nor `false`.
- * @returns {{ value: number|undefined, source: 'integration'|'modules'|'off'|'none' }}
+ * Where the value comes from. `value` is set only by the integration's own
+ * setting; `advised` is the smallest `maxConcurrency` of the modules, which
+ * the build reports and does not apply.
+ * Throws for a setting that is neither an integer from 2 to 1000 nor `false`.
+ * @returns {{ value: number|undefined, advised: number|undefined, source: 'integration'|'off'|'none' }}
  */
 function queueWorkerConcurrencySource(integration) {
     const setting = integration?.Definition?.queueWorker?.maximumConcurrency;
-    if (setting === false) return { value: undefined, source: 'off' };
-    if (Number.isInteger(setting) && setting > 0) {
-        return { value: setting, source: 'integration' };
+    const advised = declaredMaxConcurrency(integration);
+    if (setting === false) return { value: undefined, advised, source: 'off' };
+    if (setting === undefined) {
+        return { value: undefined, advised, source: 'none' };
     }
-    if (setting !== undefined) {
-        throw new Error(
-            `Definition.queueWorker.maximumConcurrency of integration "${integration?.Definition?.name}" must be an integer from 2 to 1000, or false`
-        );
+    if (
+        Number.isInteger(setting) &&
+        setting >= SQS_MIN_MAXIMUM_CONCURRENCY &&
+        setting <= SQS_MAX_MAXIMUM_CONCURRENCY
+    ) {
+        return { value: setting, advised, source: 'integration' };
     }
-    const declared = declaredMaxConcurrency(integration);
-    return declared === undefined
-        ? { value: undefined, source: 'none' }
-        : { value: declared, source: 'modules' };
+    throw new Error(
+        `Definition.queueWorker.maximumConcurrency of integration "${integration?.Definition?.name}" must be an integer from 2 to 1000, or false`
+    );
 }
 
 /**
  * @returns {number|undefined} the SQS `maximumConcurrency` for the queue
- *   worker, or undefined when it is off, nothing declares a value, or the
- *   value is not below the reserved concurrency.
+ *   worker, or undefined when the integration sets none, turns it off, or
+ *   sets a value that is not below the reserved concurrency.
  */
 function queueWorkerMaximumConcurrency(integration, reservedConcurrency) {
-    const declared = queueWorkerConcurrencySource(integration).value;
-    if (declared === undefined) return undefined;
-    const value = Math.max(declared, SQS_MIN_MAXIMUM_CONCURRENCY);
+    const { value } = queueWorkerConcurrencySource(integration);
+    if (value === undefined) return undefined;
     return value < reservedConcurrency ? value : undefined;
 }
 
 module.exports = {
+    SQS_MAX_MAXIMUM_CONCURRENCY,
     SQS_MIN_MAXIMUM_CONCURRENCY,
     declaredMaxConcurrency,
     queueWorkerConcurrencySource,
