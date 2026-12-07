@@ -1,6 +1,7 @@
 const {
     BUILT_IN_PARSERS,
     definedOnly,
+    runParser,
     hintFromRetryAt,
     hintFromWait,
 } = require('./parsers');
@@ -36,6 +37,7 @@ function isPlainObject(value) {
 function readParsers(raw, owner) {
     if (!Array.isArray(raw.parsers)) return [...DEFAULT_PARSERS];
     for (const name of raw.parsers) {
+        if (typeof name === 'function') continue;
         if (!Object.hasOwn(BUILT_IN_PARSERS, name)) {
             throw new TypeError(
                 `${owner}.rateLimit.parsers: unknown parser "${String(
@@ -201,8 +203,8 @@ function runClassify(policy, signal, now, onClassifyError) {
 }
 
 function parsedHint(policy, headers, now) {
-    for (const name of policy?.parsers ?? DEFAULT_PARSERS) {
-        const hint = BUILT_IN_PARSERS[name](headers, {
+    for (const parser of policy?.parsers ?? DEFAULT_PARSERS) {
+        const hint = runParser(parser, headers, {
             now,
             resetDeltaUnit: policy?.resetDeltaUnit,
         });

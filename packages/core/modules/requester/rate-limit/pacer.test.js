@@ -235,6 +235,63 @@ describe('RateLimitPacer', () => {
             });
         });
 
+        describe('a function parser', () => {
+            const vendorHeaders = (headers) => {
+                const remaining = headers.get('x-vendor-remaining');
+                return remaining === undefined
+                    ? null
+                    : { waitMs: 10_000, remaining: Number(remaining) };
+            };
+
+            it('blocks the key when it reads remaining 0', async () => {
+                const pacer = new RateLimitPacer({ now: clock() });
+                await pacer.observe({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: { parsers: ['retryAfter', vendorHeaders] },
+                    headers: new Map([['x-vendor-remaining', '0']]),
+                    status: 200,
+                });
+                expect(
+                    await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+                ).toEqual({
+                    granted: false,
+                    waitMs: 10_000,
+                    reason: 'blocked',
+                });
+            });
+
+            it('does not block while requests remain', async () => {
+                const pacer = new RateLimitPacer({ now: clock() });
+                await pacer.observe({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: { parsers: [vendorHeaders] },
+                    headers: new Map([['x-vendor-remaining', '5']]),
+                    status: 200,
+                });
+                expect(
+                    await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+                ).toEqual({ granted: true, waitMs: 0 });
+            });
+
+            it('lets the next parser read when it throws', async () => {
+                const pacer = new RateLimitPacer({ now: clock() });
+                const broken = () => {
+                    throw new Error('broken');
+                };
+                await pacer.observe({
+                    scopeKey: KEY,
+                    entityId: 'e1',
+                    policy: { parsers: [broken, 'ietf'] },
+                    headers: ietfHeaders(0),
+                });
+                expect(
+                    await pacer.acquire({ scopeKey: KEY, entityId: 'e1' })
+                ).toMatchObject({ granted: false, reason: 'blocked' });
+            });
+        });
+
         it('never throws on bad headers', async () => {
             const pacer = new RateLimitPacer({ now: clock() });
             const headers = {

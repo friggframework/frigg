@@ -236,8 +236,44 @@ const BUILT_IN_PARSERS = {
     ietf: parseIetfRateLimit,
 };
 
+function customHint(raw, now) {
+    if (raw === null || typeof raw !== 'object') return null;
+    if (typeof raw.then === 'function') {
+        Promise.resolve(raw).catch(() => {});
+        return null;
+    }
+    const extra = {
+        remaining: Number.isFinite(raw.remaining) ? raw.remaining : undefined,
+        policy: typeof raw.policy === 'string' ? raw.policy : undefined,
+    };
+    if (raw.retryAt !== undefined && raw.retryAt !== null) {
+        const retryAt =
+            raw.retryAt instanceof Date ? raw.retryAt : new Date(raw.retryAt);
+        return hintFromRetryAt(retryAt, now, extra);
+    }
+    return hintFromWait(raw.waitMs, now, extra);
+}
+
+/**
+ * Run one parser of a policy: a built-in name, or a module's own function
+ * `(headers, { now, resetDeltaUnit }) => { waitMs | retryAt, remaining,
+ * policy } | null`. A function that throws, returns a Promise or gives no
+ * valid time counts as null, so the next parser reads.
+ */
+function runParser(parser, headers, { now = Date.now(), resetDeltaUnit } = {}) {
+    if (typeof parser !== 'function') {
+        return BUILT_IN_PARSERS[parser](headers, { now, resetDeltaUnit });
+    }
+    try {
+        return customHint(parser(headers, { now, resetDeltaUnit }), now);
+    } catch {
+        return null;
+    }
+}
+
 module.exports = {
     BUILT_IN_PARSERS,
+    runParser,
     MAX_HINT_WAIT_MS,
     definedOnly,
     headerValue,

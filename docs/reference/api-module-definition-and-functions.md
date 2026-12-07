@@ -233,7 +233,7 @@ that the runtime does not read: only `static rateLimit` on the API class counts.
 |---|---|
 | `scope` | The key a limit counts against: `'entity'` (default), `'credential'`, `'app'`, or a synchronous function `(requester) => key` that returns a string or a number. The Requester puts it on `RateLimitError.scopeKey`, which is `undefined` when the requester has no id for the scope or the function returns another type. |
 | `minRetryAfterMs` | A wait never shorter than this. Use it when the docs say "wait 60 seconds" and the response says nothing. |
-| `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`. Default: all three. A name that is not built in throws a `TypeError` when the API class is constructed. |
+| `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`, or a function of the module (see [A parser of the module](#a-parser-of-the-module)). Default: the three built-in parsers. A name that is not built in throws a `TypeError` when the API class is constructed. |
 | `resetDeltaUnit` | The unit of a delta in the reset headers: `'s'` (default) or `'ms'`. Set `'ms'` when the provider sends `X-RateLimit-Reset: 60000` for one minute. The size of a delta cannot show its unit (60000 s is also a real daily reset), so the parser cannot find it. Epoch values are not changed. Another value throws a `TypeError` when the API class is constructed. |
 | `classify` | Recognises a limit that is not a plain 429, or names its reason. See below. |
 | `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots and, with `shared: true`, of shared call slots; its optional `burst` (default 1) is how many calls may go at once. `maxConcurrency` caps the queue worker: when the integration sets no `Definition.queueWorker.maximumConcurrency`, devtools sets the SQS event source's `maximumConcurrency` to the smallest value of the integration's modules (at least 2). That limit applies to the whole queue, for every tenant; set `Definition.queueWorker.maximumConcurrency` to another integer, or to `false` for no limit. |
@@ -257,6 +257,32 @@ The package exports the parsers as `parseRetryAfter(value, { now })`,
 `parseResetHeaders(headers, { now, resetDeltaUnit })` and
 `parseIetfRateLimit(headers, { now })`.
 Each returns a hint or `null`.
+
+### A parser of the module
+
+A provider that sends its own rate-limit headers (not `Retry-After`, the reset
+headers or the IETF field) can be read with a function in `parsers`:
+
+```javascript
+const windowHeaders = (headers) => {
+    const remaining = Number(headerOf(headers, 'x-vendor-ratelimit-remaining'));
+    const intervalMs = Number(headerOf(headers, 'x-vendor-ratelimit-interval-ms'));
+    if (!Number.isFinite(remaining) || !Number.isFinite(intervalMs)) return null;
+    return { remaining, waitMs: intervalMs };
+};
+
+class Api extends OAuth2Requester {
+    static rateLimit = { parsers: ['retryAfter', windowHeaders] };
+}
+```
+
+The function gets the headers in the form the parsers get them (see above) and
+`{ now, resetDeltaUnit }`. It returns `null`, or `{ waitMs }` or `{ retryAt }`
+with `remaining` and `policy` when known. It must be synchronous. A function
+that throws, returns a Promise or gives no valid time counts as `null`, and the
+next parser reads. The Requester uses it as it uses a built-in parser: for the
+wait of a throttled response, and, with pacing on, on every response, so that a
+`remaining` of 0 blocks the scope key until the time it gives.
 
 ### What `classify` returns
 
@@ -369,7 +395,8 @@ that every Requester in the process shares, so the new Requester of each queue
 message sees what the last one learned.
 
 1. **Headers on every response.** After each response, a 2xx too, the pacer
-   reads the `ietf` and `resetHeaders` parsers that `parsers` names. When
+   reads the `ietf` and `resetHeaders` parsers and the module's own
+   function parsers that `parsers` names (`retryAfter` is not read). When
    `remaining` is 0, it blocks the key until the reset. A 2xx that says calls
    remain ends the block in this process. The pacer also learns the burst
    quota from `RateLimit-Policy`: `q=10; w=1` is one call per 100 ms. With

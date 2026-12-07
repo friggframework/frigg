@@ -1,5 +1,5 @@
 const { createHash } = require('node:crypto');
-const { BUILT_IN_PARSERS, headerValue } = require('./parsers');
+const { headerValue, runParser } = require('./parsers');
 const {
     RateLimitStateRepositoryMemory,
 } = require('./state/rate-limit-state-repository-memory');
@@ -619,11 +619,15 @@ class RateLimitPacer {
             const interval = intervalFromPolicyHeader(headers);
             if (interval !== undefined) scope.learnedIntervalMs = interval;
 
-            const parsers = (policy?.parsers ?? HEADER_PARSERS).filter((name) =>
-                HEADER_PARSERS.includes(name)
+            // Retry-After says nothing about the calls that remain. A module's
+            // own function parser reads its provider's headers.
+            const parsers = (policy?.parsers ?? HEADER_PARSERS).filter(
+                (parser) =>
+                    typeof parser === 'function' ||
+                    HEADER_PARSERS.includes(parser)
             );
-            for (const name of parsers) {
-                const hint = BUILT_IN_PARSERS[name](headers, {
+            for (const parser of parsers) {
+                const hint = runParser(parser, headers, {
                     now,
                     resetDeltaUnit: policy?.resetDeltaUnit,
                 });
