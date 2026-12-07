@@ -186,6 +186,29 @@ describe('RateLimitPacer shared call slots', () => {
         expect((await acquire(pacer, policy)).waitMs).toBe(250);
     });
 
+    it('keeps a long learned quota out of call slots', async () => {
+        const now = clock();
+        const store = new RateLimitStateRepositoryMemory();
+        jest.spyOn(store, 'reserveCallSlot');
+        const [pacer] = workers(1, store, now);
+        const policy = { shared: true };
+        await pacer.observe({
+            scopeKey: KEY,
+            policy,
+            status: 200,
+            headers: new Map([
+                ['ratelimit-policy', '"hourly"; q=1000; w=3600'],
+            ]),
+        });
+        expect((await acquire(pacer, policy)).waitMs).toBe(0);
+        expect((await acquire(pacer, policy)).waitMs).toBe(0);
+        expect(store.reserveCallSlot).not.toHaveBeenCalled();
+
+        // sharedCalls: true uses them also for a long quota.
+        await acquire(pacer, { shared: true, sharedCalls: true });
+        expect(store.reserveCallSlot).toHaveBeenCalledTimes(1);
+    });
+
     it('runs at a share of the rate while the store fails', async () => {
         const now = clock();
         const store = {

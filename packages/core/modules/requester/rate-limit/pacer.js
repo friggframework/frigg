@@ -136,6 +136,16 @@ function bucketWindows(policy) {
  * `"per-second"; q=10; w=1` gives 100 ms.
  */
 function intervalFromPolicyHeader(headers) {
+    return quotaFromPolicyHeader(headers)?.intervalMs;
+}
+
+/**
+ * The shortest quota of an IETF `RateLimit-Policy` header, as
+ * `{ intervalMs, windowMs }`: the time one request uses and the window
+ * length. The window length decides whether call slots apply, as for a
+ * declared window.
+ */
+function quotaFromPolicyHeader(headers) {
     const raw = headerValue(headers, 'ratelimit-policy');
     if (raw === undefined) return undefined;
     let best;
@@ -146,7 +156,9 @@ function intervalFromPolicyHeader(headers) {
             best = { q, w };
         }
     }
-    return best ? (best.w * 1000) / best.q : undefined;
+    return best
+        ? { intervalMs: (best.w * 1000) / best.q, windowMs: best.w * 1000 }
+        : undefined;
 }
 
 function shortestWindow(policy) {
@@ -273,6 +285,7 @@ class RateLimitPacer {
                 buckets: new Map(),
                 degradedBuckets: new Map(),
                 learnedIntervalMs: undefined,
+                learnedWindowMs: undefined,
                 localBlockedUntil: 0,
                 sharedBlockedUntil: 0,
                 sharedCheckedAt: -Infinity,
@@ -472,7 +485,16 @@ class RateLimitPacer {
             intervalMs = window.perMs / window.limit;
             toleranceMs = (windowBurst(window) - 1) * intervalMs;
         } else {
-            intervalMs = this.scopes.get(scopeKey)?.learnedIntervalMs;
+            // A learned quota follows the same rule as a declared window: a
+            // long one (an hourly or daily quota) gets no call slots.
+            const learned = this.scopes.get(scopeKey);
+            if (
+                learned?.learnedWindowMs > MAX_CALL_WINDOW_MS &&
+                policy.sharedCalls !== true
+            ) {
+                return null;
+            }
+            intervalMs = learned?.learnedIntervalMs;
         }
         if (!(intervalMs > 0)) return null;
         // A slot further apart than the horizon would defer every call.
@@ -649,8 +671,11 @@ class RateLimitPacer {
         try {
             const now = this.now();
             const scope = this._scope(scopeKey);
-            const interval = intervalFromPolicyHeader(headers);
-            if (interval !== undefined) scope.learnedIntervalMs = interval;
+            const quota = quotaFromPolicyHeader(headers);
+            if (quota !== undefined) {
+                scope.learnedIntervalMs = quota.intervalMs;
+                scope.learnedWindowMs = quota.windowMs;
+            }
 
             // Retry-After says nothing about the calls that remain. A module's
             // own function parser reads its provider's headers.

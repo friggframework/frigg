@@ -455,7 +455,7 @@ message sees what the last one learned.
    Other keys go on using the store. A store that cannot be made is tried
    again after 5 s, for all keys.
 7. **Shared call slots.** With `shared: true` and a `windows` entry of at
-   most 60 s (or a learned `RateLimit-Policy` quota), every call takes the
+   most 60 s (or a learned `RateLimit-Policy` quota with `w` of at most 60 s), every call takes the
    next call slot of the key, so all workers together stay at the rate, not
    each process. The state is `nextCallMs` in the same `RateLimitState` row,
    apart from the retry slots. The slot
@@ -480,8 +480,8 @@ message sees what the last one learned.
    - When the store fails, each process paces at `limit / maxConcurrency`
      (`maxConcurrency` defaults to 10) of the shortest window, not at the full
      window, until the store answers again.
-   - Call slots are not used for a window longer than 60 s (a per-minute or
-     daily quota would space calls far apart). `sharedCalls: true` uses them
+   - Call slots are not used for a window longer than 60 s, declared or
+     learned (an hourly or daily quota would space calls far apart). `sharedCalls: true` uses them
      for a longer window too, and `sharedCalls: false` turns them off.
    - The counter `frigg.rate_limit.paced` (labels `module`, `outcome`
      `sent` / `slept` / `deferred`, `admission` `shared` / `degraded` /

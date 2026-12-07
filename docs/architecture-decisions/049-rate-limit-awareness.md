@@ -594,7 +594,8 @@ its behaviour (A.4).
       (default 10) and tries the store again after 5 s (was 30 s), never at
       the full window. The store timeout is 1 s (was 250 ms).
     - No call slots for a longer window unless `sharedCalls: true`: 100 per
-      minute would space calls 600 ms apart.
+      minute would space calls 600 ms apart. The same rule applies to a quota
+      learned from `RateLimit-Policy` (its `w`).
     - After the slot sleep, the call checks the block of its process again.
     - A paced module may sleep out its first short hinted 429 within the
       pacing cap, also in a queue worker (budget 0), so a message that
