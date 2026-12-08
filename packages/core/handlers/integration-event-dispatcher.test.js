@@ -6,6 +6,7 @@ jest.mock('../database/config', () => ({
 
 const { IntegrationEventDispatcher } = require('./integration-event-dispatcher');
 const { IntegrationBase } = require('../integrations/integration-base');
+const { RateLimitError } = require('../errors/rate-limit-error');
 
 class TestIntegration extends IntegrationBase {
     static Definition = {
@@ -135,6 +136,155 @@ describe('IntegrationEventDispatcher', () => {
             expect(result).toEqual({ received: payload });
             expect(TestIntegration.latestInstance).toBeInstanceOf(TestIntegration);
             expect(TestIntegration.latestInstance.isHydrated).toBe(false);
+        });
+    });
+
+    describe('errorTitle on an event', () => {
+        const DELIVERY = {
+            receiveCount: 3,
+            maxReceiveCount: 3,
+            isLastAttempt: true,
+        };
+
+        class FailingIntegration extends IntegrationBase {
+            static Definition = {
+                name: 'failing-integration',
+                version: '1.0.0',
+                modules: {},
+            };
+
+            constructor(params) {
+                super(params);
+                this.id = 'integration-1';
+                this.updateIntegrationMessages = { execute: jest.fn() };
+                this.events = {
+                    SYNC: {
+                        handler: async () => {
+                            throw this.nextError;
+                        },
+                        errorTitle: 'Contact sync failed',
+                    },
+                    NO_TITLE: {
+                        handler: async () => {
+                            throw this.nextError;
+                        },
+                    },
+                };
+            }
+        }
+
+        const failWith = (error) => {
+            const integration = new FailingIntegration();
+            integration.nextError = error;
+            return integration;
+        };
+        const reported = (integration) =>
+            integration.updateIntegrationMessages.execute.mock.calls.map(
+                ([id, type, title, message]) => ({ id, type, title, message })
+            );
+
+        it('shows the user a job that failed for good, then rethrows the error', async () => {
+            const error = Object.assign(new Error('boom'), { statusCode: 500 });
+            const integration = failWith(error);
+
+            await expect(
+                new IntegrationEventDispatcher(integration).dispatchJob({
+                    event: 'SYNC',
+                    data: {},
+                    delivery: DELIVERY,
+                })
+            ).rejects.toBe(error);
+
+            expect(reported(integration)).toEqual([
+                {
+                    id: 'integration-1',
+                    type: 'errors',
+                    title: 'Contact sync failed',
+                    message: 'Contact sync failed: HTTP 500',
+                },
+            ]);
+        });
+
+        it('reports a failed HTTP event at once', async () => {
+            const integration = failWith(new Error('boom'));
+
+            await expect(
+                new IntegrationEventDispatcher(integration).dispatchHttp({
+                    event: 'SYNC',
+                    req: {},
+                    res: {},
+                    next: jest.fn(),
+                })
+            ).rejects.toThrow('boom');
+
+            expect(reported(integration)).toEqual([
+                expect.objectContaining({
+                    message: 'Contact sync failed: boom',
+                }),
+            ]);
+        });
+
+        it('does not report a rate-limited job, which core defers', async () => {
+            const error = new RateLimitError({ waitMs: 9_000 });
+            const integration = failWith(error);
+
+            await expect(
+                new IntegrationEventDispatcher(integration).dispatchJob({
+                    event: 'SYNC',
+                    data: {},
+                    delivery: DELIVERY,
+                })
+            ).rejects.toBe(error);
+
+            expect(reported(integration)).toEqual([]);
+        });
+
+        it('does not report a job that the queue runs again', async () => {
+            const integration = failWith(new Error('boom'));
+
+            await expect(
+                new IntegrationEventDispatcher(integration).dispatchJob({
+                    event: 'SYNC',
+                    data: {},
+                    delivery: {
+                        receiveCount: 1,
+                        maxReceiveCount: 3,
+                        isLastAttempt: false,
+                    },
+                })
+            ).rejects.toThrow('boom');
+
+            expect(reported(integration)).toEqual([]);
+        });
+
+        it('reports nothing for an event without errorTitle', async () => {
+            const integration = failWith(new Error('boom'));
+
+            await expect(
+                new IntegrationEventDispatcher(integration).dispatchJob({
+                    event: 'NO_TITLE',
+                    data: {},
+                    delivery: DELIVERY,
+                })
+            ).rejects.toThrow('boom');
+
+            expect(reported(integration)).toEqual([]);
+        });
+
+        it('still throws the handler error when the report cannot be written', async () => {
+            const error = new Error('boom');
+            const integration = failWith(error);
+            integration.updateIntegrationMessages.execute.mockRejectedValue(
+                new Error('database down')
+            );
+
+            await expect(
+                new IntegrationEventDispatcher(integration).dispatchJob({
+                    event: 'SYNC',
+                    data: {},
+                    delivery: DELIVERY,
+                })
+            ).rejects.toBe(error);
         });
     });
 

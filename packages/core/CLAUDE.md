@@ -522,6 +522,14 @@ const decrypted = await cryptor.decrypt(encrypted);
 **Event Dispatcher**:
 - `integration-event-dispatcher.js` - Routes events to integration handlers
 - Supports lifecycle events and user actions
+- An event with `errorTitle` (in `this.events`, or `{ handler?, errorTitle }`
+  in an extension binding's `handlers`) gets its final failures written as an
+  `errors` message through `ReportEventFailure`
+  (`integrations/use-cases/report-event-failure.js`). It never reports a rate
+  limit (`isRateLimited`), nor a queued failure that the queue runs again (it
+  waits for `delivery.isLastAttempt`); a `HaltError` or permanent 4xx
+  (`errors/halting.js`, the same rule the queue handler uses to discard) is
+  reported at once. The handler's error is always rethrown.
 
 **Queue handler delivery**: a handler dispatched from the integration queue
 (any `this.events` entry reached through SQS, including `ON_WEBHOOK` and

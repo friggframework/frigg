@@ -447,6 +447,14 @@ change. Each message type (`errors`, `warnings`, `info`, `logs`) keeps its
 newest 50 items. The stored messages append, and `testAuth` and
 `validateConfig` write one on every call.
 
+Integration code does not catch a `RateLimitError` to report it. An event
+that declares `errorTitle` gets its failures written as an `errors` message by
+core (`ReportEventFailure`, called by the event dispatcher), and core skips a
+rate limit there, as well as a queued failure that the queue runs again. So a
+deferral, paced or not, shows the user only this section's `RATE_LIMITED`
+message. *Added in PR 5*, after a canary in production wrote an "HTTP 429"
+error for each paced deferral through an integration's own catch-all.
+
 ### 6. Pacing (PR 5)
 
 - **2a, no shared state:** an in-process token bucket from `windows`, and a
