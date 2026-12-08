@@ -11,7 +11,7 @@ const { getTelemetry } = require('../../telemetry/telemetry-runtime');
 const { getLogger } = require('../../logs');
 const { redactUrl } = require('../../logs/redact');
 const { toSanitizedSurrogate } = require('../../logs/serialize');
-const { getLoggerScope } = require('../../logs/context');
+const { getContext, getLoggerScope } = require('../../logs/context');
 const {
     computeScopeKey,
     computeWaitMs,
@@ -56,6 +56,10 @@ const MIN_SCOPE_BLOCK_MS = 1_000;
 // identity keeps a second requester used inside the chain out of the check.
 // AsyncLocalStorage reaches the nested calls without help from the subclasses.
 const refreshContext = new AsyncLocalStorage();
+
+// One retry slot per scope key for each message (or request) context, so a
+// handler that fans out many calls does not take a slot for each of them.
+const retrySlotsByContext = new WeakMap();
 
 class Requester extends Delegate {
     constructor(params) {
@@ -694,7 +698,8 @@ class Requester extends Delegate {
         sentBefore,
     }) {
         const now = Date.now();
-        const retryAt = await pacer.reserveRetry({
+        const retryAt = await this._reserveRetry({
+            pacer,
             scopeKey,
             policy,
             notBefore: new Date(now + gate.waitMs),
@@ -768,13 +773,39 @@ class Requester extends Delegate {
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey) return waitMs;
         const now = Date.now();
-        const retryAt = await getRateLimitPacer().reserveRetry({
+        const retryAt = await this._reserveRetry({
+            pacer: getRateLimitPacer(),
             scopeKey,
             policy: this._rateLimitPolicy,
             notBefore: new Date(now + waitMs),
             waitMs,
         });
         return Math.max(waitMs, retryAt.getTime() - now);
+    }
+
+    async _reserveRetry({ pacer, scopeKey, policy, notBefore, waitMs }) {
+        const context = getContext();
+        let slots;
+        if (context && typeof context === 'object') {
+            slots = retrySlotsByContext.get(context);
+            if (!slots) {
+                slots = new Map();
+                retrySlotsByContext.set(context, slots);
+            }
+            const held = slots.get(scopeKey);
+            if (held) {
+                const at = await held.catch(() => undefined);
+                if (at && at.getTime() >= notBefore.getTime()) return at;
+            }
+        }
+        const pending = pacer.reserveRetry({
+            scopeKey,
+            policy,
+            notBefore,
+            waitMs,
+        });
+        slots?.set(scopeKey, pending);
+        return pending;
     }
 
     _logPaced(gate, scopeKey, error) {

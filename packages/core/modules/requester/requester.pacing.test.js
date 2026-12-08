@@ -1,6 +1,7 @@
 const { Requester } = require('./requester');
 const { RateLimitError } = require('../../errors');
 const { runWithInvocationDeadline } = require('../../core/invocation-deadline');
+const { runMessageScope } = require('../../core/invocation-scope');
 const { RateLimitPacer, setRateLimitPacer } = require('./rate-limit/pacer');
 const {
     RateLimitStateRepositoryMemory,
@@ -266,6 +267,49 @@ describe('Requester pacing (ADR-049 section 6)', () => {
             'frigg.apimodule.requests',
             'paced',
         ]);
+    });
+
+    it('takes one retry slot per message, however many calls it defers', async () => {
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+        await inQueueWorker(() => make(fetch)._get({ url }));
+        const reserveRetry = jest.spyOn(pacer, 'reserveRetry');
+
+        const errors = await runMessageScope({ messageId: 'm-1' }, () =>
+            inQueueWorker(() =>
+                Promise.all(
+                    Array.from({ length: 5 }, () =>
+                        make(fetch)
+                            ._get({ url })
+                            .catch((e) => e)
+                    )
+                )
+            )
+        );
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(errors.every((e) => e.preempted)).toBe(true);
+        expect(reserveRetry).toHaveBeenCalledTimes(1);
+        expect(new Set(errors.map((e) => e.retryAt.getTime())).size).toBe(1);
+    });
+
+    it('takes a new retry slot for the next message', async () => {
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(200, ietfHeaders(0)));
+        await inQueueWorker(() => make(fetch)._get({ url }));
+        const reserveRetry = jest.spyOn(pacer, 'reserveRetry');
+
+        for (const messageId of ['m-1', 'm-2']) {
+            await runMessageScope({ messageId }, () =>
+                inQueueWorker(() => make(fetch)._get({ url }))
+            ).catch(() => {});
+        }
+
+        expect(reserveRetry).toHaveBeenCalledTimes(2);
     });
 
     it('does nothing for a module with pacing: false', async () => {
