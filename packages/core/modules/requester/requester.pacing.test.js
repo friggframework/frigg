@@ -230,7 +230,46 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         expect(error).toMatchObject({ preempted: true });
     });
 
+    it('does not mark a refused retry as unsent: the first attempt was sent', async () => {
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(500, ietfHeaders(0)));
+
+        const error = await inQueueWorker(() =>
+            make(fetch)._get({ url })
+        ).catch((e) => e);
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(error).toBeInstanceOf(RateLimitError);
+        expect(error.preempted).toBeFalsy();
+        expect(error.paced).toBe(true);
+        expect(error.message).not.toMatch(/paced: not sent/);
+    });
+
+    it('counts a refused retry under its sent status, not as paced', async () => {
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+        const fetch = jest
+            .fn()
+            .mockResolvedValue(response(500, ietfHeaders(0)));
+        const counts = [];
+        const requester = make(fetch);
+        requester.telemetry = {
+            span: (_name, fn) => fn({ setAttributes() {}, setAttribute() {} }),
+            count: (name, _n, attrs) => counts.push([name, attrs.status]),
+        };
+
+        await inQueueWorker(() => requester._get({ url })).catch(() => {});
+
+        expect(counts).toContainEqual(['frigg.apimodule.requests', '429']);
+        expect(counts).not.toContainEqual([
+            'frigg.apimodule.requests',
+            'paced',
+        ]);
+    });
+
     it('does nothing for a module with pacing: false', async () => {
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
         class Off extends IetfApi {
             static rateLimit = { scope: 'credential', pacing: false };
         }
@@ -246,6 +285,7 @@ describe('Requester pacing (ADR-049 section 6)', () => {
 
     it('does nothing when FRIGG_RATE_LIMIT_PACING is off', async () => {
         process.env.FRIGG_RATE_LIMIT_PACING = 'off';
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
         const fetch = jest
             .fn()
             .mockResolvedValue(response(200, ietfHeaders(0)));
@@ -257,6 +297,7 @@ describe('Requester pacing (ADR-049 section 6)', () => {
     });
 
     it('does nothing for a module that declares no policy', async () => {
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
         class Plain extends Requester {
             async addAuthHeaders(headers) {
                 return headers;

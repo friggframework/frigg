@@ -246,6 +246,21 @@ describe('RateLimitPacer', () => {
             });
         });
 
+        it('ignores a negative remaining count', async () => {
+            const pacer = new RateLimitPacer({ now: clock() });
+            await pacer.observe({
+                scopeKey: KEY,
+                status: 200,
+                headers: new Map([
+                    ['x-ratelimit-remaining', '-1'],
+                    ['x-ratelimit-reset', '600'],
+                ]),
+            });
+            expect(await pacer.acquire({ scopeKey: KEY })).toMatchObject({
+                granted: true,
+            });
+        });
+
         it('uses only the header parsers the policy names', async () => {
             const pacer = new RateLimitPacer({ now: clock() });
             await pacer.observe({

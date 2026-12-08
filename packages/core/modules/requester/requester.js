@@ -280,7 +280,9 @@ class Requester extends Delegate {
         }
 
         // Pace after the refresh: the token call needs no slot.
-        await this._paceRequest(encodedUrl, options, hinted);
+        await this._paceRequest(encodedUrl, options, hinted, {
+            sentBefore: attempt > 0 || hinted.retries > 0,
+        });
 
         options.headers = await this.addAuthHeaders(options.headers);
 
@@ -610,7 +612,7 @@ class Requester extends Delegate {
         return computeScopeKey(policy, this);
     }
 
-    async _paceRequest(encodedUrl, options, hinted) {
+    async _paceRequest(encodedUrl, options, hinted, { sentBefore } = {}) {
         // A token call never waits or defers: a refused one invalidates the
         // credential.
         if (this._isExemptFromPacing(encodedUrl)) return;
@@ -658,6 +660,7 @@ class Requester extends Delegate {
                             policy,
                             encodedUrl,
                             options,
+                            sentBefore,
                         });
                     }
                     hinted.waitedMs += blockMs;
@@ -675,11 +678,21 @@ class Requester extends Delegate {
             policy,
             encodedUrl,
             options,
+            sentBefore,
         });
     }
 
-    // Not sent: the queue worker defers the message.
-    async _deferPaced({ gate, pacer, scopeKey, policy, encodedUrl, options }) {
+    // This attempt is not sent. Only when no earlier attempt was sent is the
+    // deferral free (`preempted`).
+    async _deferPaced({
+        gate,
+        pacer,
+        scopeKey,
+        policy,
+        encodedUrl,
+        options,
+        sentBefore,
+    }) {
         const now = Date.now();
         const retryAt = await pacer.reserveRetry({
             scopeKey,
@@ -697,9 +710,13 @@ class Requester extends Delegate {
             now,
         });
         error.statusCode = 429;
-        error.preempted = true;
         error.paced = true;
-        error.message = `${error.message} paced: not sent`;
+        if (sentBefore) {
+            error.message = `${error.message} paced: retry not sent`;
+        } else {
+            error.preempted = true;
+            error.message = `${error.message} paced: not sent`;
+        }
         this._countPaced(gate, 'deferred');
         this._logPaced(gate, scopeKey, error);
         throw error;

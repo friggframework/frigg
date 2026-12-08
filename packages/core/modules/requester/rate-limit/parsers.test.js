@@ -189,6 +189,35 @@ describe('rate-limit/parsers', () => {
                 ).toMatchObject({ waitMs: 2_000 });
             });
 
+            it('reads the declared names before the standard ones', () => {
+                expect(
+                    parseResetHeaders(
+                        {
+                            'x-vendor-remaining': '0',
+                            'x-ratelimit-remaining': '9',
+                            'x-vendor-reset-after': '3',
+                            'x-ratelimit-reset-after': '8',
+                        },
+                        { now: NOW, headerNames }
+                    )
+                ).toMatchObject({ waitMs: 3_000, remaining: 0 });
+            });
+
+            it('takes a single name as a string', () => {
+                expect(
+                    parseResetHeaders(
+                        { 'x-vendor-remaining': '0', 'x-vendor-window': '6' },
+                        {
+                            now: NOW,
+                            headerNames: {
+                                remaining: 'X-Vendor-Remaining',
+                                window: 'X-Vendor-Window',
+                            },
+                        }
+                    )
+                ).toMatchObject({ waitMs: 6_000, remaining: 0 });
+            });
+
             it('still reads the standard names', () => {
                 expect(
                     parseResetHeaders(

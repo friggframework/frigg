@@ -81,6 +81,32 @@ describe('rate-limit/policy', () => {
             expect(policy).not.toHaveProperty('maxInProcessWaitMs');
         });
 
+        it('keeps the pacing switches only as booleans', () => {
+            class On {
+                static rateLimit = {
+                    pacing: false,
+                    shared: true,
+                    sharedCalls: false,
+                };
+            }
+            class Bad {
+                static rateLimit = {
+                    pacing: 'off',
+                    shared: 'yes',
+                    sharedCalls: 1,
+                };
+            }
+            expect(readRateLimitPolicy(On)).toMatchObject({
+                pacing: false,
+                shared: true,
+                sharedCalls: false,
+            });
+            const bad = readRateLimitPolicy(Bad);
+            expect(bad).not.toHaveProperty('pacing');
+            expect(bad).not.toHaveProperty('shared');
+            expect(bad).not.toHaveProperty('sharedCalls');
+        });
+
         it('drops values of the wrong type', () => {
             class Api {
                 static rateLimit = {

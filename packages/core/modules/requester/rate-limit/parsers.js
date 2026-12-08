@@ -138,11 +138,9 @@ function parseResetHeaders(
     headers,
     { now = Date.now(), resetDeltaUnit = 's', headerNames = {} } = {}
 ) {
+    const declared = (key) => [headerNames?.[key] ?? []].flat();
     const remaining = numberOrUndefined(
-        firstHeader(headers, [
-            ...(headerNames.remaining ?? []),
-            ...REMAINING_HEADERS,
-        ])
+        firstHeader(headers, [...declared('remaining'), ...REMAINING_HEADERS])
     );
     const extra = { remaining };
     const deltaToMs = resetDeltaUnit === 'ms' ? 1 : 1000;
@@ -153,19 +151,17 @@ function parseResetHeaders(
             : null;
     };
 
-    const after = delta([
-        ...(headerNames.resetAfter ?? []),
-        'x-ratelimit-reset-after',
-    ]);
+    const after = delta([...declared('resetAfter'), 'x-ratelimit-reset-after']);
     if (after) return after;
 
-    for (const name of [...(headerNames.reset ?? []), ...RESET_HEADERS]) {
+    for (const name of [...declared('reset'), ...RESET_HEADERS]) {
         const value = headerValue(headers, name);
         if (value === undefined) continue;
         const hint = parseResetValue(value, now, deltaToMs, extra);
         if (hint) return hint;
     }
-    return headerNames.window ? delta(headerNames.window) : null;
+    const window = declared('window');
+    return window.length > 0 ? delta(window) : null;
 }
 
 function splitList(text) {

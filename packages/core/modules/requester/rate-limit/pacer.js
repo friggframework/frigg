@@ -211,7 +211,6 @@ function withTimeout(promise, ms, operation) {
             () => reject(new StoreTimeoutError(operation, ms)),
             ms
         );
-        timer.unref?.();
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
@@ -641,8 +640,8 @@ class RateLimitPacer {
                     resetDeltaUnit: policy?.resetDeltaUnit,
                     headerNames: policy?.headerNames,
                 });
-                if (!hint || !Number.isFinite(hint.remaining)) continue;
-                if (hint.remaining <= 0 && hint.waitMs > 0) {
+                if (!hint || !(hint.remaining >= 0)) continue;
+                if (hint.remaining === 0 && hint.waitMs > 0) {
                     await this.block({
                         scopeKey,
                         policy,
