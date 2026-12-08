@@ -2,10 +2,17 @@
 import {
   RateLimitError,
   RateLimitPacer,
+  RateLimitStateRepositoryInterface,
+  RateLimitStateRepositoryMemory,
+  RATE_LIMIT_SLOTS_FULL,
   getRateLimitPacer,
   hashRateLimitScope,
   parseResetHeaders,
   setRateLimitPacer,
+} from "@friggframework/core";
+import type {
+  RateLimitLocation,
+  RateLimitStateStore,
 } from "@friggframework/core";
 import type { RateLimitPolicy } from "@friggframework/module-plugin";
 
@@ -16,7 +23,15 @@ const retryAt: Date | undefined = error.retryAt;
 const policy: RateLimitPolicy = { resetDeltaUnit: "ms" };
 const hint = parseResetHeaders({}, { now: 0, resetDeltaUnit: "ms" });
 
-const pacer = new RateLimitPacer({ now: () => 0, env: {} });
+class FullStore extends RateLimitStateRepositoryInterface {
+  async reserveSlot(_location: RateLimitLocation) {
+    return RATE_LIMIT_SLOTS_FULL;
+  }
+}
+const sharedStore: RateLimitStateStore = new RateLimitStateRepositoryMemory();
+const fullStore: RateLimitStateStore = new FullStore();
+
+const pacer = new RateLimitPacer({ now: () => 0, env: {}, sharedStore });
 setRateLimitPacer(pacer);
 const scopeId: string | undefined = hashRateLimitScope("api-key", {
   secret: "app-secret",
@@ -41,4 +56,4 @@ async function pace(): Promise<number> {
   return gate.granted ? gate.waitMs : retryAt.getTime();
 }
 
-export { isRateLimited, retryAt, policy, hint, pace };
+export { isRateLimited, retryAt, policy, hint, pace, fullStore };

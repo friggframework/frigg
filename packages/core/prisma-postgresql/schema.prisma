@@ -438,7 +438,7 @@ model UsageCounter {
 /// Shared rate-limit state of one scope key (ADR-049 section 6, pacing 2b):
 /// one row per key, shared by every worker that calls with that key. Times are
 /// epoch milliseconds. Written only by raw atomic statements
-/// (modules/requester/rate-limit/state). The migration sets fillfactor = 50 and
+/// (rate-limit/repositories). The migration sets fillfactor = 50 and
 /// adds no secondary index, so the frequent updates stay HOT. Rows past
 /// expiresAt hold nothing and are deleted by the store.
 model RateLimitState {

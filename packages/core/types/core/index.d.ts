@@ -178,6 +178,40 @@ declare module "@friggframework/core" {
     >;
   }
 
+  /** What `reserveSlot` returns when no retry slot fits before `notAfter`. */
+  export const RATE_LIMIT_SLOTS_FULL: unique symbol;
+
+  /**
+   * The store port. Extend it to keep the shared state in another store
+   * (Redis, DynamoDB); each method must be atomic. Unimplemented methods throw.
+   */
+  export class RateLimitStateRepositoryInterface implements RateLimitStateStore {
+    read(
+      location: RateLimitLocation
+    ): Promise<{ blockedUntil: Date | null }>;
+    block(location: RateLimitLocation, until: Date): Promise<void>;
+    reserveSlot(
+      location: RateLimitLocation,
+      options: { notBefore: Date; notAfter?: Date; intervalMs: number }
+    ): Promise<Date | symbol | null>;
+    reserveCallSlot(
+      location: RateLimitLocation,
+      options: {
+        nowMs: number;
+        intervalMs: number;
+        toleranceMs?: number;
+        horizonMs: number;
+      }
+    ): Promise<
+      { slotMs: number } | { full: true; nextAtMs: number } | null
+    >;
+  }
+
+  /** The in-process store: the reference behavior, and a store for tests. */
+  export class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
+    constructor(options?: { maxKeys?: number });
+  }
+
   export type RateLimitPacerOptions = {
     localStore?: RateLimitStateStore;
     /** The shared store, or a factory that makes it on first use. */
