@@ -48,7 +48,7 @@ An ADR documents a significant architectural decision made in the project, inclu
 | [031](./031-concurrent-oauth-credential-refresh.md) | Concurrent OAuth Credential Refresh Across Lambda Invocations | Proposed | 2026-08-11 |
 | [042](./042-in-process-single-flight-token-refresh.md) | In-Process Single-Flight Token Refresh | Proposed | 2026-09-04 |
 | [048](./048-structured-logging.md) | Structured Logging | Proposed | 2026-09-23 |
-| [049](./049-rate-limit-awareness.md) | Rate-Limit Awareness | Proposed | 2026-09-25 |
+| [049](./049-rate-limit-awareness.md) | Rate-Limit Awareness | Accepted | 2026-09-25 |
 | [051](./051-app-definition-validation.md) | App Definition Validation and One Source for Its Defaults | Proposed | 2026-10-02 |
 | [065](./065-release-versioned-module-documentation-and-catalog.md) | Release-Versioned Module Documentation and Catalog Publishing | Accepted | 2026-10-25 |
 | [068](./068-lambda-architecture-arm64.md) | Lambda Architecture Selection (arm64 / Graviton) | Proposed | 2026-11-05 |
@@ -66,7 +66,35 @@ numbered register, one structure:
 - **Metadata block:** `**Status**` / `**Date**` / `**Deciders**` (bold form, directly under the heading).
 - **Sections:** Context / Decision / Consequences (Positive / Negative / Neutral) / Alternatives Considered / Related.
 - **Index:** the **Current ADRs** table above is the single source of truth. Add a row for every new ADR.
+- **Amendments:** an ADR in effect is amended, never silently rewritten. Each change gets a row in the ADR's **Amendment log** (top of the file, under the metadata block) and an inline callout where the earlier text is now wrong. See below.
 - **Number:** take the next unused integer; numbers are stable IDs and never reused.
+
+### Amendments
+
+ADRs here are living documents. The decisions in them land in phases, and a later
+phase often changes the decision. Keep the change visible:
+
+- **Amendment log at the top.** Each ADR has this table under its metadata block and
+  above `## Context`:
+
+  | Date | Section | Change | Why | PR |
+  |------|---------|--------|-----|----|
+
+  Newest last. `Why` names the evidence, not the intention ("load test: 20 workers on
+  one key at 10 calls/s still produced 175 provider 429s"), so that a reader can check
+  it again.
+- **Do not delete the earlier text.** Add a callout where it is now wrong:
+
+  > **Amended 2026-12-07 (frigg#743)**: what changed, and why. See the Amendment log.
+
+- **State a reversal.** When a decided item is reversed, the callout says
+  `reverses "<the decided item>"`, and the item moves to Decided with the new answer
+  and the reason that the first answer failed. A reader who stops at the first
+  "Decided" must not believe the opposite of what shipped.
+- **Status stays `Accepted`** through amendments. Only a successor ADR makes an ADR
+  `Superseded`. A reversal inside one document does not.
+- **Status is honest.** `Proposed` means not in effect. When a part of an ADR is
+  implemented, the ADR is `Accepted`, and the body says which part is still open.
 
 ## ADR Template
 
@@ -76,6 +104,12 @@ numbered register, one structure:
 **Status**: Accepted  
 **Date**: [DATE]  
 **Deciders**: [List of people involved]  
+
+## Amendment log
+
+| Date | Section | Change | Why | PR |
+|------|---------|--------|-----|----|
+| *(none yet)* | | | | |
 
 ## Context
 
