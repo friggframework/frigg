@@ -1,7 +1,6 @@
 const {
     BUILT_IN_PARSERS,
     definedOnly,
-    runParser,
     hintFromRetryAt,
     hintFromWait,
 } = require('./parsers');
@@ -37,7 +36,6 @@ function isPlainObject(value) {
 function readParsers(raw, owner) {
     if (!Array.isArray(raw.parsers)) return [...DEFAULT_PARSERS];
     for (const name of raw.parsers) {
-        if (typeof name === 'function') continue;
         if (!Object.hasOwn(BUILT_IN_PARSERS, name)) {
             throw new TypeError(
                 `${owner}.rateLimit.parsers: unknown parser "${String(
@@ -47,6 +45,29 @@ function readParsers(raw, owner) {
         }
     }
     return [...raw.parsers];
+}
+
+const HEADER_NAME_KEYS = ['remaining', 'reset', 'resetAfter', 'window'];
+
+// A provider's own rate-limit header names, for the resetHeaders parser.
+function readHeaderNames(raw, owner) {
+    if (raw.headerNames === undefined) return undefined;
+    const fail = (message) => {
+        throw new TypeError(`${owner}.rateLimit.headerNames: ${message}`);
+    };
+    if (!isPlainObject(raw.headerNames)) fail('must be an object');
+    const names = {};
+    for (const [key, value] of Object.entries(raw.headerNames)) {
+        if (!HEADER_NAME_KEYS.includes(key)) {
+            fail(`unknown key "${key}"; known: ${HEADER_NAME_KEYS.join(', ')}`);
+        }
+        const list = Array.isArray(value) ? value : [value];
+        if (!list.every((name) => typeof name === 'string' && name.trim())) {
+            fail(`"${key}" must be a header name or a list of them`);
+        }
+        names[key] = list.map((name) => name.trim());
+    }
+    return names;
 }
 
 function readResetDeltaUnit(raw, owner) {
@@ -74,6 +95,8 @@ function normalizePolicy(raw, owner) {
     }
     const resetDeltaUnit = readResetDeltaUnit(raw, owner);
     if (resetDeltaUnit) policy.resetDeltaUnit = resetDeltaUnit;
+    const headerNames = readHeaderNames(raw, owner);
+    if (headerNames) policy.headerNames = headerNames;
     if (Number.isFinite(raw.minRetryAfterMs) && raw.minRetryAfterMs >= 0) {
         policy.minRetryAfterMs = raw.minRetryAfterMs;
     }
@@ -203,10 +226,11 @@ function runClassify(policy, signal, now, onClassifyError) {
 }
 
 function parsedHint(policy, headers, now) {
-    for (const parser of policy?.parsers ?? DEFAULT_PARSERS) {
-        const hint = runParser(parser, headers, {
+    for (const name of policy?.parsers ?? DEFAULT_PARSERS) {
+        const hint = BUILT_IN_PARSERS[name](headers, {
             now,
             resetDeltaUnit: policy?.resetDeltaUnit,
+            headerNames: policy?.headerNames,
         });
         if (hint) return hint;
     }

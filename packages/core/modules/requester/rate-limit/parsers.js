@@ -130,28 +130,44 @@ function parseResetValue(text, now, deltaToMs, extra) {
     return date ? hintFromRetryAt(date, now, extra) : null;
 }
 
+/**
+ * `headerNames` adds a provider's own names, read before the standard ones:
+ * `{ remaining, reset, resetAfter, window }`, each a list. `window` is the
+ * length of the provider's window, a delta. It gives the wait only when no
+ * reset is sent: for a rolling window it is the longest wait.
+ */
 function parseResetHeaders(
     headers,
-    { now = Date.now(), resetDeltaUnit = 's' } = {}
+    { now = Date.now(), resetDeltaUnit = 's', headerNames = {} } = {}
 ) {
     const remaining = numberOrUndefined(
-        firstHeader(headers, REMAINING_HEADERS)
+        firstHeader(headers, [
+            ...(headerNames.remaining ?? []),
+            ...REMAINING_HEADERS,
+        ])
     );
     const extra = { remaining };
     const deltaToMs = resetDeltaUnit === 'ms' ? 1 : 1000;
+    const delta = (names) => {
+        const value = firstHeader(headers, names);
+        return value !== undefined && SECONDS_PATTERN.test(value)
+            ? hintFromWait(Number(value) * deltaToMs, now, extra)
+            : null;
+    };
 
-    const after = headerValue(headers, 'x-ratelimit-reset-after');
-    if (after !== undefined && SECONDS_PATTERN.test(after)) {
-        return hintFromWait(Number(after) * deltaToMs, now, extra);
-    }
+    const after = delta([
+        ...(headerNames.resetAfter ?? []),
+        'x-ratelimit-reset-after',
+    ]);
+    if (after) return after;
 
-    for (const name of RESET_HEADERS) {
+    for (const name of [...(headerNames.reset ?? []), ...RESET_HEADERS]) {
         const value = headerValue(headers, name);
         if (value === undefined) continue;
         const hint = parseResetValue(value, now, deltaToMs, extra);
         if (hint) return hint;
     }
-    return null;
+    return headerNames.window ? delta(headerNames.window) : null;
 }
 
 function splitList(text) {
@@ -236,44 +252,8 @@ const BUILT_IN_PARSERS = {
     ietf: parseIetfRateLimit,
 };
 
-function customHint(raw, now) {
-    if (raw === null || typeof raw !== 'object') return null;
-    if (typeof raw.then === 'function') {
-        Promise.resolve(raw).catch(() => {});
-        return null;
-    }
-    const extra = {
-        remaining: Number.isFinite(raw.remaining) ? raw.remaining : undefined,
-        policy: typeof raw.policy === 'string' ? raw.policy : undefined,
-    };
-    if (raw.retryAt !== undefined && raw.retryAt !== null) {
-        const retryAt =
-            raw.retryAt instanceof Date ? raw.retryAt : new Date(raw.retryAt);
-        return hintFromRetryAt(retryAt, now, extra);
-    }
-    return hintFromWait(raw.waitMs, now, extra);
-}
-
-/**
- * Run one parser of a policy: a built-in name, or a module's own function
- * `(headers, { now, resetDeltaUnit }) => { waitMs | retryAt, remaining,
- * policy } | null`. A function that throws, returns a Promise or gives no
- * valid time counts as null, so the next parser reads.
- */
-function runParser(parser, headers, { now = Date.now(), resetDeltaUnit } = {}) {
-    if (typeof parser !== 'function') {
-        return BUILT_IN_PARSERS[parser](headers, { now, resetDeltaUnit });
-    }
-    try {
-        return customHint(parser(headers, { now, resetDeltaUnit }), now);
-    } catch {
-        return null;
-    }
-}
-
 module.exports = {
     BUILT_IN_PARSERS,
-    runParser,
     MAX_HINT_WAIT_MS,
     definedOnly,
     headerValue,

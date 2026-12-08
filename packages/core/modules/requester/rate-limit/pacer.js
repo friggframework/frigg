@@ -1,5 +1,5 @@
 const { createHash, createHmac } = require('node:crypto');
-const { headerValue, runParser } = require('./parsers');
+const { BUILT_IN_PARSERS, headerValue } = require('./parsers');
 const {
     RateLimitStateRepositoryMemory,
 } = require('./state/rate-limit-state-repository-memory');
@@ -726,17 +726,15 @@ class RateLimitPacer {
                 scope.learnedWindowMs = quota.windowMs;
             }
 
-            // Retry-After says nothing about the calls that remain. A module's
-            // own function parser reads its provider's headers.
-            const parsers = (policy?.parsers ?? HEADER_PARSERS).filter(
-                (parser) =>
-                    typeof parser === 'function' ||
-                    HEADER_PARSERS.includes(parser)
+            // Retry-After says nothing about the calls that remain.
+            const parsers = (policy?.parsers ?? HEADER_PARSERS).filter((name) =>
+                HEADER_PARSERS.includes(name)
             );
-            for (const parser of parsers) {
-                const hint = runParser(parser, headers, {
+            for (const name of parsers) {
+                const hint = BUILT_IN_PARSERS[name](headers, {
                     now,
                     resetDeltaUnit: policy?.resetDeltaUnit,
+                    headerNames: policy?.headerNames,
                 });
                 if (!hint || !Number.isFinite(hint.remaining)) continue;
                 if (hint.remaining <= 0 && hint.waitMs > 0) {

@@ -131,7 +131,17 @@ declare module "@friggframework/core" {
 
   export function parseResetHeaders(
     headers: object | undefined,
-    options?: { now?: number; resetDeltaUnit?: "s" | "ms" }
+    options?: {
+      now?: number;
+      resetDeltaUnit?: "s" | "ms";
+      /** Lists of the provider's own header names, read first. */
+      headerNames?: {
+        remaining?: string[];
+        reset?: string[];
+        resetAfter?: string[];
+        window?: string[];
+      };
+    }
   ): RateLimitHint | null;
 
   export function parseIetfRateLimit(

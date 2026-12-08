@@ -101,21 +101,24 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         expect(error.waitMs).toBeLessThanOrEqual(1_000);
     });
 
-    it("reads the module's own function parser on a 2xx", async () => {
+    it('reads the header names that the module declares on a 2xx', async () => {
         class VendorApi extends IetfApi {
             static rateLimit = {
                 scope: 'credential',
-                parsers: [
-                    (headers) => ({
-                        remaining: Number(headers.get('x-vendor-remaining')),
-                        waitMs: 10_000,
-                    }),
-                ],
+                parsers: ['resetHeaders'],
+                resetDeltaUnit: 'ms',
+                headerNames: {
+                    remaining: 'X-Vendor-Remaining',
+                    window: 'X-Vendor-Window-Ms',
+                },
             };
         }
-        const fetch = jest
-            .fn()
-            .mockResolvedValue(response(200, { 'x-vendor-remaining': '0' }));
+        const fetch = jest.fn().mockResolvedValue(
+            response(200, {
+                'x-vendor-remaining': '0',
+                'x-vendor-window-ms': '10000',
+            })
+        );
         process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
 
         await inQueueWorker(() => make(fetch, VendorApi)._get({ url }));

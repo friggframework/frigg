@@ -233,7 +233,8 @@ that the runtime does not read: only `static rateLimit` on the API class counts.
 |---|---|
 | `scope` | The key a limit counts against: `'entity'` (default), `'credential'`, `'app'`, or a synchronous function `(requester) => key` that returns a string or a number. The Requester puts it on `RateLimitError.scopeKey`, which is `undefined` when the requester has no id for the scope or the function returns another type. |
 | `minRetryAfterMs` | A wait never shorter than this. Use it when the docs say "wait 60 seconds" and the response says nothing. |
-| `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`, or a function of the module (see [A parser of the module](#a-parser-of-the-module)). Default: the three built-in parsers. A name that is not built in throws a `TypeError` when the API class is constructed. |
+| `parsers` | The header parsers to read, in order: `retryAfter`, `resetHeaders`, `ietf`. Default: all three. A name that is not built in throws a `TypeError` when the API class is constructed. |
+| `headerNames` | The provider's own names for the headers that `resetHeaders` reads: `{ remaining, reset, resetAfter, window }`, each a name or a list. They are read before the standard names. See [Provider header names](#provider-header-names). |
 | `resetDeltaUnit` | The unit of a delta in the reset headers: `'s'` (default) or `'ms'`. Set `'ms'` when the provider sends `X-RateLimit-Reset: 60000` for one minute. The size of a delta cannot show its unit (60000 s is also a real daily reset), so the parser cannot find it. Epoch values are not changed. Another value throws a `TypeError` when the API class is constructed. |
 | `classify` | Recognises a limit that is not a plain 429, or names its reason. See below. |
 | `windows`, `maxConcurrency` | The provider's limits. A window named like the `reason` (`{ name: 'burst', perMs: 10000 }`) sets the wait when no header does, unless `minRetryAfterMs` is longer. A window with `limit` and `perMs` is also a token bucket for [pacing](#pacing), and sets the spacing of retry slots and, with `shared: true`, of shared call slots; its optional `burst` (default 1) is how many calls may go at once. `maxConcurrency` describes one provider key: it sets the reduced pacing rate when the shared store fails, and the build reports it. It does not limit the queue worker. To limit the whole queue, for every tenant, the integration sets `Definition.queueWorker.maximumConcurrency` (an integer from 2 to 1000, or `false`), which becomes the SQS event source's `maximumConcurrency`. |
@@ -254,35 +255,40 @@ A parser reads the headers from a `Headers` object, a `Map`, an entries array or
 a plain object, and matches the names in any case. A time in the past waits
 0 ms. A wait that is negative, not a number or longer than 366 days is ignored.
 The package exports the parsers as `parseRetryAfter(value, { now })`,
-`parseResetHeaders(headers, { now, resetDeltaUnit })` and
+`parseResetHeaders(headers, { now, resetDeltaUnit, headerNames })` and
 `parseIetfRateLimit(headers, { now })`.
 Each returns a hint or `null`.
 
-### A parser of the module
+### Provider header names
 
-A provider that sends its own rate-limit headers (not `Retry-After`, the reset
-headers or the IETF field) can be read with a function in `parsers`:
+A provider that sends the remaining calls and the reset under its own header
+names needs no code: declare the names, and the `resetHeaders` parser reads
+them before the standard ones.
 
 ```javascript
-const windowHeaders = (headers) => {
-    const remaining = Number(headerOf(headers, 'x-vendor-ratelimit-remaining'));
-    const intervalMs = Number(headerOf(headers, 'x-vendor-ratelimit-interval-ms'));
-    if (!Number.isFinite(remaining) || !Number.isFinite(intervalMs)) return null;
-    return { remaining, waitMs: intervalMs };
-};
-
 class Api extends OAuth2Requester {
-    static rateLimit = { parsers: ['retryAfter', windowHeaders] };
+    static rateLimit = {
+        parsers: ['retryAfter', 'resetHeaders'],
+        resetDeltaUnit: 'ms',
+        headerNames: {
+            remaining: 'X-HubSpot-RateLimit-Remaining',
+            window: 'X-HubSpot-RateLimit-Interval-Milliseconds',
+        },
+    };
 }
 ```
 
-The function gets the headers in the form the parsers get them (see above) and
-`{ now, resetDeltaUnit }`. It returns `null`, or `{ waitMs }` or `{ retryAt }`
-with `remaining` and `policy` when known. It must be synchronous. A function
-that throws, returns a Promise or gives no valid time counts as `null`, and the
-next parser reads. The Requester uses it as it uses a built-in parser: for the
-wait of a throttled response, and, with pacing on, on every response, so that a
-`remaining` of 0 blocks the scope key until the time it gives.
+| Key | Header |
+|---|---|
+| `remaining` | The calls left in the window |
+| `reset` | When the window resets: a delta, epoch seconds or milliseconds, or a date, as for `X-RateLimit-Reset` |
+| `resetAfter` | A delta until the reset, as for `X-RateLimit-Reset-After` |
+| `window` | The length of the window, a delta. It gives the wait only when no reset header is sent; for a rolling window it is the longest wait |
+
+A delta is in seconds, or in milliseconds with `resetDeltaUnit: 'ms'`. An
+unknown key, or a name that is not a non-empty string, throws a `TypeError`
+when the API class is constructed. With pacing, a `remaining` of 0 blocks the
+scope key for the wait, before the provider answers 429.
 
 ### What `classify` returns
 
@@ -395,8 +401,8 @@ that every Requester in the process shares, so the new Requester of each queue
 message sees what the last one learned.
 
 1. **Headers on every response.** After each response, a 2xx too, the pacer
-   reads the `ietf` and `resetHeaders` parsers and the module's own
-   function parsers that `parsers` names (`retryAfter` is not read). When
+   reads the `ietf` and `resetHeaders` parsers that `parsers` names, with
+   the module's `headerNames` (`retryAfter` is not read). When
    `remaining` is 0, it blocks the key until the reset. A 2xx that says calls
    remain ends, in this process, each block that was set before that request
    was sent. A block that a 429 set while a slow request was in flight stays,

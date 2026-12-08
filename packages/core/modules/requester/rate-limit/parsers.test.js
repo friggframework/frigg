@@ -134,6 +134,83 @@ describe('rate-limit/parsers', () => {
     });
 
     describe('parseResetHeaders', () => {
+        describe('with the header names of the provider', () => {
+            const headerNames = {
+                remaining: ['X-Vendor-Remaining'],
+                reset: ['X-Vendor-Reset'],
+                resetAfter: ['X-Vendor-Reset-After'],
+                window: ['X-Vendor-Window'],
+            };
+
+            it('reads a named reset-after delta', () => {
+                expect(
+                    parseResetHeaders(
+                        {
+                            'x-vendor-remaining': '0',
+                            'x-vendor-reset-after': '5',
+                        },
+                        { now: NOW, headerNames }
+                    )
+                ).toMatchObject({ waitMs: 5_000, remaining: 0 });
+            });
+
+            it('reads a named reset value', () => {
+                expect(
+                    parseResetHeaders(
+                        { 'x-vendor-reset': '7' },
+                        { now: NOW, headerNames }
+                    )
+                ).toMatchObject({ waitMs: 7_000 });
+            });
+
+            it('waits the window when no reset is sent', () => {
+                expect(
+                    parseResetHeaders(
+                        {
+                            'x-vendor-remaining': '3',
+                            'x-vendor-window': '10000',
+                        },
+                        { now: NOW, headerNames, resetDeltaUnit: 'ms' }
+                    )
+                ).toEqual({
+                    waitMs: 10_000,
+                    retryAt: new Date(NOW + 10_000),
+                    remaining: 3,
+                    source: 'header',
+                });
+            });
+
+            it('prefers a reset to the window', () => {
+                expect(
+                    parseResetHeaders(
+                        { 'x-vendor-reset': '2', 'x-vendor-window': '10' },
+                        { now: NOW, headerNames }
+                    )
+                ).toMatchObject({ waitMs: 2_000 });
+            });
+
+            it('still reads the standard names', () => {
+                expect(
+                    parseResetHeaders(
+                        {
+                            'x-ratelimit-remaining': '0',
+                            'x-ratelimit-reset': '4',
+                        },
+                        { now: NOW, headerNames }
+                    )
+                ).toMatchObject({ waitMs: 4_000, remaining: 0 });
+            });
+
+            it('ignores a window that is not a delta', () => {
+                expect(
+                    parseResetHeaders(
+                        { 'x-vendor-window': 'soon' },
+                        { now: NOW, headerNames }
+                    )
+                ).toBeNull();
+            });
+        });
+
         const epochSeconds = (ms) => String(Math.floor((NOW + ms) / 1000));
 
         it.each([

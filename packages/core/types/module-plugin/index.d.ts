@@ -48,26 +48,22 @@ declare module "@friggframework/module-plugin" {
     resets?: { at: string; tz: string };
   };
 
-  export type RateLimitHeaderParser = (
-    headers: RateLimitSignal["headers"],
-    options: { now: number; resetDeltaUnit?: "s" | "ms" }
-  ) => {
-    waitMs?: number;
-    retryAt?: Date | string | number;
-    remaining?: number;
-    policy?: string;
-  } | null | undefined;
+  export type RateLimitHeaderNames = {
+    remaining?: string | string[];
+    reset?: string | string[];
+    resetAfter?: string | string[];
+    /** The length of the window, a delta (unit: resetDeltaUnit). */
+    window?: string | string[];
+  };
 
   export type RateLimitPolicy = {
     scope?: RateLimitScope;
     windows?: RateLimitWindow[];
     maxConcurrency?: number;
     minRetryAfterMs?: number;
-    /**
-     * Built-in parser names, or a module's own function for its provider's
-     * headers. A function that throws or gives no time is skipped.
-     */
-    parsers?: Array<"retryAfter" | "resetHeaders" | "ietf" | RateLimitHeaderParser>;
+    parsers?: Array<"retryAfter" | "resetHeaders" | "ietf">;
+    /** The provider's own names for the headers that resetHeaders reads. */
+    headerNames?: RateLimitHeaderNames;
     resetDeltaUnit?: "s" | "ms";
     classify?(
       signal: RateLimitSignal

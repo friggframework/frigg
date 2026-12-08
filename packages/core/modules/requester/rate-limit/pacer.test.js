@@ -258,57 +258,31 @@ describe('RateLimitPacer', () => {
             });
         });
 
-        describe('a function parser', () => {
-            const vendorHeaders = (headers) => {
-                const remaining = headers.get('x-vendor-remaining');
-                return remaining === undefined
-                    ? null
-                    : { waitMs: 10_000, remaining: Number(remaining) };
+        it('reads the header names of the provider', async () => {
+            const pacer = new RateLimitPacer({ now: clock() });
+            const policy = {
+                parsers: ['retryAfter', 'resetHeaders'],
+                resetDeltaUnit: 'ms',
+                headerNames: {
+                    remaining: ['X-Vendor-Remaining'],
+                    window: ['X-Vendor-Window-Ms'],
+                },
             };
-
-            it('blocks the key when it reads remaining 0', async () => {
-                const pacer = new RateLimitPacer({ now: clock() });
-                await pacer.observe({
-                    scopeKey: KEY,
-                    policy: { parsers: ['retryAfter', vendorHeaders] },
-                    headers: new Map([['x-vendor-remaining', '0']]),
-                    status: 200,
-                });
-                expect(await pacer.acquire({ scopeKey: KEY })).toEqual({
-                    granted: false,
-                    waitMs: 10_000,
-                    reason: 'blocked',
-                });
+            await pacer.observe({
+                scopeKey: KEY,
+                policy,
+                headers: new Map([
+                    ['x-vendor-remaining', '0'],
+                    ['x-vendor-window-ms', '10000'],
+                ]),
+                status: 200,
             });
-
-            it('does not block while requests remain', async () => {
-                const pacer = new RateLimitPacer({ now: clock() });
-                await pacer.observe({
-                    scopeKey: KEY,
-                    policy: { parsers: [vendorHeaders] },
-                    headers: new Map([['x-vendor-remaining', '5']]),
-                    status: 200,
-                });
-                expect(await pacer.acquire({ scopeKey: KEY })).toEqual({
-                    granted: true,
-                    waitMs: 0,
-                });
-            });
-
-            it('lets the next parser read when it throws', async () => {
-                const pacer = new RateLimitPacer({ now: clock() });
-                const broken = () => {
-                    throw new Error('broken');
-                };
-                await pacer.observe({
-                    scopeKey: KEY,
-                    policy: { parsers: [broken, 'ietf'] },
-                    headers: ietfHeaders(0),
-                });
-                expect(await pacer.acquire({ scopeKey: KEY })).toMatchObject({
-                    granted: false,
-                    reason: 'blocked',
-                });
+            expect(
+                await pacer.acquire({ scopeKey: KEY, policy })
+            ).toMatchObject({
+                granted: false,
+                waitMs: 10_000,
+                reason: 'blocked',
             });
         });
 

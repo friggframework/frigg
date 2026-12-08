@@ -120,15 +120,34 @@ describe('rate-limit/policy', () => {
             expect(readRateLimitPolicy(Api).scope).toBe(scope);
         });
 
-        it('keeps a function parser next to the built-in names', () => {
-            const vendorHeaders = () => null;
+        it('keeps the header names of the provider as lists', () => {
             class Api {
-                static rateLimit = { parsers: ['retryAfter', vendorHeaders] };
+                static rateLimit = {
+                    headerNames: {
+                        remaining: 'X-Vendor-Remaining',
+                        window: ['X-Vendor-Window-Ms'],
+                    },
+                };
             }
-            expect(readRateLimitPolicy(Api).parsers).toEqual([
-                'retryAfter',
-                vendorHeaders,
-            ]);
+            expect(readRateLimitPolicy(Api).headerNames).toEqual({
+                remaining: ['X-Vendor-Remaining'],
+                window: ['X-Vendor-Window-Ms'],
+            });
+        });
+
+        it.each([
+            [{ remain: 'X-A' }, 'unknown key "remain"'],
+            [{ remaining: 7 }, '"remaining" must be a header name'],
+            [{ window: [''] }, '"window" must be a header name'],
+            ['X-A', 'must be an object'],
+        ])('throws a TypeError for header names %j', (headerNames, message) => {
+            class VendorApi {
+                static rateLimit = { headerNames };
+            }
+            expect(() => readRateLimitPolicy(VendorApi)).toThrow(TypeError);
+            expect(() => readRateLimitPolicy(VendorApi)).toThrow(
+                `VendorApi.rateLimit.headerNames: ${message}`
+            );
         });
 
         it('throws a TypeError that names the class and the known parsers', () => {
@@ -671,78 +690,31 @@ describe('rate-limit/policy', () => {
             expect(hint).toMatchObject({ waitMs: 9_000, source: 'header' });
         });
 
-        describe('a function parser', () => {
-            const vendorHeaders = (headers) =>
-                headers['x-vendor-remaining'] === undefined
-                    ? null
-                    : {
-                          waitMs: Number(headers['x-vendor-interval-ms']),
-                          remaining: Number(headers['x-vendor-remaining']),
-                      };
-
-            it('gives the hint for a 429 with the header source', () => {
-                const hint = resolveRateLimitHint(
-                    { parsers: ['retryAfter', vendorHeaders] },
-                    {
-                        status: 429,
-                        headers: {
-                            'x-vendor-remaining': '0',
-                            'x-vendor-interval-ms': '10000',
-                        },
-                    },
-                    { ...options, attempt: 0, backOff }
-                );
-                expect(hint).toEqual({
-                    waitMs: 10_000,
-                    retryAt: new Date(NOW + 10_000),
-                    remaining: 0,
-                    reason: 'unknown',
-                    source: 'header',
-                });
-            });
-
-            it('takes a retryAt in place of waitMs', () => {
-                const retryAt = new Date(NOW + 4_000);
-                const hint = resolveRateLimitHint(
-                    { parsers: [() => ({ retryAt })] },
-                    { status: 429, headers: {} },
-                    { ...options, attempt: 0, backOff }
-                );
-                expect(hint).toMatchObject({ waitMs: 4_000, retryAt });
-            });
-
-            it('gets the headers, now and the reset delta unit', () => {
-                const parser = jest.fn(() => null);
-                const headers = { a: '1' };
-                resolveRateLimitHint(
-                    { parsers: [parser], resetDeltaUnit: 'ms' },
-                    { status: 429, headers },
-                    { ...options, attempt: 0, backOff }
-                );
-                expect(parser).toHaveBeenCalledWith(headers, {
-                    now: NOW,
+        it('reads the header names of the provider for a 429', () => {
+            const hint = resolveRateLimitHint(
+                {
+                    parsers: ['resetHeaders'],
                     resetDeltaUnit: 'ms',
-                });
-            });
-
-            it.each([
-                [
-                    'throws',
-                    () => {
-                        throw new Error('broken');
+                    headerNames: {
+                        remaining: ['X-Vendor-Remaining'],
+                        window: ['X-Vendor-Window-Ms'],
                     },
-                ],
-                ['returns a Promise', () => Promise.resolve({ waitMs: 5_000 })],
-                ['returns no time', () => ({ remaining: 0 })],
-                ['returns a negative wait', () => ({ waitMs: -1 })],
-                ['returns a string', () => '5000'],
-            ])('is skipped when it %s', (_label, parser) => {
-                const hint = resolveRateLimitHint(
-                    { parsers: [parser, 'retryAfter'] },
-                    { status: 429, headers: { 'retry-after': '7' } },
-                    { ...options, attempt: 0, backOff }
-                );
-                expect(hint).toMatchObject({ waitMs: 7_000, source: 'header' });
+                },
+                {
+                    status: 429,
+                    headers: {
+                        'x-vendor-remaining': '0',
+                        'x-vendor-window-ms': '10000',
+                    },
+                },
+                { ...options, attempt: 0, backOff }
+            );
+            expect(hint).toEqual({
+                waitMs: 10_000,
+                retryAt: new Date(NOW + 10_000),
+                remaining: 0,
+                reason: 'unknown',
+                source: 'header',
             });
         });
 
