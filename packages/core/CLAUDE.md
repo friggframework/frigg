@@ -174,6 +174,8 @@ packages/core/
 ├── prisma-mongodb/          # MongoDB Prisma schema
 ├── prisma-postgresql/       # PostgreSQL Prisma schema
 ├── queues/                  # SQS job queue management
+├── rate-limit/              # Shared pacing state (ADR-049)
+│   └── repositories/       # RateLimitState data access (port + adapters)
 ├── syncs/                   # Data synchronization
 ├── token/                   # Token management
 │   └── repositories/       # Token data access
