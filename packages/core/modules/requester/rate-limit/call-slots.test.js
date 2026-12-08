@@ -221,8 +221,14 @@ describe('RateLimitPacer shared call slots', () => {
         const policy = { ...perSecond(10), maxConcurrency: 5 };
         const gates = [];
         for (let i = 0; i < 4; i++) gates.push(await acquire(pacer, policy, 0));
-        // 10 / 5 = 2 per second in this process, never the full 10.
-        expect(gates.map((g) => g.granted)).toEqual([true, true, false, false]);
+        // 10 / 5 = 2 per second in this process (one call per 500 ms), never
+        // the full 10.
+        expect(gates.map((g) => g.granted)).toEqual([
+            true,
+            false,
+            false,
+            false,
+        ]);
         expect(gates[0]).toMatchObject({ degraded: true });
         expect(pacer.logger.warn).toHaveBeenCalledTimes(1);
         // The store is paused: no second call while it is down.

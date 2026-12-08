@@ -163,11 +163,13 @@ function windowBurst(window) {
     return Math.min(burst, window.limit);
 }
 
+// Holds `burst` tokens and refills so that no window of `perMs` gets more than
+// `limit` calls.
 class TokenBucket {
-    constructor({ limit, perMs, ratePerMs }, now) {
-        this.capacity = limit;
-        this.ratePerMs = ratePerMs ?? limit / perMs;
-        this.tokens = limit;
+    constructor({ limit, perMs, ratePerMs, burst }, now) {
+        this.capacity = windowBurst({ limit, burst });
+        this.ratePerMs = ratePerMs ?? (limit - this.capacity + 1) / perMs;
+        this.tokens = this.capacity;
         this.updatedAt = now;
     }
 

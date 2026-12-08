@@ -187,7 +187,7 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         class Windowed extends IetfApi {
             static rateLimit = {
                 scope: 'credential',
-                windows: [{ name: 'burst', limit: 2, perMs: 1_000 }],
+                windows: [{ name: 'burst', limit: 2, perMs: 1_000, burst: 2 }],
             };
         }
         const fetch = jest.fn().mockResolvedValue(response(200));

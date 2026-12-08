@@ -121,14 +121,53 @@ describe('RateLimitPacer', () => {
     });
 
     describe('TokenBucket', () => {
-        it('gives the full burst, then one token per interval', () => {
+        // Grants every call as soon as the bucket allows, for `ms`, and
+        // returns the most calls seen in any window of `perMs`.
+        function busiestWindow(window, ms) {
+            const bucket = new TokenBucket(window, 0);
+            const sent = [];
+            for (let now = 0; now < ms; now += 1) {
+                while (bucket.waitMs(now) === 0) {
+                    bucket.take();
+                    sent.push(now);
+                }
+            }
+            let most = 0;
+            for (let i = 0, j = 0; i < sent.length; i += 1) {
+                while (sent[i] - sent[j] >= window.perMs) j += 1;
+                most = Math.max(most, i - j + 1);
+            }
+            return most;
+        }
+
+        it('gives one call at once by default, then one per interval', () => {
             const bucket = new TokenBucket({ limit: 2, perMs: 1_000 }, 0);
-            expect(bucket.waitMs(0)).toBe(0);
-            bucket.take();
             expect(bucket.waitMs(0)).toBe(0);
             bucket.take();
             expect(bucket.waitMs(0)).toBe(500);
             expect(bucket.waitMs(500)).toBe(0);
+        });
+
+        it('gives `burst` calls at once', () => {
+            const bucket = new TokenBucket(
+                { limit: 10, perMs: 1_000, burst: 3 },
+                0
+            );
+            for (let i = 0; i < 3; i += 1) {
+                expect(bucket.waitMs(0)).toBe(0);
+                bucket.take();
+            }
+            expect(bucket.waitMs(0)).toBeGreaterThan(0);
+        });
+
+        it.each([
+            [{ limit: 110, perMs: 10_000 }],
+            [{ limit: 110, perMs: 10_000, burst: 20 }],
+            [{ limit: 10, perMs: 1_000, burst: 10 }],
+        ])('never grants more than the limit in a window: %o', (window) => {
+            expect(busiestWindow(window, 5 * window.perMs)).toBeLessThanOrEqual(
+                window.limit
+            );
         });
     });
 

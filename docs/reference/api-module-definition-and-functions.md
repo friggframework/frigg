@@ -513,11 +513,13 @@ message sees what the last one learned.
      `sent` / `slept` / `deferred`, `admission` `shared` / `degraded` /
      `local`) shows the outcome of each paced call.
 
-Without call slots, the `windows` token buckets are in each process. N
-parallel workers can each use the full burst, so the total can be N times the
-window. Each bucket starts full, so a new process can send a full burst at
-once. A module whose provider counts a fixed window, or does not say, should
-declare a limit a little under the documented one.
+Without call slots, the `windows` token buckets are in each process. A bucket
+holds `burst` tokens (default 1) and refills so that one process never sends
+more than `limit` calls in any window of `perMs`. N parallel workers can each
+send that much, so the total can be N times the window: use `shared: true`
+when several workers call one key. A module whose provider counts a fixed
+window, or does not say, should declare a limit a little under the documented
+one.
 
 A paced module may also sleep out its first short hinted 429 within
 `FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`, also in a queue worker, so a message
