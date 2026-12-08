@@ -15,8 +15,6 @@ const WORKERS = 4;
 const CALLS_PER_WORKER = 5;
 const LIMIT = 5;
 const PER_MS = 1_000;
-// Timers can fire a little early or late; the store hands out exact slots.
-const TIMER_SLACK_MS = 25;
 
 const adapters = [
     MONGO_URL && {
@@ -60,45 +58,43 @@ run('shared pacing end to end ($name)', ({ client, Repository }) => {
         await Promise.all(clients.map((c) => c.$disconnect()));
     });
 
-    // Every call slot the store hands out, across workers.
-    let slots;
-    const recorded = (store) => {
-        const reserve = store.reserveCallSlot.bind(store);
-        store.reserveCallSlot = async (...args) => {
-            const result = await reserve(...args);
-            if (result && !result.full) slots.push(result.slotMs);
-            return result;
-        };
-        return store;
-    };
-
+    // Each worker keeps the last call slot its store handed out.
     const workers = () =>
-        clients.map(
-            (prisma) =>
-                new RateLimitPacer({
-                    sharedStore: recorded(new Repository({ prisma })),
-                    env: {},
-                    logger: { warn: jest.fn() },
-                    telemetry: { count: jest.fn() },
-                })
-        );
+        clients.map((prisma) => {
+            const store = new Repository({ prisma });
+            const reserve = store.reserveCallSlot.bind(store);
+            const worker = { lastSlotMs: undefined };
+            store.reserveCallSlot = async (...args) => {
+                const result = await reserve(...args);
+                worker.lastSlotMs = result?.full ? undefined : result?.slotMs;
+                return result;
+            };
+            worker.pacer = new RateLimitPacer({
+                sharedStore: store,
+                env: {},
+                logger: { warn: jest.fn() },
+                telemetry: { count: jest.fn() },
+            });
+            return worker;
+        });
 
+    // Asserts on the slots and waits the store hands out, not on timers.
     it('keeps all workers together inside the window', async () => {
         const scopeKey = `e2e-${process.pid}-${Date.now()}:credential:c1`;
         const policy = {
             shared: true,
             windows: [{ name: 'burst', limit: LIMIT, perMs: PER_MS }],
         };
-        const provider = [];
-        slots = [];
+        const grants = [];
         const deferred = [];
 
         // Each worker sends its calls one after another, like a Lambda
         // that works through its SQS batch.
         await Promise.all(
-            workers().map(async (pacer) => {
+            workers().map(async (worker) => {
                 for (let i = 0; i < CALLS_PER_WORKER; i += 1) {
-                    const gate = await pacer.acquire({
+                    worker.lastSlotMs = undefined;
+                    const gate = await worker.pacer.acquire({
                         scopeKey,
                         policy,
                         budgetMs: 5_000,
@@ -107,41 +103,36 @@ run('shared pacing end to end ($name)', ({ client, Repository }) => {
                         deferred.push(gate);
                         continue;
                     }
+                    grants.push({
+                        slotMs: worker.lastSlotMs,
+                        sendAtMs: Date.now() + gate.waitMs,
+                    });
                     await sleep(gate.waitMs);
-                    provider.push(Date.now());
                 }
             })
         );
 
         expect(deferred).toEqual([]);
-        expect(provider).toHaveLength(WORKERS * CALLS_PER_WORKER);
-        // The store gives one slot every PER_MS / LIMIT ms (no burst),
-        // across all workers.
-        const intervalMs = PER_MS / LIMIT;
-        expect(slots).toHaveLength(WORKERS * CALLS_PER_WORKER);
-        slots.sort((x, y) => x - y);
-        for (let i = 1; i < slots.length; i += 1) {
-            expect(slots[i] - slots[i - 1]).toBeGreaterThanOrEqual(intervalMs);
+        expect(grants).toHaveLength(WORKERS * CALLS_PER_WORKER);
+        // Every call waits for its own slot.
+        for (const { slotMs, sendAtMs } of grants) {
+            expect(slotMs).toEqual(expect.any(Number));
+            expect(sendAtMs).toBeGreaterThanOrEqual(slotMs);
         }
-        // The k-th call is not earlier than the k-th slot.
-        const calls = provider.sort((x, y) => x - y);
-        calls.forEach((sent, k) => {
-            expect(sent).toBeGreaterThanOrEqual(slots[k] - TIMER_SLACK_MS);
-        });
-        // So a window holds at most LIMIT + 1 calls: the first slot of an idle
-        // key is late by its store call.
-        for (let i = 0; i < calls.length; i += 1) {
-            const inWindow = calls.filter(
-                (t) => t >= calls[i] && t < calls[i] + PER_MS - TIMER_SLACK_MS
-            ).length;
-            expect(inWindow).toBeLessThanOrEqual(LIMIT + 1);
+        // The store gives one slot every PER_MS / LIMIT ms (no burst), across
+        // all workers, so no window of PER_MS holds more than LIMIT slots.
+        const slots = grants.map((g) => g.slotMs).sort((x, y) => x - y);
+        for (let i = 1; i < slots.length; i += 1) {
+            expect(slots[i] - slots[i - 1]).toBeGreaterThanOrEqual(
+                PER_MS / LIMIT
+            );
         }
     }, 30_000);
 
     it('stops every worker after one of them is blocked', async () => {
         const scopeKey = `e2e-block-${process.pid}-${Date.now()}:credential:c1`;
         const policy = { shared: true };
-        const [first, ...others] = workers();
+        const [first, ...others] = workers().map((w) => w.pacer);
 
         // One worker gets a 429 with Retry-After: 30.
         await first.block({

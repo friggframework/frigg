@@ -165,6 +165,7 @@ describe('Requester pacing (ADR-049 section 6)', () => {
             .fn()
             .mockResolvedValueOnce(response(200, ietfHeaders(5)))
             .mockResolvedValue(response(429, ietfHeaders(0)));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
 
         await inQueueWorker(() => make(fetch)._get({ url }));
         const errors = [];
@@ -174,14 +175,15 @@ describe('Requester pacing (ADR-049 section 6)', () => {
                     (e) => e
                 )
             );
-            // The block from the first 429 defers the others without a call.
         }
 
-        const retryAts = errors.map((e) => e.retryAt.getTime());
+        // Only the first of the three is sent: its 429 blocks the key.
+        expect(fetch).toHaveBeenCalledTimes(2);
         expect(errors.every((e) => e instanceof RateLimitError)).toBe(true);
-        expect(errors.every((e) => e.paced)).toBe(true);
-        expect(new Set(retryAts).size).toBe(3);
+        expect(errors.map((e) => e.preempted)).toEqual([undefined, true, true]);
+        const retryAts = errors.map((e) => e.retryAt.getTime());
         expect(retryAts[1] - retryAts[0]).toBeGreaterThanOrEqual(90);
+        expect(retryAts[2] - retryAts[1]).toBeGreaterThanOrEqual(90);
     });
 
     it('takes the window of the module as a token bucket', async () => {
@@ -510,6 +512,29 @@ describe('Requester pacing (ADR-049 section 6)', () => {
             .map(([, , labels]) => labels.status);
         expect(statuses).toEqual(['ok', 'paced']);
     });
+    it('blocks the key for the back-off step of a 429 with no wait header', async () => {
+        const fetch = jest
+            .fn()
+            .mockResolvedValueOnce(response(429))
+            .mockResolvedValue(response(200));
+        process.env.FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS = '0';
+
+        const error = await inQueueWorker(() =>
+            make(fetch)._get({ url })
+        ).catch((e) => e);
+
+        // The retry after the 1 s back-off step meets the block and is not sent.
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(error).toMatchObject({ paced: true });
+        expect(error.preempted).toBeUndefined();
+        const gate = await pacer.acquire({
+            scopeKey: 'acme:credential:c1',
+            policy: IetfApi.rateLimit,
+        });
+        expect(gate.granted).toBe(false);
+        expect(gate.waitMs).toBeLessThanOrEqual(1_000);
+    });
+
     it('a 429 with no wait header does not block the key for minRetryAfterMs', async () => {
         class SlowRetryApi extends IetfApi {
             static rateLimit = {
