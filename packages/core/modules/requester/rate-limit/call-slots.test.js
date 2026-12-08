@@ -1,10 +1,10 @@
 const { RateLimitPacer } = require('./pacer');
 const {
     RateLimitStateRepositoryMemory,
-} = require('./state/rate-limit-state-repository-memory');
+} = require('../../../rate-limit/repositories/rate-limit-state-repository-memory');
 const {
     computeCallSlot,
-} = require('./state/rate-limit-state-repository-interface');
+} = require('../../../rate-limit/repositories/rate-limit-state-repository-interface');
 
 const KEY = 'acme:custom:k1';
 const BUDGET = 5_000;

@@ -8,7 +8,7 @@ const {
  * never loads Prisma.
  */
 function createRateLimitStateRepository({ dbType } = {}) {
-    const type = dbType ?? require('../../../../database/config').DB_TYPE;
+    const type = dbType ?? require('../../database/config').DB_TYPE;
     switch (type) {
         case 'postgresql': {
             const {

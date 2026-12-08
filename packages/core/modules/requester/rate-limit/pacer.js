@@ -2,8 +2,8 @@ const { createHash, createHmac } = require('node:crypto');
 const { BUILT_IN_PARSERS, headerValue } = require('./parsers');
 const {
     RateLimitStateRepositoryMemory,
-} = require('./state/rate-limit-state-repository-memory');
-const { SLOTS_FULL } = require('./state/rate-limit-state-repository-interface');
+} = require('../../../rate-limit/repositories/rate-limit-state-repository-memory');
+const { SLOTS_FULL } = require('../../../rate-limit/repositories/rate-limit-state-repository-interface');
 
 // ADR-049 section 6: pacing. 2a is the in-process part (token buckets from
 // `windows`, a block from the headers). 2b is the shared part: the block, the
@@ -376,7 +376,7 @@ class RateLimitPacer {
             } else {
                 const {
                     createRateLimitStateRepository,
-                } = require('./state/rate-limit-state-repository-factory');
+                } = require('../../../rate-limit/repositories/rate-limit-state-repository-factory');
                 this._sharedStore = createRateLimitStateRepository();
             }
         } catch (error) {

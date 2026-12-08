@@ -10,7 +10,7 @@ const {
 } = require('./pacer');
 const {
     RateLimitStateRepositoryMemory,
-} = require('./state/rate-limit-state-repository-memory');
+} = require('../../../rate-limit/repositories/rate-limit-state-repository-memory');
 
 const KEY = 'acme:credential:c1';
 const ietfHeaders = (remaining) =>

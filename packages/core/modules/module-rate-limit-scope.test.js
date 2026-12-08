@@ -15,7 +15,7 @@ const {
 const { computeScopeKey } = require('./requester/rate-limit/policy');
 const {
     RateLimitStateRepositoryMemory,
-} = require('./requester/rate-limit/state/rate-limit-state-repository-memory');
+} = require('../rate-limit/repositories/rate-limit-state-repository-memory');
 const { runWithInvocationDeadline } = require('../core/invocation-deadline');
 
 // A module built the way the framework builds it: the API gets the Module as

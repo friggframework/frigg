@@ -4,7 +4,7 @@ const { runWithInvocationDeadline } = require('../../core/invocation-deadline');
 const { RateLimitPacer, setRateLimitPacer } = require('./rate-limit/pacer');
 const {
     RateLimitStateRepositoryMemory,
-} = require('./rate-limit/state/rate-limit-state-repository-memory');
+} = require('../../rate-limit/repositories/rate-limit-state-repository-memory');
 
 const url = 'https://api.example.com/contacts';
 

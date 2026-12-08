@@ -10,10 +10,10 @@
 const { RateLimitPacer } = require('./pacer');
 const {
     RateLimitStateRepositoryMongo,
-} = require('./state/rate-limit-state-repository-mongo');
+} = require('../../../rate-limit/repositories/rate-limit-state-repository-mongo');
 const {
     RateLimitStateRepositoryPostgres,
-} = require('./state/rate-limit-state-repository-postgres');
+} = require('../../../rate-limit/repositories/rate-limit-state-repository-postgres');
 
 const MONGO_URL = process.env.RATE_LIMIT_STATE_PARITY_MONGO_URL;
 const POSTGRES_URL = process.env.RATE_LIMIT_STATE_PARITY_POSTGRES_URL;

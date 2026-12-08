@@ -35,7 +35,7 @@ const adapters = [
         client: () => {
             const {
                 PrismaClient,
-            } = require('../../../../generated/prisma-mongodb');
+            } = require('../../generated/prisma-mongodb');
             return new PrismaClient({ datasourceUrl: MONGO_URL });
         },
         Repository: RateLimitStateRepositoryMongo,
@@ -65,7 +65,7 @@ const adapters = [
         client: () => {
             const {
                 PrismaClient,
-            } = require('../../../../generated/prisma-postgresql');
+            } = require('../../generated/prisma-postgresql');
             return new PrismaClient({ datasourceUrl: POSTGRES_URL });
         },
         Repository: RateLimitStateRepositoryPostgres,

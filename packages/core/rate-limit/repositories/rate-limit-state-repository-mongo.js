@@ -64,7 +64,7 @@ class RateLimitStateRepositoryMongo extends RateLimitStateRepositoryInterface {
      */
     constructor({ prisma, now = Date.now } = {}) {
         super();
-        this.prisma = prisma ?? require('../../../../database/prisma').prisma;
+        this.prisma = prisma ?? require('../../database/prisma').prisma;
         this.now = now;
         this._ttlIndex = null;
         this._ttlIndexRetryAt = 0;
