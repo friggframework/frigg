@@ -37,7 +37,9 @@ const {
     queueWorkerConcurrencySource,
     queueWorkerMaximumConcurrency,
 } = require('./queue-worker-concurrency');
-const { bundledPrismaEngineExcludes } = require('../shared/lambda-architectures');
+const {
+    bundledPrismaEngineExcludes,
+} = require('../shared/lambda-architectures');
 const {
     INTEGRATION_QUEUE_MAX_RECEIVE_COUNT,
     QUEUE_MAX_RECEIVE_COUNT_ENV,
@@ -441,9 +443,8 @@ class IntegrationBuilder extends InfrastructureBuilder {
         // Create Queue Worker function
         const queueWorkerName = `${integrationName}QueueWorker`;
         const queueWorkerReservedConcurrency = 20;
-        // ADR-049 section 6, 2a: only the integration's queueWorker setting
-        // caps the whole queue worker. A module's maxConcurrency describes one
-        // provider key and is reported, not applied.
+        // Only the integration caps the queue; a module's maxConcurrency is
+        // reported.
         const maximumConcurrency = queueWorkerMaximumConcurrency(
             integration,
             queueWorkerReservedConcurrency

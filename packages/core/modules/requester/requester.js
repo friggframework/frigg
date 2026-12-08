@@ -47,7 +47,6 @@ const PROACTIVE_REFRESH_COOLDOWN_MS = 60_000;
 // Hinted waits are bounded by time, but a provider that always answers with a
 // short Retry-After would still keep the request in a long loop.
 const MAX_HINTED_RETRIES = 10;
-// A provider hint shorter than this still blocks the key this long.
 const MIN_SCOPE_BLOCK_MS = 1_000;
 
 // This context marks the async call chain that holds the refresh slot, and
@@ -225,7 +224,7 @@ class Requester extends Delegate {
                 return result;
             } catch (err) {
                 const code = err?.status ?? err?.statusCode;
-                // A paced call was never sent: it is not a provider 429.
+                // A paced call was never sent.
                 const status = err?.preempted
                     ? 'paced'
                     : code
@@ -280,8 +279,7 @@ class Requester extends Delegate {
             await this._refreshIfExpiringSoon(url);
         }
 
-        // After the refresh: the token call is not the provider call that
-        // the pacing slot is for.
+        // Pace after the refresh: the token call needs no slot.
         await this._paceRequest(encodedUrl, options, hinted);
 
         options.headers = await this.addAuthHeaders(options.headers);
@@ -323,7 +321,6 @@ class Requester extends Delegate {
 
         try {
             let response;
-            // A 2xx ends only the rate-limit blocks set before it was sent.
             const sentAt = getRateLimitPacer().now();
             try {
                 response = await this.fetch(encodedUrl, fetchOptions);
@@ -536,9 +533,8 @@ class Requester extends Delegate {
         const untimed = hint.waitMs === undefined;
         const mayWait =
             this.backOff.length > 0 && hinted.retries < MAX_HINTED_RETRIES;
-        // A paced module may sleep out its first short hinted 429 inside the
-        // pacing cap, even in a queue worker (budget 0 there): a deferral
-        // would replay every call the message already made.
+        // Sleep out a short first 429 in the pacing cap: a deferral replays the
+        // whole message.
         const pacedRetryMs =
             hinted.retries === 0 && this._pacingScopeKey()
                 ? maxPacingWaitMs()
@@ -562,8 +558,7 @@ class Requester extends Delegate {
                   budgetMs,
                   random: this._random,
               });
-        // Block the key for the provider's time only. minRetryAfterMs and
-        // the jitter delay this message, not every other call on the key.
+        // minRetryAfterMs and jitter delay this message only, not the key.
         if (!untimed) {
             await this._blockScope(
                 Date.now() +
@@ -602,14 +597,11 @@ class Requester extends Delegate {
         if (retryWaitMs !== undefined && this._pacingScopeKey()) {
             rateLimitError.paced = true;
         }
-        // The queue worker spreads only the retries of a module that
-        // declared a policy. No policy, no change (ADR-049 A.4).
         if (this._rateLimitPolicy) rateLimitError.declaredPolicy = true;
         throw this._maybeFlagTimeoutDuringBodyRead(rateLimitError, timeoutMs);
     }
 
-    // ADR-049 section 6: pacing. Every requester in the process shares one
-    // pacer, so a new requester for each queue message still sees the block.
+    // One pacer per process, so a new requester per message sees the block.
     _pacingScopeKey() {
         const policy = this._rateLimitPolicy;
         if (!policy || policy.pacing === false || !pacingEnabled()) {
@@ -619,17 +611,16 @@ class Requester extends Delegate {
     }
 
     async _paceRequest(encodedUrl, options, hinted) {
-        // A token request must not wait for the key, or defer: a refused
-        // token call fails the refresh or the grant, and the credential is
-        // marked invalid although nothing was sent.
+        // A token call never waits or defers: a refused one invalidates the
+        // credential.
         if (this._isExemptFromPacing(encodedUrl)) return;
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey) return;
 
         const policy = this._rateLimitPolicy;
         const pacer = getRateLimitPacer();
-        // A short pacing sleep costs less than a deferral, so it may pass the
-        // caller's hinted-wait budget (0 in a queue worker), up to a cap.
+        // A short sleep costs less than a deferral, so it may pass the budget,
+        // up to a cap.
         const budgetMs = inProcessBudgetMs({
             maxInProcessWaitMs: Math.max(
                 invocationMaxInProcessWaitMs(),
@@ -652,8 +643,7 @@ class Requester extends Delegate {
                 await new Promise((resolve) =>
                     setTimeout(resolve, gate.waitMs)
                 );
-                // A 429 seen while this call slept blocks the key: wait it
-                // out inside the budget, else do not send.
+                // A 429 seen during the sleep blocks the key.
                 const blockMs = pacer.localBlockedUntil(scopeKey) - Date.now();
                 if (blockMs > 0) {
                     if (blockMs > budgetMs - gate.waitMs) {
@@ -688,8 +678,7 @@ class Requester extends Delegate {
         });
     }
 
-    // The call is not sent: throw a preempted RateLimitError, so the queue
-    // worker defers the message (free, see queue-deferral.js).
+    // Not sent: the queue worker defers the message.
     async _deferPaced({ gate, pacer, scopeKey, policy, encodedUrl, options }) {
         const now = Date.now();
         const retryAt = await pacer.reserveRetry({
@@ -716,8 +705,7 @@ class Requester extends Delegate {
         throw error;
     }
 
-    // One counter for pacing outcomes, with low-cardinality labels only
-    // (never the scope key).
+    // Low-cardinality labels only, never the scope key.
     _countPaced(gate, outcome) {
         if (outcome === 'sent' && !gate.shared && !gate.degraded) return;
         try {
@@ -731,13 +719,11 @@ class Requester extends Delegate {
                     : 'local',
             });
         } catch {
-            // Telemetry must never stop a request.
+            // Telemetry never stops a request.
         }
     }
 
     async _observeRateLimit(response, url, sentAt) {
-        // A token endpoint can count on its own limit: its headers must not
-        // block the API key.
         if (this._isExemptFromPacing(url)) return;
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey || !response?.headers) return;
@@ -761,7 +747,6 @@ class Requester extends Delegate {
         });
     }
 
-    // The wait of a thrown RateLimitError, spread across the scope's backlog.
     async _spreadRetryWaitMs(waitMs) {
         const scopeKey = this._pacingScopeKey();
         if (!scopeKey) return waitMs;
@@ -1137,13 +1122,7 @@ class Requester extends Delegate {
         return false;
     }
 
-    /**
-     * True for a request that pacing must not touch: any request of this
-     * instance's own refresh, and any call to its token endpoint (a refresh,
-     * a code exchange, a client-credentials or password grant). The token
-     * endpoint often has its own limit, and a refused token call would mark
-     * the credential invalid.
-     */
+    /** Token calls and this instance's refresh are never paced. */
     _isExemptFromPacing(url) {
         return this._isInsideRefreshFlow() || this._isTokenRequest(url);
     }

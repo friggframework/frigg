@@ -131,10 +131,8 @@ function parseResetValue(text, now, deltaToMs, extra) {
 }
 
 /**
- * `headerNames` adds a provider's own names, read before the standard ones:
- * `{ remaining, reset, resetAfter, window }`, each a list. `window` is the
- * length of the provider's window, a delta. It gives the wait only when no
- * reset is sent: for a rolling window it is the longest wait.
+ * `headerNames` (`{ remaining, reset, resetAfter, window }`) are read before
+ * the standard names. `window` is the wait only when no reset is sent.
  */
 function parseResetHeaders(
     headers,

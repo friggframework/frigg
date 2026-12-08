@@ -57,14 +57,14 @@ class Worker {
         const records = get(params, 'Records');
         const batchItemFailures = [];
 
-        console.log(
-            `[Worker] run: processing ${records.length} record(s)`
-        );
+        console.log(`[Worker] run: processing ${records.length} record(s)`);
 
         for (const record of records) {
             await runMessageScope(record, async () => {
                 // messageId, receiveCount and the event come from the scope.
-                log.debug('Record started', { eventName: 'frigg.worker.record_started' });
+                log.debug('Record started', {
+                    eventName: 'frigg.worker.record_started',
+                });
 
                 const delivery = readQueueDelivery(record);
                 let runParams;
@@ -73,7 +73,9 @@ class Worker {
                     this._validateParams(runParams);
                     await this._run(runParams, context, delivery);
                     await this._clearDeferredState(record, runParams, delivery);
-                    log.debug('Record succeeded', { eventName: 'frigg.worker.record_succeeded' });
+                    log.debug('Record succeeded', {
+                        eventName: 'frigg.worker.record_succeeded',
+                    });
                 } catch (error) {
                     let deferralResult;
                     if (error.isRateLimited && runParams) {
@@ -146,7 +148,9 @@ class Worker {
                             ...skippedDeferral,
                         });
                     }
-                    batchItemFailures.push({ itemIdentifier: record.messageId });
+                    batchItemFailures.push({
+                        itemIdentifier: record.messageId,
+                    });
                 }
             });
         }
@@ -227,9 +231,7 @@ class Worker {
         const limits = readDeferralLimits();
         const knownRetryAt = validDate(error.retryAt);
         const earliest = knownRetryAt ?? new Date(now + limits.probeMs);
-        // The requester already spread a paced error over the key's slots.
-        // An error from a module with no rate-limit policy keeps its exact
-        // retryAt: no policy, no change (ADR-049 A.4).
+        // Paced errors are already spread; no policy keeps the exact retryAt.
         const retryAt =
             error.paced || error.declaredPolicy !== true
                 ? earliest

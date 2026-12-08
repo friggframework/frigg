@@ -1,12 +1,5 @@
-/*
- * End to end: several worker processes (one pacer and one database client
- * each) call one provider key through the real RateLimitState table. The
- * provider counts the calls it gets; the test checks that the workers
- * together stay inside the module's window, with real timers.
- *
- * Needs the same URLs as the state repository suite:
- *   RATE_LIMIT_STATE_PARITY_MONGO_URL, RATE_LIMIT_STATE_PARITY_POSTGRES_URL
- */
+// Several workers (own pacer and client each) share one key through the real
+// RateLimitState table. Needs RATE_LIMIT_STATE_PARITY_{MONGO,POSTGRES}_URL.
 const { RateLimitPacer } = require('./pacer');
 const {
     RateLimitStateRepositoryMongo,
@@ -130,19 +123,13 @@ run('shared pacing end to end ($name)', ({ client, Repository }) => {
         for (let i = 1; i < slots.length; i += 1) {
             expect(slots[i] - slots[i - 1]).toBeGreaterThanOrEqual(intervalMs);
         }
-        // No call goes before its slot: the k-th call is not earlier than
-        // the k-th slot. (A worker whose store call was slow sends late, so
-        // two sends can be closer than one interval.)
+        // The k-th call is not earlier than the k-th slot.
         const calls = provider.sort((x, y) => x - y);
         calls.forEach((sent, k) => {
             expect(sent).toBeGreaterThanOrEqual(slots[k] - TIMER_SLACK_MS);
         });
-        // So a window of PER_MS holds at most LIMIT calls, plus one. Known
-        // limit: a slot that starts now (an idle key) is late by the time
-        // its store call took (on MongoDB about 100 ms when several workers
-        // insert the first document of a key at once). That call then sits
-        // closer to the next one. A token-bucket or fixed-window provider
-        // accepts that; a strict sliding-log limit can see one call too many.
+        // So a window holds at most LIMIT + 1 calls: the first slot of an idle
+        // key is late by its store call.
         for (let i = 0; i < calls.length; i += 1) {
             const inWindow = calls.filter(
                 (t) => t >= calls[i] && t < calls[i] + PER_MS - TIMER_SLACK_MS

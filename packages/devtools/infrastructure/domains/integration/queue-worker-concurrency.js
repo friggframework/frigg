@@ -1,18 +1,8 @@
 /**
- * ADR-049 section 6, pacing 2a: the queue worker's maximum concurrency.
- *
- * `maximumConcurrency` limits the whole queue of the integration, for every
- * tenant, while a module's `maxConcurrency` (in `static rateLimit`)
- * describes one key of the provider. So only the integration sets it:
- * `Definition.queueWorker.maximumConcurrency` is an integer from 2 to 1000
- * (the AWS bounds of the SQS event source's `maximumConcurrency`), or
- * `false`. With no setting, devtools sets no limit, and the build only says
- * which value the modules declare. Shared call slots pace each key, so the
- * queue needs no limit to keep a key's rate. The value is never more than
- * the worker's reserved concurrency. An SQS event source that hits
- * `maximumConcurrency` leaves the messages in the queue: unlike a lower
- * reserved concurrency, it does not throttle them and does not spend their
- * receives.
+ * The queue worker's SQS `maximumConcurrency`, set only by
+ * `Definition.queueWorker.maximumConcurrency` (2 to 1000, or `false`).
+ * A module's `maxConcurrency` describes one provider key: it is reported, not
+ * applied.
  */
 
 const SQS_MIN_MAXIMUM_CONCURRENCY = 2;
@@ -25,7 +15,6 @@ function moduleApiClasses(integration) {
         .filter((API) => typeof API === 'function');
 }
 
-/** The smallest declared `maxConcurrency`, or undefined. */
 function declaredMaxConcurrency(integration) {
     let smallest;
     for (const API of moduleApiClasses(integration)) {
@@ -44,11 +33,8 @@ function declaredMaxConcurrency(integration) {
 }
 
 /**
- * Where the value comes from. `value` is set only by the integration's own
- * setting; `advised` is the smallest `maxConcurrency` of the modules, which
- * the build reports and does not apply.
- * Throws for a setting that is neither an integer from 2 to 1000 nor `false`.
- * @returns {{ value: number|undefined, advised: number|undefined, source: 'integration'|'off'|'none' }}
+ * @returns {{ value: number|undefined, advised: number|undefined,
+ *   source: 'integration'|'off'|'none' }}
  */
 function queueWorkerConcurrencySource(integration) {
     const setting = integration?.Definition?.queueWorker?.maximumConcurrency;
@@ -69,11 +55,7 @@ function queueWorkerConcurrencySource(integration) {
     );
 }
 
-/**
- * @returns {number|undefined} the SQS `maximumConcurrency` for the queue
- *   worker, or undefined when the integration sets none, turns it off, or
- *   sets a value that is not below the reserved concurrency.
- */
+/** Undefined when unset, off, or not below the reserved concurrency. */
 function queueWorkerMaximumConcurrency(integration, reservedConcurrency) {
     const { value } = queueWorkerConcurrencySource(integration);
     if (value === undefined) return undefined;

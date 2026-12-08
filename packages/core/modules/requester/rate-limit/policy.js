@@ -49,7 +49,6 @@ function readParsers(raw, owner) {
 
 const HEADER_NAME_KEYS = ['remaining', 'reset', 'resetAfter', 'window'];
 
-// A provider's own rate-limit header names, for the resetHeaders parser.
 function readHeaderNames(raw, owner) {
     if (raw.headerNames === undefined) return undefined;
     const fail = (message) => {
@@ -104,15 +103,10 @@ function normalizePolicy(raw, owner) {
         policy.maxConcurrency = raw.maxConcurrency;
     }
     if (Array.isArray(raw.windows)) policy.windows = raw.windows;
-    // Pacing (ADR-049 section 6) is on for every module that declares a
-    // policy. `pacing: false` turns it off. `shared: true` keeps the block
-    // and the retry slots in the app database, for parallel workers.
+    // On for every declared policy; `shared: true` keeps state in the database.
     if (raw.pacing === false) policy.pacing = false;
     if (raw.shared === true) policy.shared = true;
-    // With `shared: true`, every call takes a shared call slot when the
-    // shortest window is short (see the pacer). `sharedCalls: false` keeps
-    // only the shared block and retry slots; `true` forces call slots for a
-    // longer window too.
+    // `sharedCalls` forces (true) or stops (false) shared call slots.
     if (typeof raw.sharedCalls === 'boolean') {
         policy.sharedCalls = raw.sharedCalls;
     }
@@ -250,11 +244,9 @@ function staticHint(policy, reason, now) {
 }
 
 /**
- * How long a throttle blocks the whole scope key: the provider's time only.
- * A parsed or classified hint gives it directly. A static hint is
- * `max(window.perMs, minRetryAfterMs)`; only the named window is the
- * provider's, so `minRetryAfterMs` delays the one message, not the key.
- * Returns 0 when the provider gave no time.
+ * How long a throttle blocks the whole key: the provider's time only, or 0.
+ * A static hint uses the named window; `minRetryAfterMs` delays only the
+ * message.
  */
 function scopeBlockMs(hint, policy) {
     if (!hint || !Number.isFinite(hint.waitMs)) return 0;

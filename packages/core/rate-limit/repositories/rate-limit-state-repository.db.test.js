@@ -1,14 +1,6 @@
-/**
- * The shared rate-limit store (the RateLimitState table) against real
- * databases, with parallel workers. Each worker is its own Prisma client,
- * like a separate Lambda container.
- *
- * Skipped unless a database URL is set:
- * - RATE_LIMIT_STATE_PARITY_MONGO_URL (a replica set) runs the Mongo adapter,
- *   which MongoDB and DocumentDB both use.
- * - RATE_LIMIT_STATE_PARITY_POSTGRES_URL (prisma-postgresql migrations
- *   applied) runs the PostgreSQL adapter.
- */
+// The RateLimitState repositories on real databases, one Prisma client per
+// worker. Needs RATE_LIMIT_STATE_PARITY_MONGO_URL (replica set) or
+// RATE_LIMIT_STATE_PARITY_POSTGRES_URL (migrations applied).
 const {
     RateLimitStateRepositoryMongo,
 } = require('./rate-limit-state-repository-mongo');
@@ -33,9 +25,7 @@ const adapters = [
     MONGO_URL && {
         name: 'mongo',
         client: () => {
-            const {
-                PrismaClient,
-            } = require('../../generated/prisma-mongodb');
+            const { PrismaClient } = require('../../generated/prisma-mongodb');
             return new PrismaClient({ datasourceUrl: MONGO_URL });
         },
         Repository: RateLimitStateRepositoryMongo,

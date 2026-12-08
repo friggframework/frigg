@@ -2,11 +2,7 @@ const {
     RateLimitStateRepositoryMemory,
 } = require('./rate-limit-state-repository-memory');
 
-/**
- * The shared store for the app's database type: the `RateLimitState` table
- * (collection). Required lazily, so a requester that never uses shared state
- * never loads Prisma.
- */
+/** Adapters load lazily, so Prisma loads only when shared state is used. */
 function createRateLimitStateRepository({ dbType } = {}) {
     const type = dbType ?? require('../../database/config').DB_TYPE;
     switch (type) {

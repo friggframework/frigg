@@ -6,30 +6,16 @@ const {
     slotStepMs,
 } = require('./rate-limit-state-repository-interface');
 
-// Each process deletes expired rows at most this often.
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 const PRUNE_BATCH = 1_000;
-// No limit: the largest bigint, so a WHERE on it always passes.
 const NO_LIMIT = 9223372036854775807n;
 
 /**
- * PostgreSQL: one row of "RateLimitState" for each scope key. The table is
- * narrow, has no secondary index and a fillfactor of 50 (see its migration),
- * so the frequent updates stay HOT and vacuum has little to do. It is apart
- * from the business tables: a lock or a migration on "Entity" never stops a
- * paced call.
- *
- * Each write is one `INSERT ... ON CONFLICT DO UPDATE` statement. PostgreSQL
- * locks the row and evaluates the SET and the WHERE on the newest row
- * version, so concurrent workers each get their own slot and a block only
- * moves later. A conflict WHERE that is false writes nothing.
+ * PostgreSQL adapter: each write is one `INSERT ... ON CONFLICT DO UPDATE`, so
+ * concurrent workers never share a slot. The table has fillfactor 50 and no
+ * secondary index, so updates stay HOT.
  */
 class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface {
-    /**
-     * @param {Object} [options]
-     * @param {Object} [options.prisma]
-     * @param {() => number} [options.now] the clock for the expiry delete
-     */
     constructor({ prisma, now = Date.now } = {}) {
         super();
         this.prisma = prisma ?? require('../../database/prisma').prisma;
@@ -71,8 +57,6 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
         const notAfterMs = notAfter ? BigInt(notAfter.getTime()) : NO_LIMIT;
         if (notBeforeMs > notAfterMs) return SLOTS_FULL;
         const retention = BigInt(STATE_RETENTION_MS);
-        // slot = max(nextSlotMs, notBefore); the row stores slot + step and
-        // RETURNING gives it back. A new row starts at notBefore.
         const rows = await this.prisma.$queryRaw`
             INSERT INTO "RateLimitState" AS t
                 ("scopeKey", "nextSlotMs", "expiresAt")
@@ -94,7 +78,6 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
                   <= ${notAfterMs}::bigint
             RETURNING "nextSlotMs"`;
         this._maybePrune();
-        // No row: every slot up to notAfter is taken.
         if (rows.length === 0) return SLOTS_FULL;
         return new Date(Number(rows[0].nextSlotMs) - Number(step));
     }
@@ -109,10 +92,7 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
         const tolerance = BigInt(Math.max(0, Math.floor(toleranceMs)));
         const horizon = BigInt(Math.max(0, Math.floor(horizonMs)));
         const retention = BigInt(STATE_RETENTION_MS);
-        // tat = max(nextCallMs, blockedUntil); slot = max(now, blocked,
-        // tat - tolerance). A new row has no block and no tat: slot = now.
-        // RETURNING sees the new nextCallMs = max(tat, now) + step, so
-        // slot = max(now, blocked, new - step - tolerance).
+        // RETURNING gives the new nextCallMs; the slot is derived from it.
         const rows = await this.prisma.$queryRaw`
             INSERT INTO "RateLimitState" AS t
                 ("scopeKey", "nextCallMs", "expiresAt")
@@ -146,8 +126,7 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
                 ) AS "slotMs"`;
         this._maybePrune();
         if (rows.length > 0) return { slotMs: Number(rows[0].slotMs) };
-        // No row: the next slot is past the horizon. Read it for the retry
-        // time; nothing was written.
+        // Past the horizon: nothing was written; read the next slot.
         const state = await this.prisma.$queryRaw`
             SELECT COALESCE("blockedUntil", 0) AS "blocked",
                    COALESCE("nextCallMs", 0) AS "tat"
@@ -160,11 +139,7 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
         };
     }
 
-    /**
-     * Delete rows whose times all passed an hour ago, at most once every ten
-     * minutes in each process. It never holds the caller: errors are ignored,
-     * the next prune tries again.
-     */
+    /** Deletes expired rows at most every ten minutes; errors are ignored. */
     _maybePrune() {
         const now = this.now();
         if (now - this._prunedAt < PRUNE_INTERVAL_MS) return;
@@ -174,12 +149,9 @@ class RateLimitStateRepositoryPostgres extends RateLimitStateRepositoryInterface
             .catch(() => {});
     }
 
-    /** Delete expired rows, up to one batch. @returns {Promise<number>} */
     async prune(nowMs = this.now()) {
         const cutoff = BigInt(Math.floor(nowMs));
-        // The outer test is not redundant: when a worker refreshes a row
-        // after the subquery picked it, PostgreSQL waits for that worker and
-        // then tests the new row version again, so a live row stays.
+        // Re-check expiresAt: a row refreshed after the subquery must stay.
         return this.prisma.$executeRaw`
             DELETE FROM "RateLimitState" WHERE "scopeKey" IN (
                 SELECT "scopeKey" FROM "RateLimitState"

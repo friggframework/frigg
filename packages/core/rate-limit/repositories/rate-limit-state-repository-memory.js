@@ -7,11 +7,7 @@ const {
 
 const MAX_KEYS = 10_000;
 
-/**
- * In-process state. It is shared by every requester in one process (one
- * Lambda container), but not across containers. It is the reference for the
- * semantics of the shared stores.
- */
+/** Per-process state; the reference behavior for the shared adapters. */
 class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
     constructor({ maxKeys = MAX_KEYS } = {}) {
         super();
@@ -23,7 +19,6 @@ class RateLimitStateRepositoryMemory extends RateLimitStateRepositoryInterface {
         const key = String(scopeKey);
         let row = this.rows.get(key);
         if (!row) {
-            // A long-lived process can see many keys. Drop the oldest one.
             if (this.rows.size >= this.maxKeys) {
                 this.rows.delete(this.rows.keys().next().value);
             }
