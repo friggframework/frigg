@@ -466,11 +466,14 @@ message sees what the last one learned.
    MongoDB). Each process reads the block at most once per
    `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (default 1 s). A store call that fails,
    or takes more than `FRIGG_RATE_LIMIT_SHARED_TIMEOUT_MS` (default 1 s),
-   never stops a call: the pacer logs `frigg.rate_limit.shared_state_failed`,
-   counts `frigg.rate_limit.shared_state_failures`, uses its process state
-   for that scope key, and tries the store again for that key after 5 s.
-   Other keys go on using the store. A store that cannot be made is tried
-   again after 5 s, for all keys.
+   does not fail the call: the pacer logs
+   `frigg.rate_limit.shared_state_failed`, counts
+   `frigg.rate_limit.shared_state_failures`, uses its process state for that
+   scope key, and tries the store again for that key after 5 s. With call
+   slots (item 7) the process state is a smaller share of the window, so
+   some calls are deferred unsent until the store answers. Other keys go on
+   using the store. A store that cannot be made is tried again after 5 s, for
+   all keys.
 7. **Shared call slots.** With `shared: true` and a `windows` entry of at
    most 60 s (or a learned `RateLimit-Policy` quota with `w` of at most 60 s), every call takes the
    next call slot of the key, so all workers together stay at the rate, not
@@ -505,7 +508,11 @@ message sees what the last one learned.
      a strict sliding-log limit can see one call too many in that window.
    - When the store fails, each process paces at `limit / maxConcurrency`
      (`maxConcurrency` defaults to 10) of the shortest window, not at the full
-     window, until the store answers again.
+     window, until the store answers again. Calls over that share are
+     deferred unsent (`preempted: true`), and an HTTP handler answers 429.
+     Run the core migrations before you set `shared: true`: without the
+     `RateLimitState` table every key stays at this share, and only the
+     `shared_state_failed` log shows why.
    - Call slots are not used for a window longer than 60 s, declared or
      learned (an hourly or daily quota would space calls far apart). `sharedCalls: true` uses them
      for a longer window too, and `sharedCalls: false` turns them off.

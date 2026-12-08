@@ -278,6 +278,9 @@ describe('Requester pacing (ADR-049 section 6)', () => {
             .mockResolvedValue(response(200, ietfHeaders(0)));
         await inQueueWorker(() => make(fetch)._get({ url }));
         const reserveRetry = jest.spyOn(pacer, 'reserveRetry');
+        // The clock moves between the calls of one message.
+        let clock = Date.now();
+        jest.spyOn(Date, 'now').mockImplementation(() => (clock += 1));
 
         const errors = await runMessageScope({ messageId: 'm-1' }, () =>
             inQueueWorker(() =>
@@ -294,7 +297,8 @@ describe('Requester pacing (ADR-049 section 6)', () => {
         expect(fetch).toHaveBeenCalledTimes(1);
         expect(errors.every((e) => e.preempted)).toBe(true);
         expect(reserveRetry).toHaveBeenCalledTimes(1);
-        expect(new Set(errors.map((e) => e.retryAt.getTime())).size).toBe(1);
+        const retryAts = errors.map((e) => e.retryAt.getTime());
+        expect(Math.max(...retryAts) - Math.min(...retryAts)).toBeLessThan(50);
     });
 
     it('takes a new retry slot for the next message', async () => {
@@ -444,6 +448,22 @@ describe('Requester pacing (ADR-049 section 6)', () => {
                 policy: TokenApi.rateLimit,
             });
             expect(gate.granted).toBe(true);
+        });
+
+        it('takes no retry slot for its 429 and is not marked paced', async () => {
+            const fetch = jest
+                .fn()
+                .mockResolvedValue(response(429, { 'retry-after': '600' }));
+            const reserveRetry = jest.spyOn(pacer, 'reserveRetry');
+            const requester = make(fetch, TokenApi);
+
+            const error = await inQueueWorker(() =>
+                requester._post({ url: tokenUrl, body: {} })
+            ).catch((e) => e);
+
+            expect(error).toBeInstanceOf(RateLimitError);
+            expect(error.paced).toBeUndefined();
+            expect(reserveRetry).not.toHaveBeenCalled();
         });
     });
 

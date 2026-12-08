@@ -502,7 +502,8 @@ the message that got the 429. No block is longer than
 `FRIGG_RATE_LIMIT_MAX_BLOCK_MS` (15 minutes by default). A store call that
 fails or takes more than 250 ms fails open, with a log and a counter, and a
 store that cannot be made is tried again after 30 s. (Item 11 changed the
-times to 1 s and 5 s; item 12 makes the pause per scope key.)
+times to 1 s and 5 s, and with call slots a failure paces at a smaller share
+instead of failing open; item 12 makes the pause per scope key.)
 
 **Deviations from the text above, and why.** They came from a production
 incident: one provider with 10 calls per second per key, and about 50

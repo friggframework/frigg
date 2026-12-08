@@ -60,6 +60,9 @@ const refreshContext = new AsyncLocalStorage();
 // One retry slot per scope key for each message (or request) context, so a
 // handler that fans out many calls does not take a slot for each of them.
 const retrySlotsByContext = new WeakMap();
+// A later deferral of the message keeps its retry slot unless it must wait
+// longer than this past it.
+const HELD_RETRY_SLACK_MS = 250;
 
 class Requester extends Delegate {
     constructor(params) {
@@ -539,12 +542,13 @@ class Requester extends Delegate {
         const untimed = hint.waitMs === undefined;
         const mayWait =
             this.backOff.length > 0 && hinted.retries < MAX_HINTED_RETRIES;
+        const paced =
+            !this._isExemptFromPacing(encodedUrl) &&
+            Boolean(this._pacingScopeKey());
         // Sleep out a short first 429 in the pacing cap: a deferral replays the
         // whole message.
         const pacedRetryMs =
-            hinted.retries === 0 && this._pacingScopeKey()
-                ? maxPacingWaitMs()
-                : 0;
+            hinted.retries === 0 && paced ? maxPacingWaitMs() : 0;
         const budgetMs = mayWait
             ? inProcessBudgetMs({
                   maxInProcessWaitMs: Math.max(
@@ -587,9 +591,12 @@ class Requester extends Delegate {
         }
 
         this._logRequestFailed(encodedUrl, options, status);
-        const retryWaitMs = untimed
-            ? undefined
-            : await this._spreadRetryWaitMs(waitMs);
+        let retryWaitMs;
+        if (!untimed) {
+            retryWaitMs = paced
+                ? await this._spreadRetryWaitMs(waitMs)
+                : waitMs;
+        }
         const rateLimitError = await RateLimitError.create({
             resource: encodedUrl,
             init: options,
@@ -600,9 +607,7 @@ class Requester extends Delegate {
             module: this._telemetryModuleLabel(),
             scopeKey: computeScopeKey(this._rateLimitPolicy, this),
         });
-        if (retryWaitMs !== undefined && this._pacingScopeKey()) {
-            rateLimitError.paced = true;
-        }
+        if (retryWaitMs !== undefined && paced) rateLimitError.paced = true;
         if (this._rateLimitPolicy) rateLimitError.declaredPolicy = true;
         throw this._maybeFlagTimeoutDuringBodyRead(rateLimitError, timeoutMs);
     }
@@ -795,7 +800,10 @@ class Requester extends Delegate {
             const held = slots.get(scopeKey);
             if (held) {
                 const at = await held.catch(() => undefined);
-                if (at && at.getTime() >= notBefore.getTime()) return at;
+                const late = notBefore.getTime() - at?.getTime();
+                if (late <= HELD_RETRY_SLACK_MS) {
+                    return late > 0 ? notBefore : at;
+                }
             }
         }
         const pending = pacer.reserveRetry({
