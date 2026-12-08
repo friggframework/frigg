@@ -1,8 +1,20 @@
 # ADR-049: Rate-Limit Awareness
 
-**Status**: Proposed  
+**Status**: Accepted  
 **Date**: 2026-09-25  
-**Deciders**: Daniel Klotz, Sean Matthews
+**Deciders**: Daniel Klotz, Sean Matthews  
+
+Phases 1-4 are in effect on `next`. Phase 5 (pacing) ships in frigg#743. Open
+questions 15-18 are not decided.
+
+## Amendment log
+
+| Date | Section | Change | Why | PR |
+|------|---------|--------|-----|----|
+| 2026-12-08 | §6 "Not now" | A distributed per-call bucket is now built: one shared call slot for each call, in the `RateLimitState` table | Reverses "Not now", which waited for data. Load test, one key at 10 calls per second and about 20 parallel queue workers: 175 provider 429s with in-process buckets and shared blocks. Each process sent about 20 times the window, and a 1 s block read through a 1 s cache arrived after the call. The data "Not now" waited for now exists. | frigg#743 |
+| 2026-12-08 | §6 "2b", open question 14 | The pacing state moves from `Entity.data` to a separate `RateLimitState` table, one row for each scope key | A first version on the entity shared the state only inside one entity. Two entities on one credential, `scope: 'app'` and a Requester with no entity each kept their own state, so together they still passed the provider limit. With call slots, each call also rewrote the `Entity` row: JSONB rewrite and indexes, row locks, dead tuples, and a MongoDB compare-and-set that lost 4 of 22 parallel callers. | frigg#743 |
+| 2026-12-08 | §1, hint shape | `source` gains `'pacer'` | An error raised before the call (`preempted: true`, no request sent) is not a provider response. To report it as `429` would misreport the provider. | frigg#743 |
+| 2026-12-08 | §7, phasing | The scope of phase 5 widens: call slots, retry slots, deferral jitter | Same incident. Without retry slots, all deferred messages of a backlog returned in the same second, and one shared `retryAt` made the storm again. | frigg#743 |
 
 ## Context
 
@@ -543,6 +555,70 @@ default handler defers it instead.
 - The Salesforce module keeps jsforce and calls `classifyRateLimit()` itself.
 - When ADR-047 lands, its reducer receives the `RATE_LIMITED` event of
   section 3.
+
+## Cost and Scale
+
+Phase 5 (frigg#743) puts the app database on the path of each outbound request.
+This section states the cost, so that a later reader does not have to find it
+again.
+
+### What the load is
+
+- **Reads.** One primary-key lookup for each scope key in each process. The
+  process caches the result for `FRIGG_RATE_LIMIT_SHARED_CACHE_MS` (1 s). The
+  volume follows the number of keys that a process works on, that is the
+  concurrency, not the call volume.
+- **Writes.** One row update for each API call (the call slot), one for each
+  deferred message (the retry slot), and one for each throttle (the block). The
+  volume follows the call volume. The updates of one key serialise on one row.
+- **Prune.** Each process deletes rows whose `expiresAt` has passed, at most
+  once in 10 minutes, 1 000 rows in each batch. The table has no index on
+  `expiresAt`, so this is a sequential scan.
+- **Connections.** Each container holds its own Prisma pool. The count of
+  connections follows the number of containers, not the number of tenants.
+
+### The size this design is made for
+
+The target is a provider limit of tens of calls per second on one key. HubSpot
+is 110 calls in 10 s, one call in 90.9 ms. This is the shape of the incident
+that the phases implement. The table is narrow, and `fillfactor = 50` keeps the
+updates HOT, so the vacuum stays cheap at this rate.
+
+This design is not made for thousands of tenants that call at the same time. At
+that size, each outbound request goes to the app database, and the connections,
+the dead tuples and the row locks grow with the fleet. A single row can serialise
+only one scope key, so a provider limit of hundreds of calls per second on one
+key is also outside the target.
+
+### The plan when that size is reached
+
+Replace the store, not the algorithm. Each item of the state is one timestamp
+for each scope key: a block, a retry sequence, a call sequence. A store with an
+atomic counter and a time to live (TTL) can hold it.
+
+| Option | How it holds the state |
+|---|---|
+| Redis or ElastiCache | `INCR` on `nextCallMs`, or a short Lua script for the GCRA step. The TTL replaces `expiresAt` and the prune. |
+| DynamoDB | A conditional `UpdateItem` with `ADD`, and a TTL attribute. |
+| A separate SQL instance | The same table, apart from the app database, so a lock or a migration there never stops a paced call. |
+
+The hook exists: `setRateLimitPacer(new RateLimitPacer({ sharedStore }))`. The
+port is `read`, `block`, `reserveSlot` and `reserveCallSlot`, one row for each
+scope key. The package must export that interface, because a store contract that
+an adopter cannot subclass or test against is not a contract.
+
+The triggers, in the order that they will come:
+
+1. One scope key needs more slot writes per second than one row can serialise.
+2. The store latency uses the pacing budget (`FRIGG_RATE_LIMIT_MAX_PACING_WAIT_MS`).
+3. The count of app-database connections saturates as the containers scale.
+4. The prune cost (an index-less scan in each process) becomes visible in the
+   database metrics.
+
+This plan does not change the rule "pacing runs in the caller, from the
+`windows` of the module". The module describes the provider, the caller decides
+each wait, and the store stays a port. Which store it is becomes an operations
+choice at the point where the data says so.
 
 ## Alternatives Considered
 
