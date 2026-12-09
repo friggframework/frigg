@@ -21,6 +21,7 @@ const {
     getModulesDefinitionFromIntegrationClasses,
 } = require('../integrations/utils/map-integration-dto');
 const { processNotFound } = require('../integrations/use-cases/process-errors');
+const { isPermanentHttpError } = require('../errors/halting');
 const {
     RecordRateLimitWait,
 } = require('../integrations/use-cases/record-rate-limit-wait');
@@ -348,19 +349,9 @@ const createQueueWorker = (integrationClass) => {
                     return;
                 }
 
-                // 4xx HTTP errors are permanent — the requester already
-                // attempted token refresh (401) and backoff (429/5xx).
-                // By the time a 4xx reaches here, retrying won't help.
-                // 408 (timeout) and 429 (rate limit) are excluded — both are transient.
+                // A permanent 4xx: retrying won't help (see isPermanentHttpError).
                 const status = error.statusCode;
-                if (
-                    status &&
-                    status >= 400 &&
-                    status < 500 &&
-                    status !== 408 &&
-                    status !== 429 &&
-                    !error.isRateLimited
-                ) {
+                if (isPermanentHttpError(error)) {
                     error.isHaltError = true;
                     console.warn(
                         `[${integrationName}] Permanent ${status} error for ${params.event} — message will be discarded (no retry)`,

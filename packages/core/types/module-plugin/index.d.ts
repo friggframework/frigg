@@ -39,8 +39,21 @@ declare module "@friggframework/module-plugin" {
     name: string;
     limit?: number;
     perMs?: number;
+    /**
+     * Calls that may go at once in the shared call slots (GCRA tolerance,
+     * default 1: strict spacing of perMs / limit).
+     */
+    burst?: number;
     rollingMs?: number;
     resets?: { at: string; tz: string };
+  };
+
+  export type RateLimitHeaderNames = {
+    remaining?: string | string[];
+    reset?: string | string[];
+    resetAfter?: string | string[];
+    /** The length of the window, a delta (unit: resetDeltaUnit). */
+    window?: string | string[];
   };
 
   export type RateLimitPolicy = {
@@ -49,12 +62,29 @@ declare module "@friggframework/module-plugin" {
     maxConcurrency?: number;
     minRetryAfterMs?: number;
     parsers?: Array<"retryAfter" | "resetHeaders" | "ietf">;
+    /** The provider's own names for the headers that resetHeaders reads. */
+    headerNames?: RateLimitHeaderNames;
     resetDeltaUnit?: "s" | "ms";
     classify?(
       signal: RateLimitSignal
     ): Partial<Omit<RateLimitHint, "source">> & {
       source?: "header" | "body" | "static";
     } | null | undefined;
+    /** Pace calls on the scope key before they are sent (default true). */
+    pacing?: boolean;
+    /**
+     * Keep the block, the retry slots and the call slots of the scope key in
+     * the RateLimitState table, so that every worker that calls with the same
+     * scope key shares them, for any entity (default false).
+     */
+    shared?: boolean;
+    /**
+     * With shared: true, every call takes a shared call slot of the key, so
+     * all workers together keep the rate. Default: on when the shortest
+     * window is at most 60 s. false turns it off; true uses it also for a
+     * longer window.
+     */
+    sharedCalls?: boolean;
     /** Keyed by reason. Client-safe text and links for the RATE_LIMITED message. */
     userHints?: Record<
       string,

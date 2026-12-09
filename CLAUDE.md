@@ -878,6 +878,14 @@ When working on the Frigg Framework, always prioritize finding the **best soluti
 - Run the full test suite for both databases to catch unexpected issues
 - Review changes carefully to ensure no unintended side effects
 
+✅ **Record the why in the ADR, at the top**
+
+- Any change that alters an ADR already in effect (it reverses an item, changes a
+  decided question, or changes a shipped mechanism) adds a row to that ADR's
+  **Amendment log** before the PR opens.
+- Never remove the earlier text. Add the inline `**Amended <date> (PR <n>)` callout
+  and name the evidence in `Why`, not the intention.
+
 ## Anti-Patterns to Avoid
 
 ### Integration & Framework Anti-Patterns

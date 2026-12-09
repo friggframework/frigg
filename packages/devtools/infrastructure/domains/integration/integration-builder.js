@@ -33,7 +33,13 @@ const {
     nestedNodeModulesExcludes,
 } = require('../shared/utilities/nested-node-modules');
 const { queueArnFromUrl } = require('../shared/utilities/sqs-queue-arn');
-const { bundledPrismaEngineExcludes } = require('../shared/lambda-architectures');
+const {
+    queueWorkerConcurrencySource,
+    queueWorkerMaximumConcurrency,
+} = require('./queue-worker-concurrency');
+const {
+    bundledPrismaEngineExcludes,
+} = require('../shared/lambda-architectures');
 const {
     INTEGRATION_QUEUE_MAX_RECEIVE_COUNT,
     QUEUE_MAX_RECEIVE_COUNT_ENV,
@@ -436,12 +442,19 @@ class IntegrationBuilder extends InfrastructureBuilder {
 
         // Create Queue Worker function
         const queueWorkerName = `${integrationName}QueueWorker`;
+        const queueWorkerReservedConcurrency = 20;
+        // Only the integration caps the queue; a module's maxConcurrency is
+        // reported.
+        const maximumConcurrency = queueWorkerMaximumConcurrency(
+            integration,
+            queueWorkerReservedConcurrency
+        );
         result.functions[queueWorkerName] = {
             handler: `node_modules/@friggframework/core/handlers/workers/integration-defined-workers.handlers.${integrationName}.queueWorker`,
             skipEsbuild: true, // Nested exports in node_modules - skip esbuild bundling
             package: functionPackageConfig,
             ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }), // Queue workers need Prisma for database operations
-            reservedConcurrency: 20,
+            reservedConcurrency: queueWorkerReservedConcurrency,
             events: [
                 {
                     sqs: {
@@ -453,12 +466,37 @@ class IntegrationBuilder extends InfrastructureBuilder {
                         },
                         batchSize: 1,
                         functionResponseType: 'ReportBatchItemFailures',
+                        ...(maximumConcurrency !== undefined && {
+                            maximumConcurrency,
+                        }),
                     },
                 },
             ],
             timeout: 900, // 15 minutes max for queue workers (Lambda maximum)
         };
         console.log(`      ✓ Queue worker function defined`);
+        const concurrencySource = queueWorkerConcurrencySource(integration);
+        if (
+            maximumConcurrency === undefined &&
+            concurrencySource.value !== undefined
+        ) {
+            console.log(
+                `      ⚠ Queue worker maximumConcurrency ${concurrencySource.value} not set: it is not below the reserved concurrency of ${queueWorkerReservedConcurrency}`
+            );
+        }
+        if (maximumConcurrency !== undefined) {
+            console.log(
+                `      ✓ Queue worker maximumConcurrency ${maximumConcurrency} for the whole queue (Definition.queueWorker.maximumConcurrency)`
+            );
+        }
+        if (
+            concurrencySource.source === 'none' &&
+            concurrencySource.advised !== undefined
+        ) {
+            console.log(
+                `      ⚠ A module declares maxConcurrency ${concurrencySource.advised} for one provider key. The queue worker has no maximumConcurrency: set Definition.queueWorker.maximumConcurrency to limit the whole queue, for every tenant`
+            );
+        }
     }
 
     /**

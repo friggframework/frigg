@@ -11,7 +11,9 @@ const WEBHOOK_EVENT_NAMES = new Set(['ON_WEBHOOK']);
  * DB-free so its buffer is discarded).
  */
 const METRIC_TO_CANONICAL = {
-    'frigg.apimodule.requests': () => 'api.requests',
+    // A call the pacer deferred was never sent (status 'paced').
+    'frigg.apimodule.requests': (attrs) =>
+        attrs && attrs.status === 'paced' ? null : 'api.requests',
     'frigg.handler.invocations': (attrs, ctx) => {
         if (attrs && attrs.event === 'USER_ACTION') return 'user_actions';
         if (ctx && WEBHOOK_EVENT_NAMES.has(ctx.event_name)) {

@@ -47,6 +47,28 @@ function readParsers(raw, owner) {
     return [...raw.parsers];
 }
 
+const HEADER_NAME_KEYS = ['remaining', 'reset', 'resetAfter', 'window'];
+
+function readHeaderNames(raw, owner) {
+    if (raw.headerNames === undefined) return undefined;
+    const fail = (message) => {
+        throw new TypeError(`${owner}.rateLimit.headerNames: ${message}`);
+    };
+    if (!isPlainObject(raw.headerNames)) fail('must be an object');
+    const names = {};
+    for (const [key, value] of Object.entries(raw.headerNames)) {
+        if (!HEADER_NAME_KEYS.includes(key)) {
+            fail(`unknown key "${key}"; known: ${HEADER_NAME_KEYS.join(', ')}`);
+        }
+        const list = Array.isArray(value) ? value : [value];
+        if (!list.every((name) => typeof name === 'string' && name.trim())) {
+            fail(`"${key}" must be a header name or a list of them`);
+        }
+        names[key] = list.map((name) => name.trim());
+    }
+    return names;
+}
+
 function readResetDeltaUnit(raw, owner) {
     const unit = raw.resetDeltaUnit;
     if (unit === undefined || RESET_DELTA_UNITS.includes(unit)) return unit;
@@ -72,6 +94,8 @@ function normalizePolicy(raw, owner) {
     }
     const resetDeltaUnit = readResetDeltaUnit(raw, owner);
     if (resetDeltaUnit) policy.resetDeltaUnit = resetDeltaUnit;
+    const headerNames = readHeaderNames(raw, owner);
+    if (headerNames) policy.headerNames = headerNames;
     if (Number.isFinite(raw.minRetryAfterMs) && raw.minRetryAfterMs >= 0) {
         policy.minRetryAfterMs = raw.minRetryAfterMs;
     }
@@ -79,6 +103,13 @@ function normalizePolicy(raw, owner) {
         policy.maxConcurrency = raw.maxConcurrency;
     }
     if (Array.isArray(raw.windows)) policy.windows = raw.windows;
+    // On for every declared policy; `shared: true` keeps state in the database.
+    if (raw.pacing === false) policy.pacing = false;
+    if (raw.shared === true) policy.shared = true;
+    // `sharedCalls` forces (true) or stops (false) shared call slots.
+    if (typeof raw.sharedCalls === 'boolean') {
+        policy.sharedCalls = raw.sharedCalls;
+    }
     if (isPlainObject(raw.userHints)) policy.userHints = raw.userHints;
 
     normalizedPolicies.add(policy);
@@ -193,6 +224,7 @@ function parsedHint(policy, headers, now) {
         const hint = BUILT_IN_PARSERS[name](headers, {
             now,
             resetDeltaUnit: policy?.resetDeltaUnit,
+            headerNames: policy?.headerNames,
         });
         if (hint) return hint;
     }
@@ -209,6 +241,24 @@ function staticHint(policy, reason, now) {
     );
     const waitMs = Math.max(window?.perMs ?? 0, policy?.minRetryAfterMs ?? 0);
     return waitMs > 0 ? hintFromWait(waitMs, now, { source: 'static' }) : null;
+}
+
+/**
+ * How long a throttle blocks the whole key: the provider's time only, or 0.
+ * A static hint uses the named window; `minRetryAfterMs` delays only the
+ * message.
+ */
+function scopeBlockMs(hint, policy) {
+    if (!hint || !Number.isFinite(hint.waitMs)) return 0;
+    if (hint.source !== 'static') return Math.max(0, hint.waitMs);
+    const window = policy?.windows?.find(
+        (candidate) =>
+            candidate &&
+            candidate.name === hint.reason &&
+            Number.isFinite(candidate.perMs) &&
+            candidate.perMs > 0
+    );
+    return window?.perMs ?? 0;
 }
 
 function withClassified(hint, classified) {
@@ -309,6 +359,7 @@ function inProcessBudgetMs({
 }
 
 module.exports = {
+    scopeBlockMs,
     DEFAULT_PARSERS,
     JITTER_MAX_MS,
     MIN_HINTED_WAIT_MS,

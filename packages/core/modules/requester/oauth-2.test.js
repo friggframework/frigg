@@ -452,6 +452,20 @@ describe('OAuth2Requester', () => {
 
             expect(requester.tokenUri).toBeNull();
         });
+
+        it('knows the token endpoint in the encoded URL of a request', () => {
+            const tokenUri = 'https://example.com/v1%2Foauth/token';
+            const requester = new OAuth2Requester({ tokenUri });
+
+            expect(requester._isTokenRequest(tokenUri)).toBe(true);
+            expect(requester._isTokenRequest(encodeURI(tokenUri))).toBe(true);
+            expect(
+                requester._isTokenRequest(`${encodeURI(tokenUri)}?grant=1`)
+            ).toBe(true);
+            expect(
+                requester._isTokenRequest('https://example.com/v1/contacts')
+            ).toBe(false);
+        });
     });
 
     describe('401 retry flow integration', () => {

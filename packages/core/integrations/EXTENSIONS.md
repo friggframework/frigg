@@ -99,6 +99,14 @@ Resolution priority per event:
 2. Extension's own default handler from `extension.events[eventName].handler`, bound to the instance
 3. Otherwise → `initialize()` throws with a message naming the integration, binding, and event
 
+A value can also be an object, `{ handler?: 'methodName', errorTitle?: 'Title' }`. `errorTitle` shows the user a failed event as an `errors` message on the integration, and core skips rate limits and failures that the queue retries (see [Showing a Failed Event to the User](../../../docs/guides/INTEGRATION-PATTERNS.md#showing-a-failed-event-to-the-user-errortitle)). Without `handler`, the extension's default handler runs:
+
+```javascript
+handlers: {
+    HUBSPOT_WEBHOOK: { handler: 'onHubSpotEvent', errorTitle: 'HubSpot sync failed' },
+},
+```
+
 Strings (not function refs) are intentional: it dodges the `this`-in-static-Definition bootstrapping problem and centralizes binding inside the framework. The framework resolves the method against the live integration instance at startup.
 
 ## Event-name conflicts (and binding the same extension twice)

@@ -245,6 +245,37 @@ describe('validateExtensionBinding — handler/binding shape validation', () => 
         ).toThrow(/must be a non-empty method name string/);
     });
 
+    it('accepts a binding.handlers object with a method name and an errorTitle', () => {
+        expect(() =>
+            validateExtensionBinding(buildExtension(), 'b', 'int', {
+                handlers: {
+                    TEST_EVENT: {
+                        handler: 'someMethod',
+                        errorTitle: 'Sync failed',
+                    },
+                },
+            })
+        ).not.toThrow();
+        expect(() =>
+            validateExtensionBinding(buildExtension(), 'b', 'int', {
+                handlers: { TEST_EVENT: { errorTitle: 'Sync failed' } },
+            })
+        ).not.toThrow();
+    });
+
+    it.each([
+        ['a handler that is not a string', { handler: () => null }],
+        ['an errorTitle that is not a string', { errorTitle: 42 }],
+        ['an empty errorTitle', { errorTitle: '' }],
+        ['an unknown key', { handlr: 'someMethod' }],
+    ])('rejects a binding.handlers object with %s', (_, value) => {
+        expect(() =>
+            validateExtensionBinding(buildExtension(), 'b', 'int', {
+                handlers: { TEST_EVENT: value },
+            })
+        ).toThrow(/handler for event "TEST_EVENT"/);
+    });
+
     it('rejects binding.handlers keys that reference unknown events (typo guard)', () => {
         expect(() =>
             validateExtensionBinding(
@@ -338,6 +369,47 @@ describe('IntegrationBase._mergeExtensions (via initialize)', () => {
         await instance.events.TEST_EVENT.handler({ data: { foo: 'bar' } });
         expect(instance.callCount).toBe(1);
         expect(instance.lastData).toEqual({ foo: 'bar' });
+    });
+
+    it('binds the method of a handlers object and keeps its errorTitle on the event', async () => {
+        const Klass = makeIntegrationClass({
+            ext: {
+                extension: buildExtension({
+                    events: { TEST_EVENT: { type: 'LIFE_CYCLE_EVENT' } },
+                    routes: [],
+                }),
+                handlers: {
+                    TEST_EVENT: {
+                        handler: 'onCustomEvent',
+                        errorTitle: 'Sync failed',
+                    },
+                },
+            },
+        });
+        const instance = new Klass();
+        await instance.initialize();
+
+        expect(instance.events.TEST_EVENT).toEqual({
+            type: 'LIFE_CYCLE_EVENT',
+            handler: expect.any(Function),
+            errorTitle: 'Sync failed',
+        });
+        await instance.events.TEST_EVENT.handler({ data: { foo: 'bar' } });
+        expect(instance.callCount).toBe(1);
+    });
+
+    it('keeps an errorTitle on the default handler of the extension', async () => {
+        const Klass = makeIntegrationClass({
+            ext: {
+                extension: buildExtension(),
+                handlers: { TEST_EVENT: { errorTitle: 'Sync failed' } },
+            },
+        });
+        const instance = new Klass();
+        await instance.initialize();
+
+        expect(instance.events.TEST_EVENT.errorTitle).toBe('Sync failed');
+        expect(typeof instance.events.TEST_EVENT.handler).toBe('function');
     });
 
     it('falls back to the extension-provided default handler when no binding override is given', async () => {

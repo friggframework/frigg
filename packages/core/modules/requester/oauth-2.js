@@ -168,10 +168,17 @@ class OAuth2Requester extends Requester {
         return expiresAt - Date.now() <= this.refreshBeforeExpiryMs;
     }
 
-    /** True when the URL, without its query, is `tokenUri`. */
+    /** True when the URL, without its query, is `tokenUri`, raw or encoded. */
     _isTokenRequest(url) {
         if (!this.tokenUri || typeof url !== 'string') return false;
-        return url.split('?')[0] === String(this.tokenUri).split('?')[0];
+        const path = url.split('?')[0];
+        const tokenPath = String(this.tokenUri).split('?')[0];
+        if (path === tokenPath) return true;
+        try {
+            return path === encodeURI(tokenPath);
+        } catch {
+            return false;
+        }
     }
 
     /**

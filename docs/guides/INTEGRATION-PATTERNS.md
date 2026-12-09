@@ -388,6 +388,40 @@ class MyIntegration extends IntegrationBase {
 }
 ```
 
+### Showing a Failed Event to the User (`errorTitle`)
+
+Give an event an `errorTitle`, and core shows the user its failures as an
+`errors` message on the integration: `"<errorTitle>: <detail>"`. The detail is
+`HTTP <status>` for an HTTP error, else the error message without secrets, cut
+to 200 characters. The handler needs no `try`/`catch` for it.
+
+```javascript
+this.events = {
+    CONTACT_CHANGED: {
+        type: 'QUEUE',
+        handler: this.onContactChanged.bind(this),
+        errorTitle: 'Contact sync failed',
+    },
+};
+```
+
+Core reports only a failure that is final:
+
+| Failure | Reported |
+|---|---|
+| A rate limit (`isRateLimited`, from the provider or from pacing) | Never. Core defers the message and writes its own `RATE_LIMITED` warning when the wait is long |
+| A queued event that the queue runs again | Not yet; on its last attempt |
+| A `HaltError` or a permanent 4xx (all but 408 and 429) | At once: the queue discards the message |
+| A queued event when the queue does not say how many attempts remain | At once |
+| An HTTP-dispatched event (a route or an extension receiver) | At once |
+
+Core then rethrows the error, so the queue retries, defers or discards the
+message as before. A report that cannot be written logs
+`frigg.handlers.dispatcher.report_failed` and changes nothing else. Events
+from `this.on` (user actions, lifecycle) are not covered. For an extension
+event, set it on the binding: `handlers: { HUBSPOT_WEBHOOK: { handler:
+'onHubSpotEvent', errorTitle: 'HubSpot sync failed' } }`.
+
 ### Queue Handler Delivery
 
 Handlers reached through the integration queue receive
@@ -430,7 +464,9 @@ hourly waits, for a module that probes a daily limit every hour. A
 `RateLimitError` with no `retryAt` (a non-429 limit that `classify` names
 without a time) runs again after the probe interval,
 `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 hour). Do not catch a
-`RateLimitError` to write a retry of your own.
+`RateLimitError` to write a retry of your own, and do not report it to the user
+as a failure: pacing throws one for a call that it held back and did not send.
+Use `errorTitle` (above) to show failures; it skips rate limits.
 
 For a wait over 15 minutes, an unknown `retryAt` or a cap, core also writes
 one `RATE_LIMITED` warning on the integration: `{ title, message, timestamp,

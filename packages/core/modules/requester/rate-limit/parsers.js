@@ -130,28 +130,38 @@ function parseResetValue(text, now, deltaToMs, extra) {
     return date ? hintFromRetryAt(date, now, extra) : null;
 }
 
+/**
+ * `headerNames` (`{ remaining, reset, resetAfter, window }`) are read before
+ * the standard names. `window` is the wait only when no reset is sent.
+ */
 function parseResetHeaders(
     headers,
-    { now = Date.now(), resetDeltaUnit = 's' } = {}
+    { now = Date.now(), resetDeltaUnit = 's', headerNames = {} } = {}
 ) {
+    const declared = (key) => [headerNames?.[key] ?? []].flat();
     const remaining = numberOrUndefined(
-        firstHeader(headers, REMAINING_HEADERS)
+        firstHeader(headers, [...declared('remaining'), ...REMAINING_HEADERS])
     );
     const extra = { remaining };
     const deltaToMs = resetDeltaUnit === 'ms' ? 1 : 1000;
+    const delta = (names) => {
+        const value = firstHeader(headers, names);
+        return value !== undefined && SECONDS_PATTERN.test(value)
+            ? hintFromWait(Number(value) * deltaToMs, now, extra)
+            : null;
+    };
 
-    const after = headerValue(headers, 'x-ratelimit-reset-after');
-    if (after !== undefined && SECONDS_PATTERN.test(after)) {
-        return hintFromWait(Number(after) * deltaToMs, now, extra);
-    }
+    const after = delta([...declared('resetAfter'), 'x-ratelimit-reset-after']);
+    if (after) return after;
 
-    for (const name of RESET_HEADERS) {
+    for (const name of [...declared('reset'), ...RESET_HEADERS]) {
         const value = headerValue(headers, name);
         if (value === undefined) continue;
         const hint = parseResetValue(value, now, deltaToMs, extra);
         if (hint) return hint;
     }
-    return null;
+    const window = declared('window');
+    return window.length > 0 ? delta(window) : null;
 }
 
 function splitList(text) {

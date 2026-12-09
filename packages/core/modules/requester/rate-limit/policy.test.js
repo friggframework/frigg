@@ -81,6 +81,32 @@ describe('rate-limit/policy', () => {
             expect(policy).not.toHaveProperty('maxInProcessWaitMs');
         });
 
+        it('keeps the pacing switches only as booleans', () => {
+            class On {
+                static rateLimit = {
+                    pacing: false,
+                    shared: true,
+                    sharedCalls: false,
+                };
+            }
+            class Bad {
+                static rateLimit = {
+                    pacing: 'off',
+                    shared: 'yes',
+                    sharedCalls: 1,
+                };
+            }
+            expect(readRateLimitPolicy(On)).toMatchObject({
+                pacing: false,
+                shared: true,
+                sharedCalls: false,
+            });
+            const bad = readRateLimitPolicy(Bad);
+            expect(bad).not.toHaveProperty('pacing');
+            expect(bad).not.toHaveProperty('shared');
+            expect(bad).not.toHaveProperty('sharedCalls');
+        });
+
         it('drops values of the wrong type', () => {
             class Api {
                 static rateLimit = {
@@ -118,6 +144,36 @@ describe('rate-limit/policy', () => {
                 static rateLimit = { scope };
             }
             expect(readRateLimitPolicy(Api).scope).toBe(scope);
+        });
+
+        it('keeps the header names of the provider as lists', () => {
+            class Api {
+                static rateLimit = {
+                    headerNames: {
+                        remaining: 'X-Vendor-Remaining',
+                        window: ['X-Vendor-Window-Ms'],
+                    },
+                };
+            }
+            expect(readRateLimitPolicy(Api).headerNames).toEqual({
+                remaining: ['X-Vendor-Remaining'],
+                window: ['X-Vendor-Window-Ms'],
+            });
+        });
+
+        it.each([
+            [{ remain: 'X-A' }, 'unknown key "remain"'],
+            [{ remaining: 7 }, '"remaining" must be a header name'],
+            [{ window: [''] }, '"window" must be a header name'],
+            ['X-A', 'must be an object'],
+        ])('throws a TypeError for header names %j', (headerNames, message) => {
+            class VendorApi {
+                static rateLimit = { headerNames };
+            }
+            expect(() => readRateLimitPolicy(VendorApi)).toThrow(TypeError);
+            expect(() => readRateLimitPolicy(VendorApi)).toThrow(
+                `VendorApi.rateLimit.headerNames: ${message}`
+            );
         });
 
         it('throws a TypeError that names the class and the known parsers', () => {
@@ -658,6 +714,34 @@ describe('rate-limit/policy', () => {
                 { ...options, attempt: 0, backOff }
             );
             expect(hint).toMatchObject({ waitMs: 9_000, source: 'header' });
+        });
+
+        it('reads the header names of the provider for a 429', () => {
+            const hint = resolveRateLimitHint(
+                {
+                    parsers: ['resetHeaders'],
+                    resetDeltaUnit: 'ms',
+                    headerNames: {
+                        remaining: ['X-Vendor-Remaining'],
+                        window: ['X-Vendor-Window-Ms'],
+                    },
+                },
+                {
+                    status: 429,
+                    headers: {
+                        'x-vendor-remaining': '0',
+                        'x-vendor-window-ms': '10000',
+                    },
+                },
+                { ...options, attempt: 0, backOff }
+            );
+            expect(hint).toEqual({
+                waitMs: 10_000,
+                retryAt: new Date(NOW + 10_000),
+                remaining: 0,
+                reason: 'unknown',
+                source: 'header',
+            });
         });
 
         it('falls back to the ladder step with source backoff', () => {

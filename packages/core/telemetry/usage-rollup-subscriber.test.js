@@ -70,6 +70,20 @@ describe('usage rollup subscriber (ADR-011 P9)', () => {
         );
     });
 
+    it('does not count a call the pacer deferred (never sent) as api.requests', async () => {
+        const { telemetry, increments, subscriber } = harness(['api.requests']);
+
+        telemetry.count('frigg.apimodule.requests', 1, {
+            module: 'hubspotApi',
+            method: 'GET',
+            status: 'paced',
+            integration_type: 'hubspot',
+        });
+        await subscriber.flush();
+
+        expect(increments).toEqual([]);
+    });
+
     it('maps an ON_WEBHOOK handler dispatch to webhooks.received (DB-connected seam)', async () => {
         const { telemetry, increments, subscriber } = harness([
             'webhooks.received',

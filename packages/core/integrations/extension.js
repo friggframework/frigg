@@ -32,7 +32,9 @@
  *         hubspotWebhooks: {                  // local binding name (developer's choice)
  *             extension: hubspot.extensions.webhooks,
  *             handlers: {                     // optional override map
- *                 HUBSPOT_WEBHOOK: 'onHubSpotEvent'  // event → method name on the integration
+ *                 HUBSPOT_WEBHOOK: 'onHubSpotEvent', // event → method name on the integration
+ *                 // or { handler?: 'onHubSpotEvent', errorTitle?: 'HubSpot sync failed' }:
+ *                 // errorTitle shows the user a failed event (see IntegrationEventDispatcher)
  *             }
  *         }
  *     }
@@ -40,6 +42,26 @@
  * The same extension may be bound multiple times under different local names; the
  * binding key is the developer-controlled local handle, not a global registry key.
  */
+
+const isNonEmptyString = (value) => typeof value === 'string' && value !== '';
+const HANDLER_REF_KEYS = new Set(['handler', 'errorTitle']);
+
+function isValidHandlerRef(ref) {
+    if (isNonEmptyString(ref)) return true;
+    if (!ref || typeof ref !== 'object' || Array.isArray(ref)) return false;
+    const keys = Object.keys(ref);
+    return (
+        keys.every((key) => HANDLER_REF_KEYS.has(key)) &&
+        (ref.handler === undefined || isNonEmptyString(ref.handler)) &&
+        (ref.errorTitle === undefined || isNonEmptyString(ref.errorTitle))
+    );
+}
+
+/** The method name and errorTitle of a binding.handlers value. */
+function readHandlerRef(ref) {
+    if (typeof ref === 'string') return { method: ref };
+    return { method: ref?.handler, errorTitle: ref?.errorTitle };
+}
 
 const KNOWN_HTTP_METHODS = new Set([
     'get',
@@ -164,9 +186,9 @@ function validateExtensionBinding(extension, bindingName, integrationName, bindi
             );
         }
         for (const [eventName, methodRef] of Object.entries(binding.handlers)) {
-            if (typeof methodRef !== 'string' || methodRef.length === 0) {
+            if (!isValidHandlerRef(methodRef)) {
                 throw new Error(
-                    `${ctx}: handler for event "${eventName}" must be a non-empty method name string (got ${typeof methodRef})`
+                    `${ctx}: handler for event "${eventName}" must be a non-empty method name string or { handler?, errorTitle? } with non-empty strings (got ${typeof methodRef})`
                 );
             }
             if (!Object.prototype.hasOwnProperty.call(events, eventName)) {
@@ -251,4 +273,5 @@ module.exports = {
     validateExtensionBinding,
     getExtensionRoutes,
     getExtensionWorkers,
+    readHandlerRef,
 };

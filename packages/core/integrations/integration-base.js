@@ -17,7 +17,7 @@ const {
 const {
     UpdateIntegrationConfig,
 } = require('./use-cases/update-integration-config');
-const { validateExtensionBinding } = require('./extension');
+const { validateExtensionBinding, readHandlerRef } = require('./extension');
 const { getTelemetry } = require('../telemetry/telemetry-runtime');
 const { instrumentHandler } = require('../telemetry/instrument-handler');
 const { bindTelemetryContext } = require('../telemetry/bind-telemetry-context');
@@ -817,14 +817,17 @@ class IntegrationBase {
 
                 // Subclass shadowing: if the subclass set this.events[eventName] before initialize(),
                 // it wins. Warn if the binding tried to wire an override that's now ignored.
+                const { method, errorTitle } = readHandlerRef(
+                    handlers[eventName]
+                );
                 if (this.events[eventName]) {
-                    if (typeof handlers[eventName] === 'string') {
+                    if (method) {
                         this.logger.warn(
                             'Binding handler is ignored: the event is already set',
                             {
                                 eventName: `${this.logger.name}.extension_handler_shadowed`,
                                 bindingName,
-                                handler: handlers[eventName],
+                                handler: method,
                                 event: eventName,
                             }
                         );
@@ -833,14 +836,13 @@ class IntegrationBase {
                 }
 
                 let fn;
-                const override = handlers[eventName];
-                if (typeof override === 'string') {
-                    if (typeof this[override] !== 'function') {
+                if (method) {
+                    if (typeof this[method] !== 'function') {
                         throw new Error(
-                            `Integration "${integrationName}" extension binding "${bindingName}": handler method "${override}" not found on instance`
+                            `Integration "${integrationName}" extension binding "${bindingName}": handler method "${method}" not found on instance`
                         );
                     }
-                    fn = this[override];
+                    fn = this[method];
                 } else if (typeof eventDef.handler === 'function') {
                     fn = eventDef.handler;
                 } else {
@@ -852,6 +854,7 @@ class IntegrationBase {
                 this.events[eventName] = {
                     type: eventDef.type,
                     handler: fn.bind(this),
+                    ...(errorTitle && { errorTitle }),
                 };
                 mergedByExtension.set(eventName, bindingName);
             }

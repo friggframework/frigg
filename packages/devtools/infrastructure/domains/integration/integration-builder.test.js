@@ -393,6 +393,100 @@ describe('IntegrationBuilder', () => {
             expect(result.functions.testQueueWorker.reservedConcurrency).toBe(20);
         });
 
+        describe('queue worker maximumConcurrency (ADR-049 section 6, 2a)', () => {
+            const withModules = (...limits) => ({
+                integrations: [
+                    {
+                        Definition: {
+                            name: 'test',
+                            modules: Object.fromEntries(
+                                limits.map((maxConcurrency, i) => [
+                                    `m${i}`,
+                                    {
+                                        definition: {
+                                            API: class {
+                                                static rateLimit =
+                                                    maxConcurrency === undefined
+                                                        ? undefined
+                                                        : { maxConcurrency };
+                                            },
+                                        },
+                                    },
+                                ])
+                            ),
+                        },
+                    },
+                ],
+            });
+            const sqsOf = (result) =>
+                result.functions.testQueueWorker.events[0].sqs;
+
+            it('sets no limit from the modules: maxConcurrency describes one key', async () => {
+                const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+                const result = await integrationBuilder.build(
+                    withModules(10, 5, undefined),
+                    {}
+                );
+                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
+                expect(result.functions.testQueueWorker.reservedConcurrency).toBe(20);
+                expect(
+                    log.mock.calls.some(([line]) =>
+                        String(line).includes('declares maxConcurrency 5')
+                    )
+                ).toBe(true);
+                log.mockRestore();
+            });
+
+            it('sets nothing when no module declares maxConcurrency', async () => {
+                const result = await integrationBuilder.build(
+                    withModules(undefined),
+                    {}
+                );
+                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
+            });
+
+            const withSetting = (setting, ...limits) => {
+                const app = withModules(...limits);
+                app.integrations[0].Definition.queueWorker = {
+                    maximumConcurrency: setting,
+                };
+                return app;
+            };
+
+            it('uses Definition.queueWorker.maximumConcurrency, whatever the modules declare', async () => {
+                const result = await integrationBuilder.build(
+                    withSetting(8, 3),
+                    {}
+                );
+                expect(sqsOf(result).maximumConcurrency).toBe(8);
+            });
+
+            it.each(['8', 1, 0, 1001, 2.5])(
+                'refuses a Definition.queueWorker.maximumConcurrency of %p',
+                async (setting) => {
+                    await expect(
+                        integrationBuilder.build(withSetting(setting, 3), {})
+                    ).rejects.toThrow('must be an integer from 2 to 1000, or false');
+                }
+            );
+
+            it('sets nothing when the setting is not below the reserved concurrency', async () => {
+                const result = await integrationBuilder.build(
+                    withSetting(1000),
+                    {}
+                );
+                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
+            });
+
+            it('sets nothing when Definition.queueWorker.maximumConcurrency is false', async () => {
+                const result = await integrationBuilder.build(
+                    withSetting(false, 3),
+                    {}
+                );
+                expect(sqsOf(result)).not.toHaveProperty('maximumConcurrency');
+            });
+        });
+
         it('should add queue URL to environment variables', async () => {
             const appDefinition = {
                 integrations: [

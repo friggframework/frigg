@@ -11,14 +11,20 @@ const { getTelemetry } = require('../../telemetry/telemetry-runtime');
 const { getLogger } = require('../../logs');
 const { redactUrl } = require('../../logs/redact');
 const { toSanitizedSurrogate } = require('../../logs/serialize');
-const { getLoggerScope } = require('../../logs/context');
+const { getContext, getLoggerScope } = require('../../logs/context');
 const {
     computeScopeKey,
     computeWaitMs,
+    scopeBlockMs,
     inProcessBudgetMs,
     readRateLimitPolicy,
     resolveRateLimitHint,
 } = require('./rate-limit');
+const {
+    getRateLimitPacer,
+    maxPacingWaitMs,
+    pacingEnabled,
+} = require('./rate-limit/pacer');
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -41,6 +47,7 @@ const PROACTIVE_REFRESH_COOLDOWN_MS = 60_000;
 // Hinted waits are bounded by time, but a provider that always answers with a
 // short Retry-After would still keep the request in a long loop.
 const MAX_HINTED_RETRIES = 10;
+const MIN_SCOPE_BLOCK_MS = 1_000;
 
 // This context marks the async call chain that holds the refresh slot, and
 // names the requester that holds it. Token requests re-enter _rawRequest
@@ -49,6 +56,13 @@ const MAX_HINTED_RETRIES = 10;
 // identity keeps a second requester used inside the chain out of the check.
 // AsyncLocalStorage reaches the nested calls without help from the subclasses.
 const refreshContext = new AsyncLocalStorage();
+
+// One retry slot per scope key for each message (or request) context, so a
+// handler that fans out many calls does not take a slot for each of them.
+const retrySlotsByContext = new WeakMap();
+// A later deferral of the message keeps its retry slot unless it must wait
+// longer than this past it.
+const HELD_RETRY_SLACK_MS = 250;
 
 class Requester extends Delegate {
     constructor(params) {
@@ -109,7 +123,9 @@ class Requester extends Delegate {
 
     // Resolved per read, so a delegate set after construction names the logger.
     get logger() {
-        return this._logger ?? getLogger(`module.${this._telemetryModuleLabel()}`);
+        return (
+            this._logger ?? getLogger(`module.${this._telemetryModuleLabel()}`)
+        );
     }
 
     set logger(logger) {
@@ -215,8 +231,18 @@ class Requester extends Delegate {
                 return result;
             } catch (err) {
                 const code = err?.status ?? err?.statusCode;
-                const status = code ? String(code) : 'error';
-                if (span && typeof span.setAttribute === 'function' && code) {
+                // A paced call was never sent.
+                const status = err?.preempted
+                    ? 'paced'
+                    : code
+                    ? String(code)
+                    : 'error';
+                if (
+                    span &&
+                    typeof span.setAttribute === 'function' &&
+                    code &&
+                    !err?.preempted
+                ) {
                     span.setAttribute('http.response.status_code', code);
                 }
                 telemetry.count(
@@ -260,6 +286,11 @@ class Requester extends Delegate {
             await this._refreshIfExpiringSoon(url);
         }
 
+        // Pace after the refresh: the token call needs no slot.
+        await this._paceRequest(encodedUrl, options, hinted, {
+            sentBefore: attempt > 0 || hinted.retries > 0,
+        });
+
         options.headers = await this.addAuthHeaders(options.headers);
 
         // A 401 that arrives after a concurrent refresh is stale. It is not
@@ -299,6 +330,7 @@ class Requester extends Delegate {
 
         try {
             let response;
+            const sentAt = getRateLimitPacer().now();
             try {
                 response = await this.fetch(encodedUrl, fetchOptions);
             } catch (e) {
@@ -333,6 +365,8 @@ class Requester extends Delegate {
 
             const { status } = response;
 
+            await this._observeRateLimit(response, encodedUrl, sentAt);
+
             const throttle = await this._detectThrottle(
                 response,
                 status,
@@ -366,6 +400,9 @@ class Requester extends Delegate {
             ) {
                 clearRequestTimer();
                 const delay = this.backOff[attempt] * 1000;
+                if (throttle?.throttled) {
+                    await this._blockScope(Date.now() + delay, encodedUrl);
+                }
                 await new Promise((resolve) => setTimeout(resolve, delay));
                 return this._rawRequest(url, options, attempt + 1, hinted);
             }
@@ -505,9 +542,19 @@ class Requester extends Delegate {
         const untimed = hint.waitMs === undefined;
         const mayWait =
             this.backOff.length > 0 && hinted.retries < MAX_HINTED_RETRIES;
+        const paced =
+            !this._isExemptFromPacing(encodedUrl) &&
+            Boolean(this._pacingScopeKey());
+        // Sleep out a short first 429 in the pacing cap: a deferral replays the
+        // whole message.
+        const pacedRetryMs =
+            hinted.retries === 0 && paced ? maxPacingWaitMs() : 0;
         const budgetMs = mayWait
             ? inProcessBudgetMs({
-                  maxInProcessWaitMs: invocationMaxInProcessWaitMs(),
+                  maxInProcessWaitMs: Math.max(
+                      invocationMaxInProcessWaitMs(),
+                      pacedRetryMs
+                  ),
                   requestTimeoutMs: this.requestTimeoutMs,
                   remainingMs: remainingInvocationMs(),
                   waitedMs: hinted.waitedMs,
@@ -521,6 +568,17 @@ class Requester extends Delegate {
                   budgetMs,
                   random: this._random,
               });
+        // minRetryAfterMs and jitter delay this message only, not the key.
+        if (!untimed) {
+            await this._blockScope(
+                Date.now() +
+                    Math.max(
+                        scopeBlockMs(hint, this._rateLimitPolicy),
+                        MIN_SCOPE_BLOCK_MS
+                    ),
+                encodedUrl
+            );
+        }
         if (fits) {
             this._logRateLimited({
                 status,
@@ -533,17 +591,242 @@ class Requester extends Delegate {
         }
 
         this._logRequestFailed(encodedUrl, options, status);
+        let retryWaitMs;
+        if (!untimed) {
+            retryWaitMs = paced
+                ? await this._spreadRetryWaitMs(waitMs)
+                : waitMs;
+        }
         const rateLimitError = await RateLimitError.create({
             resource: encodedUrl,
             init: options,
             response,
             responseBody: throttle.responseBody,
             hint,
-            waitMs,
+            waitMs: retryWaitMs,
             module: this._telemetryModuleLabel(),
             scopeKey: computeScopeKey(this._rateLimitPolicy, this),
         });
+        if (retryWaitMs !== undefined && paced) rateLimitError.paced = true;
+        if (this._rateLimitPolicy) rateLimitError.declaredPolicy = true;
         throw this._maybeFlagTimeoutDuringBodyRead(rateLimitError, timeoutMs);
+    }
+
+    // One pacer per process, so a new requester per message sees the block.
+    _pacingScopeKey() {
+        const policy = this._rateLimitPolicy;
+        if (!policy || policy.pacing === false || !pacingEnabled()) {
+            return undefined;
+        }
+        return computeScopeKey(policy, this);
+    }
+
+    async _paceRequest(encodedUrl, options, hinted, { sentBefore } = {}) {
+        // A token call never waits or defers: a refused one invalidates the
+        // credential.
+        if (this._isExemptFromPacing(encodedUrl)) return;
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey) return;
+
+        const policy = this._rateLimitPolicy;
+        const pacer = getRateLimitPacer();
+        // A short sleep costs less than a deferral, so it may pass the budget,
+        // up to a cap.
+        const budgetMs = inProcessBudgetMs({
+            maxInProcessWaitMs: Math.max(
+                invocationMaxInProcessWaitMs(),
+                maxPacingWaitMs()
+            ),
+            requestTimeoutMs: this.requestTimeoutMs,
+            remainingMs: remainingInvocationMs(),
+            waitedMs: hinted.waitedMs,
+        });
+        const gate = await pacer.acquire({
+            scopeKey,
+            policy,
+            budgetMs,
+        });
+        if (gate.granted) {
+            this._countPaced(gate, gate.waitMs > 0 ? 'slept' : 'sent');
+            if (gate.waitMs > 0) {
+                this._logPaced(gate, scopeKey);
+                hinted.waitedMs += gate.waitMs;
+                await new Promise((resolve) =>
+                    setTimeout(resolve, gate.waitMs)
+                );
+                // A 429 seen during the sleep blocks the key.
+                const blockMs = pacer.localBlockedUntil(scopeKey) - Date.now();
+                if (blockMs > 0) {
+                    if (blockMs > budgetMs - gate.waitMs) {
+                        return this._deferPaced({
+                            gate: {
+                                ...gate,
+                                waitMs: blockMs,
+                                reason: 'blocked',
+                            },
+                            pacer,
+                            scopeKey,
+                            policy,
+                            encodedUrl,
+                            options,
+                            sentBefore,
+                        });
+                    }
+                    hinted.waitedMs += blockMs;
+                    await new Promise((resolve) =>
+                        setTimeout(resolve, blockMs)
+                    );
+                }
+            }
+            return;
+        }
+        return this._deferPaced({
+            gate,
+            pacer,
+            scopeKey,
+            policy,
+            encodedUrl,
+            options,
+            sentBefore,
+        });
+    }
+
+    // This attempt is not sent. Only when no earlier attempt was sent is the
+    // deferral free (`preempted`).
+    async _deferPaced({
+        gate,
+        pacer,
+        scopeKey,
+        policy,
+        encodedUrl,
+        options,
+        sentBefore,
+    }) {
+        const now = Date.now();
+        const retryAt = await this._reserveRetry({
+            pacer,
+            scopeKey,
+            policy,
+            notBefore: new Date(now + gate.waitMs),
+            waitMs: gate.waitMs,
+        });
+        const error = new RateLimitError({
+            resource: encodedUrl,
+            init: options,
+            hint: { reason: 'burst', source: 'pacer' },
+            waitMs: Math.max(0, retryAt.getTime() - now),
+            module: this._telemetryModuleLabel(),
+            scopeKey,
+            now,
+        });
+        error.statusCode = 429;
+        error.paced = true;
+        if (sentBefore) {
+            error.message = `${error.message} paced: retry not sent`;
+        } else {
+            error.preempted = true;
+            error.message = `${error.message} paced: not sent`;
+        }
+        this._countPaced(gate, 'deferred');
+        this._logPaced(gate, scopeKey, error);
+        throw error;
+    }
+
+    // Low-cardinality labels only, never the scope key.
+    _countPaced(gate, outcome) {
+        if (outcome === 'sent' && !gate.shared && !gate.degraded) return;
+        try {
+            this.telemetry?.count?.('frigg.rate_limit.paced', 1, {
+                module: this._telemetryModuleLabel(),
+                outcome,
+                admission: gate.degraded
+                    ? 'degraded'
+                    : gate.shared
+                    ? 'shared'
+                    : 'local',
+            });
+        } catch {
+            // Telemetry never stops a request.
+        }
+    }
+
+    async _observeRateLimit(response, url, sentAt) {
+        if (this._isExemptFromPacing(url)) return;
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey || !response?.headers) return;
+        await getRateLimitPacer().observe({
+            scopeKey,
+            policy: this._rateLimitPolicy,
+            headers: response.headers,
+            status: response.status,
+            sentAt,
+        });
+    }
+
+    async _blockScope(untilMs, url) {
+        if (this._isExemptFromPacing(url)) return;
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey || !Number.isFinite(untilMs)) return;
+        await getRateLimitPacer().block({
+            scopeKey,
+            policy: this._rateLimitPolicy,
+            until: new Date(untilMs),
+        });
+    }
+
+    async _spreadRetryWaitMs(waitMs) {
+        const scopeKey = this._pacingScopeKey();
+        if (!scopeKey) return waitMs;
+        const now = Date.now();
+        const retryAt = await this._reserveRetry({
+            pacer: getRateLimitPacer(),
+            scopeKey,
+            policy: this._rateLimitPolicy,
+            notBefore: new Date(now + waitMs),
+            waitMs,
+        });
+        return Math.max(waitMs, retryAt.getTime() - now);
+    }
+
+    async _reserveRetry({ pacer, scopeKey, policy, notBefore, waitMs }) {
+        const context = getContext();
+        let slots;
+        if (context && typeof context === 'object') {
+            slots = retrySlotsByContext.get(context);
+            if (!slots) {
+                slots = new Map();
+                retrySlotsByContext.set(context, slots);
+            }
+            const held = slots.get(scopeKey);
+            if (held) {
+                const at = await held.catch(() => undefined);
+                const late = notBefore.getTime() - at?.getTime();
+                if (late <= HELD_RETRY_SLACK_MS) {
+                    return late > 0 ? notBefore : at;
+                }
+            }
+        }
+        const pending = pacer.reserveRetry({
+            scopeKey,
+            policy,
+            notBefore,
+            waitMs,
+        });
+        slots?.set(scopeKey, pending);
+        return pending;
+    }
+
+    _logPaced(gate, scopeKey, error) {
+        const logger = this.logger;
+        logger.trace(error ? 'Request deferred by pacer' : 'Request paced', {
+            eventName: `${logger.name}.${
+                error ? 'rate_limit_deferred' : 'rate_limit_paced'
+            }`,
+            waitMs: gate.waitMs,
+            reason: gate.reason,
+            scopeKey,
+            ...(error && { retryAt: error.retryAt?.toISOString() }),
+        });
     }
 
     async _detectThrottle(response, status, attempt) {
@@ -893,6 +1176,11 @@ class Requester extends Delegate {
      */
     _isTokenRequest(_url) {
         return false;
+    }
+
+    /** Token calls and this instance's refresh are never paced. */
+    _isExemptFromPacing(url) {
+        return this._isInsideRefreshFlow() || this._isTokenRequest(url);
     }
 
     /** True while this instance runs its own refresh. */

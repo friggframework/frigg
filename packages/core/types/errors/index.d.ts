@@ -29,7 +29,12 @@ declare module "@friggframework/errors" {
     | "concurrency"
     | "unknown";
 
-  export type RateLimitSource = "header" | "body" | "static" | "backoff";
+  export type RateLimitSource =
+    | "header"
+    | "body"
+    | "static"
+    | "backoff"
+    | "pacer";
 
   export type RateLimitHint = {
     retryAt: Date;
@@ -51,6 +56,10 @@ declare module "@friggframework/errors" {
     source: RateLimitSource | "unknown";
     module?: string;
     scopeKey?: string;
+    /** True when the pacer refused the call: no request was sent. */
+    preempted?: boolean;
+    /** True when the error comes from pacing before the call. */
+    paced?: boolean;
 
     static create(
       options?: CreateRateLimitErrorParams
