@@ -23,6 +23,12 @@ jest.mock(
         createIntegrationCommands: jest.fn(() => ({ __kind: 'integrations' })),
     })
 );
+jest.mock(
+    '@friggframework/core/application/commands/encryption-commands',
+    () => ({
+        createEncryptionCommands: jest.fn(() => ({ __kind: 'encryption' })),
+    })
+);
 
 const {
     loadAppDefinition,
@@ -89,7 +95,7 @@ describe('bootstrapAdminScripts', () => {
         expect(loadAppDefinition).toHaveBeenCalledTimes(1);
     });
 
-    it('builds the injectable command bundle (users, credentials, entities, integrations)', () => {
+    it('builds the injectable command bundle (users, credentials, entities, integrations, encryption)', () => {
         loadAppDefinition.mockReturnValue({ adminScripts: [] });
 
         const { scriptCommands } = bootstrapAdminScripts();
@@ -99,6 +105,7 @@ describe('bootstrapAdminScripts', () => {
             credentials: { __kind: 'credentials' },
             entities: { __kind: 'entities' },
             integrations: { __kind: 'integrations' },
+            encryption: { __kind: 'encryption' },
         });
     });
 

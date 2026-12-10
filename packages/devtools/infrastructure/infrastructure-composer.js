@@ -18,6 +18,7 @@ const { WebsocketBuilder } = require('./domains/integration/websocket-builder');
 const { IntegrationBuilder } = require('./domains/integration/integration-builder');
 const { SchedulerBuilder } = require('./domains/scheduler/scheduler-builder');
 const { AdminScriptBuilder } = require('./domains/admin-scripts/admin-script-builder');
+const { CloudFrontBuilder } = require('./domains/edge/cloudfront-builder');
 
 // Utilities
 const { applyFunctionEnvironments } = require('./domains/shared/function-environments');
@@ -104,6 +105,7 @@ const composeServerlessDefinition = async (AppDefinition) => {
         new IntegrationBuilder(),
         new SchedulerBuilder(), // Add scheduler after IntegrationBuilder (depends on it)
         new AdminScriptBuilder(),
+        new CloudFrontBuilder(), // Opt-in: hybrid post-quantum TLS for clients
     ]);
 
     // Build all infrastructure (orchestrator handles validation, dependencies, parallel execution)
@@ -121,6 +123,12 @@ const composeServerlessDefinition = async (AppDefinition) => {
 
     // Merge builder results into definition
     Object.assign(definition.resources.Resources, merged.resources);
+    if (Object.keys(merged.outputs).length > 0) {
+        definition.resources.Outputs = {
+            ...definition.resources.Outputs,
+            ...merged.outputs,
+        };
+    }
     definition.provider.iamRoleStatements.push(...merged.iamStatements);
     Object.assign(definition.provider.environment, merged.environment);
     Object.assign(definition.functions, merged.functions);

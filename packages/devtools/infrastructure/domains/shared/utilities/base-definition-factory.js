@@ -16,6 +16,13 @@ const {
 } = require('../lambda-architectures');
 
 /**
+ * The Node.js runtime of every Frigg Lambda function and of the Prisma layer.
+ * Node.js 22.20 and later bundle OpenSSL 3.5, which offers hybrid
+ * post-quantum TLS key exchange (X25519MLKEM768) by default.
+ */
+const LAMBDA_NODE_RUNTIME = 'nodejs22.x';
+
+/**
  * Create base serverless definition with core functions and resources
  * 
  * This creates the foundation serverless configuration that all
@@ -185,7 +192,7 @@ function createBaseDefinition(
         provider: {
             name: AppDefinition.provider || 'aws',
             ...(process.env.AWS_PROFILE && { profile: process.env.AWS_PROFILE }),
-            runtime: 'nodejs22.x',  // Node.js 22.x (latest Lambda runtime with AWS SDK v3)
+            runtime: LAMBDA_NODE_RUNTIME,
             ...(architecture.explicit && { architecture: architecture.name }),
             timeout: 29,  // Set to 29s to give buffer before API Gateway's 30s timeout
             region,
@@ -352,7 +359,7 @@ function createBaseDefinition(
                 path: 'layers/prisma',
                 name: '${self:service}-prisma-${sls:stage}',
                 description: 'Prisma runtime client only (NO CLI) with the query engine for the deployed Lambda architecture (~10-15MB). CLI packaged separately in dbMigrate function.',
-                compatibleRuntimes: ['nodejs20.x', 'nodejs22.x'],
+                compatibleRuntimes: [LAMBDA_NODE_RUNTIME],
                 ...(architecture.explicit && {
                     compatibleArchitectures: [architecture.name],
                 }),

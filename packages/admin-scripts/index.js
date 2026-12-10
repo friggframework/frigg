@@ -46,6 +46,11 @@ const {
     handler: reportExecutorHandler,
 } = require('./src/infrastructure/report-executor-handler');
 
+// Built-in scripts (opt-in: add to the app definition's adminScripts)
+const {
+    ReencryptLegacyFieldsScript,
+} = require('./src/builtins/reencrypt-legacy-fields-script');
+
 // Adapters
 const { SchedulerAdapter } = require('./src/adapters/scheduler-adapter');
 const { AWSSchedulerAdapter } = require('./src/adapters/aws-scheduler-adapter');
@@ -79,6 +84,9 @@ module.exports = {
     reportRouterHandler,
     executorHandler,
     reportExecutorHandler,
+
+    // Built-in scripts
+    ReencryptLegacyFieldsScript,
 
     // Adapters
     SchedulerAdapter,

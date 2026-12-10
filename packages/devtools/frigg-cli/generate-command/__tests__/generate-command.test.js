@@ -179,6 +179,42 @@ describe('Generate Command', () => {
         });
     });
     
+    describe('CloudFront edge (cloudFront.enable)', () => {
+        const { generateTerraformTemplate } = require('../terraform-generator');
+        const { generateIAMCloudFormation } = require('../../../infrastructure/domains/security/iam-generator');
+
+        it('detects cloudFront like frigg generate-iam does', () => {
+            expect(generateCommand.analyzeAppFeatures({ cloudFront: { enable: true } }).cloudFront).toBe(true);
+            expect(generateCommand.analyzeAppFeatures({}).cloudFront).toBe(false);
+        });
+
+        it('grants the CloudFront permissions in the CloudFormation template', () => {
+            const features = generateCommand.analyzeAppFeatures({ cloudFront: { enable: true } });
+            const yaml = generateIAMCloudFormation({ appName: 'test-app', features });
+
+            expect(yaml).toContain('cloudfront:CreateDistribution');
+        });
+
+        it('adds a CloudFront policy to the Terraform template only when enabled', async () => {
+            const withEdge = await generateTerraformTemplate({
+                appName: 'test-app',
+                features: { vpc: false, kms: false, ssm: false, websockets: false, cloudFront: true },
+                userPrefix: 'frigg-deployment-user',
+            });
+            const withoutEdge = await generateTerraformTemplate({
+                appName: 'test-app',
+                features: { vpc: false, kms: false, ssm: false, websockets: false, cloudFront: false },
+                userPrefix: 'frigg-deployment-user',
+            });
+
+            expect(withEdge).toContain('resource "aws_iam_policy" "frigg_cloudfront"');
+            expect(withEdge).toContain('"cloudfront:CreateDistribution"');
+            expect(withEdge).toContain('resource "aws_iam_user_policy_attachment" "frigg_cloudfront"');
+            expect((withEdge.match(/{/g) || []).length).toBe((withEdge.match(/}/g) || []).length);
+            expect(withoutEdge).not.toContain('cloudfront:');
+        });
+    });
+
     describe('AWS Terraform Generation', () => {
         it('should generate valid Terraform template with actual HCL syntax', async () => {
             await generateCommand({

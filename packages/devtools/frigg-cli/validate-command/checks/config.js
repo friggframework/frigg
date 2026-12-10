@@ -266,11 +266,70 @@ function checkDatabase({ raw }) {
     return [];
 }
 
+const AES_KEY_HINT =
+    'Generate a key with `openssl rand -hex 32` (64 hex characters = 256 bits) or `openssl rand -base64 32`.';
+
+/**
+ * Strength of an AES_KEY value, by the rules of core's
+ * encrypt/key-material.js (kept here so `frigg validate` does not depend on
+ * the installed core version): 64 hex characters or base64 of 32 bytes is a
+ * full 256-bit key; any other 32-byte string is a legacy key, used as its
+ * UTF-8 bytes (the old `openssl rand -hex 16` advice gives 32 hex characters,
+ * 128 bits of entropy); anything else core refuses.
+ */
+function aesKeyStrength(value) {
+    if (/^[0-9a-fA-F]{64}$/.test(value)) return 'full';
+    if (
+        /^[A-Za-z0-9+/]{43}=$/.test(value) &&
+        Buffer.from(value, 'base64').length === 32
+    ) {
+        return 'full';
+    }
+    if (Buffer.byteLength(value, 'utf8') === 32) return 'legacy';
+    return 'invalid';
+}
+
+function checkAesKeyStrength(value) {
+    const strength = aesKeyStrength(value);
+    if (strength === 'legacy') {
+        return [
+            issue(
+                'warning',
+                'weak-encryption-key',
+                '/environment/AES_KEY',
+                'AES_KEY is a legacy 32-character key: AES-256 uses it as 32 bytes, but it has at most 128 bits of entropy (and only 128 bits if it came from `openssl rand -hex 16`). CNSA 2.0 calls for a full 256-bit AES key.',
+                `${AES_KEY_HINT} Rotate without losing data: move the current pair to DEPRECATED_AES_KEY_ID / DEPRECATED_AES_KEY, set a new AES_KEY_ID and AES_KEY, deploy, then run the frigg-reencrypt-legacy-fields admin script.`
+            ),
+        ];
+    }
+    if (strength === 'invalid') {
+        return [
+            issue(
+                'error',
+                'invalid-encryption-key',
+                '/environment/AES_KEY',
+                `AES_KEY in this shell has ${value.length} characters: core accepts 64 hex characters, base64 of 32 bytes, or a legacy 32-character key, and refuses to encrypt with anything else.`,
+                AES_KEY_HINT
+            ),
+        ];
+    }
+    return [];
+}
+
 function checkEncryption({ raw, stage, env }) {
     const issues = [];
     const method = raw.encryption?.fieldLevelEncryptionMethod;
     const environment = raw.environment || {};
     const deployedStage = stage && !ENCRYPTION_BYPASS_STAGES.includes(stage);
+
+    if (
+        method === 'aes' &&
+        environment.AES_KEY === true &&
+        env.AES_KEY &&
+        !ENCRYPTION_BYPASS_STAGES.includes(stage)
+    ) {
+        issues.push(...checkAesKeyStrength(env.AES_KEY));
+    }
 
     if (method === 'aes') {
         for (const key of ['AES_KEY_ID', 'AES_KEY']) {

@@ -289,6 +289,35 @@
         "arn:aws:ssm:*:*:parameter/*frigg*",
         "arn:aws:ssm:*:*:parameter/*frigg*/*"
       ]
+    },
+    {
+      "Sid": "FriggCloudFrontDistributions",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateDistribution",
+        "cloudfront:CreateDistributionWithTags",
+        "cloudfront:UpdateDistribution",
+        "cloudfront:DeleteDistribution",
+        "cloudfront:GetDistribution",
+        "cloudfront:GetDistributionConfig",
+        "cloudfront:TagResource",
+        "cloudfront:UntagResource",
+        "cloudfront:ListTagsForResource"
+      ],
+      "Resource": [
+        "arn:aws:cloudfront::*:distribution/*"
+      ]
+    },
+    {
+      "Sid": "FriggCloudFrontReadPolicies",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:GetCachePolicy",
+        "cloudfront:GetOriginRequestPolicy",
+        "acm:DescribeCertificate",
+        "acm:ListCertificates"
+      ],
+      "Resource": "*"
     }
   ]
 }

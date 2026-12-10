@@ -137,6 +137,41 @@ describe('composeServerlessDefinition', () => {
         });
     });
 
+    describe('CloudFront edge (hybrid post-quantum TLS for clients)', () => {
+        it('adds no distribution and no outputs by default', async () => {
+            const result = await composeServerlessDefinition({ name: 'test-app', integrations: [] });
+
+            expect(result.resources.Resources.FriggCloudFrontDistribution).toBeUndefined();
+            expect(result.resources.Outputs?.FriggCloudFrontUrl).toBeUndefined();
+        });
+
+        it('adds the distribution in front of the HttpApi and its URL output when enabled', async () => {
+            const result = await composeServerlessDefinition({
+                name: 'test-app',
+                integrations: [],
+                cloudFront: { enable: true },
+            });
+
+            const distribution = result.resources.Resources.FriggCloudFrontDistribution;
+            expect(distribution.Type).toBe('AWS::CloudFront::Distribution');
+            expect(
+                distribution.Properties.DistributionConfig.Origins[0].DomainName['Fn::Join'][1][0]
+            ).toEqual({ Ref: 'HttpApi' });
+            expect(result.resources.Outputs.FriggCloudFrontUrl).toBeDefined();
+            expect(result.resources.Outputs.FriggCloudFrontDistributionId).toBeDefined();
+        });
+
+        it('fails the build on an invalid cloudFront configuration', async () => {
+            await expect(
+                composeServerlessDefinition({
+                    name: 'test-app',
+                    integrations: [],
+                    cloudFront: { enable: true, domainNames: ['api.example.com'] },
+                })
+            ).rejects.toThrow(/validation failed/i);
+        });
+    });
+
     describe('Basic Configuration', () => {
         it('should create basic serverless definition with minimal app definition', async () => {
             const appDefinition = {

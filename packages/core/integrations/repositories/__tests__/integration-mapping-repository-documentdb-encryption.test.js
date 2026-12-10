@@ -734,7 +734,7 @@ describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration',
         // Verify encrypted format
         expect(encrypted.mapping).not.toBe(JSON.stringify(plainMapping));
         expect(typeof encrypted.mapping).toBe('string');
-        expect(encrypted.mapping.split(':').length).toBe(4); // keyId:iv:cipher:encKey
+        expect(encrypted.mapping.split(':').length).toBe(6); // v2:keyId:iv:cipher:tag:encKey
     });
 
     it('decrypts mapping with real AES decryption', async () => {
@@ -815,9 +815,17 @@ describe('IntegrationMappingRepositoryDocumentDB - Real Encryption Integration',
             await realEncryptionService.encryptFields('IntegrationMapping', {
                 mapping: { secret: 'value' },
             });
-        const [, iv, cipherText, encryptedKey] = validCiphertext.split(':');
+        const [version, , iv, cipherText, tag, encryptedKey] =
+            validCiphertext.split(':');
         const unknownKeyId = Buffer.from('rotated-out-key-id').toString('base64');
-        const corruptedCiphertext = [unknownKeyId, iv, cipherText, encryptedKey].join(':');
+        const corruptedCiphertext = [
+            version,
+            unknownKeyId,
+            iv,
+            cipherText,
+            tag,
+            encryptedKey,
+        ].join(':');
 
         await expect(
             realEncryptionService.decryptFields('IntegrationMapping', {

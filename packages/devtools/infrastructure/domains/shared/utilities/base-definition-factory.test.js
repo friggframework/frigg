@@ -125,6 +125,17 @@ describe('Base Definition Factory', () => {
             expect(result.layers.prisma.description).toContain('runtime client only');
         });
 
+        it('marks the Prisma layer compatible only with the deployed Node.js runtime', () => {
+            // nodejs20.x is end-of-life and its OpenSSL 3.0 has no hybrid
+            // post-quantum TLS key exchange (X25519MLKEM768).
+            const result = createBaseDefinition({}, {}, {});
+
+            expect(result.layers.prisma.compatibleRuntimes).toEqual([
+                result.provider.runtime,
+            ]);
+            expect(result.layers.prisma.compatibleRuntimes).not.toContain('nodejs20.x');
+        });
+
         it('should include error handling resources', () => {
             const result = createBaseDefinition({}, {}, {});
 

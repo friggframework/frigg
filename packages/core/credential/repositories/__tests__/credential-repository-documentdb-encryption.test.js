@@ -1238,7 +1238,7 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             expect(storedDocument).toBeDefined();
             expect(storedDocument.data.access_token).toBeDefined();
 
-            // Must be in encrypted format (4+ colon-separated parts)
+            // Must be in encrypted format (v2: 6 colon-separated parts)
             const parts = storedDocument.data.access_token.split(':');
             expect(parts.length).toBeGreaterThanOrEqual(4);
 
@@ -1332,12 +1332,15 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             expect(capturedDocument.data.access_token).toBeDefined();
             expect(capturedDocument.data.access_token).not.toBe(plainToken);
 
+            // v2:keyId:iv:ciphertext:tag:encryptedKey (AES-256-GCM)
             const parts = capturedDocument.data.access_token.split(':');
-            expect(parts.length).toBe(4);
-            expect(parts[0]).toBeTruthy();
-            expect(parts[1]).toMatch(/^[0-9a-f]{32}$/);
-            expect(parts[2]).toBeTruthy();
+            expect(parts.length).toBe(6);
+            expect(parts[0]).toBe('v2');
+            expect(parts[1]).toBeTruthy();
+            expect(Buffer.from(parts[2], 'base64')).toHaveLength(12);
             expect(parts[3]).toBeTruthy();
+            expect(Buffer.from(parts[4], 'base64')).toHaveLength(16);
+            expect(parts[5]).toBeTruthy();
         });
 
         it('decrypts access_token with real AES after reading from database', async () => {
@@ -1351,7 +1354,7 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             );
 
             expect(encryptedDoc.data.access_token).not.toBe(plainToken);
-            expect(encryptedDoc.data.access_token.split(':').length).toBe(4);
+            expect(encryptedDoc.data.access_token.split(':').length).toBe(6);
 
             prisma.$runCommandRaw.mockResolvedValue({
                 cursor: {
@@ -1400,8 +1403,8 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             expect(encrypted1.data.access_token).not.toBe(
                 encrypted2.data.access_token
             );
-            expect(encrypted1.data.access_token.split(':').length).toBe(4);
-            expect(encrypted2.data.access_token.split(':').length).toBe(4);
+            expect(encrypted1.data.access_token.split(':').length).toBe(6);
+            expect(encrypted2.data.access_token.split(':').length).toBe(6);
 
             const decrypted1 = await realEncryptionService.decryptFields(
                 'Credential',
@@ -1436,13 +1439,13 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             expect(encrypted.data.access_token).not.toBe(
                 original.data.access_token
             );
-            expect(encrypted.data.access_token.split(':').length).toBe(4);
+            expect(encrypted.data.access_token.split(':').length).toBe(6);
             expect(encrypted.data.refresh_token).not.toBe(
                 original.data.refresh_token
             );
-            expect(encrypted.data.refresh_token.split(':').length).toBe(4);
+            expect(encrypted.data.refresh_token.split(':').length).toBe(6);
             expect(encrypted.data.id_token).not.toBe(original.data.id_token);
-            expect(encrypted.data.id_token.split(':').length).toBe(4);
+            expect(encrypted.data.id_token.split(':').length).toBe(6);
             expect(encrypted.data.domain).toBe(original.data.domain);
 
             const decrypted = await realEncryptionService.decryptFields(
@@ -1499,15 +1502,15 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             );
 
             expect(encrypted.data.access_token).not.toBe('secret-token-value');
-            expect(encrypted.data.access_token.split(':').length).toBe(4);
+            expect(encrypted.data.access_token.split(':').length).toBe(6);
 
             expect(encrypted.data.refresh_token).not.toBe(
                 'refresh-secret-value'
             );
-            expect(encrypted.data.refresh_token.split(':').length).toBe(4);
+            expect(encrypted.data.refresh_token.split(':').length).toBe(6);
 
             expect(encrypted.data.id_token).not.toBe('id-secret-value');
-            expect(encrypted.data.id_token.split(':').length).toBe(4);
+            expect(encrypted.data.id_token.split(':').length).toBe(6);
 
             expect(encrypted.data.publicField).toBe('not-secret');
 
@@ -1554,7 +1557,7 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
                 plainRefreshToken
             );
             expect(capturedDocument.data.refresh_token.split(':').length).toBe(
-                4
+                6
             );
         });
 
@@ -1588,7 +1591,7 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
 
             expect(capturedDocument.data.id_token).toBeDefined();
             expect(capturedDocument.data.id_token).not.toBe(plainIdToken);
-            expect(capturedDocument.data.id_token.split(':').length).toBe(4);
+            expect(capturedDocument.data.id_token.split(':').length).toBe(6);
         });
 
         it('handles null/undefined fields without crashing encryption', async () => {
@@ -1638,7 +1641,7 @@ describe('CredentialRepositoryDocumentDB - Encryption Integration', () => {
             expect(encrypted.data.access_token).toBe('');
             expect(encrypted.data.domain).toBe('');
             expect(encrypted.data.refresh_token).not.toBe('real-refresh-token');
-            expect(encrypted.data.refresh_token.split(':').length).toBe(4);
+            expect(encrypted.data.refresh_token.split(':').length).toBe(6);
 
             const decrypted = await realEncryptionService.decryptFields(
                 'Credential',

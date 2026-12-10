@@ -88,6 +88,7 @@ const { repairCommand } = require('./repair-command');
 const { authCommand } = require('./auth-command');
 const { ssmPushCommand } = require('./ssm-command');
 const { validateCommand } = require('./validate-command');
+const { tlsCheckCommand } = require('./tls-check-command');
 
 const program = new Command();
 
@@ -175,6 +176,13 @@ program
     .option('-o, --output <path>', 'save report to file')
     .option('-v, --verbose', 'enable verbose output')
     .action(doctorCommand);
+
+program
+    .command('tls-check <endpoints...>')
+    .description('Check whether endpoints accept hybrid post-quantum TLS key exchange (X25519MLKEM768)')
+    .option('-t, --timeout <ms>', 'handshake timeout in milliseconds', '10000')
+    .option('--json', 'print the result as JSON')
+    .action(tlsCheckCommand);
 
 program
     .command('repair <stackName>')

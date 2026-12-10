@@ -140,7 +140,7 @@ describe('PostgreSQL Relation Decryption Bug', () => {
         // The bug: Token should be decrypted but it's still in encrypted format
         const tokenValue = entityWithCredential.credential.data.access_token;
         const hasColonPattern = tokenValue.includes(':');
-        const isEncryptedFormat = tokenValue.split(':').length === 4;
+        const isEncryptedFormat = tokenValue.startsWith('v2:');
 
         if (hasColonPattern && isEncryptedFormat) {
             console.log('❌ BUG CONFIRMED: Token is still encrypted!');
@@ -186,7 +186,8 @@ describe('PostgreSQL Relation Decryption Bug', () => {
         expect(rawToken).toContain(':'); // Has encrypted format
 
         const parts = rawToken.split(':');
-        expect(parts.length).toBe(4); // keyId:iv:ciphertext:encryptedKey
+        expect(parts.length).toBe(6); // v2:keyId:iv:ciphertext:tag:encryptedKey
+        expect(parts[0]).toBe('v2');
 
         console.log('✅ CONFIRMED: Data is encrypted at rest in database');
     });

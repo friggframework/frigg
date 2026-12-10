@@ -213,6 +213,75 @@ describe('semantic checks', () => {
             );
         });
 
+        describe('AES_KEY strength', () => {
+            const aes = {
+                encryption: { fieldLevelEncryptionMethod: 'aes' },
+                environment: {
+                    DATABASE_URL: true,
+                    AES_KEY_ID: true,
+                    AES_KEY: true,
+                },
+            };
+            const withKey = (AES_KEY, stage = 'prod') =>
+                run(aes, { stage, env: { AES_KEY_ID: 'k1', AES_KEY } });
+            const hex64 = 'a1'.repeat(32);
+            const base64of32 = Buffer.alloc(32, 7).toString('base64');
+
+            it.each([
+                ['64 hex characters', hex64],
+                ['base64 of 32 bytes', base64of32],
+            ])('accepts a full-strength key: %s', (_label, key) => {
+                const result = withKey(key);
+
+                expect(result.errors).toEqual([]);
+                expect(result.warnings).toEqual([]);
+            });
+
+            it('warns that a legacy 32-character key has only 128 bits of entropy', () => {
+                const result = validateDefinition({
+                    definition: scaffold(aes),
+                    stage: 'prod',
+                    env: { AES_KEY_ID: 'k1', AES_KEY: 'f'.repeat(32) },
+                });
+                const warning = result.warnings.find(
+                    (w) => w.code === 'weak-encryption-key'
+                );
+
+                expect(result.errors).toEqual([]);
+                expect(warning).toMatchObject({
+                    pointer: '/environment/AES_KEY',
+                });
+                expect(warning.message).toMatch(/128 bits/);
+                expect(warning.hint).toMatch(/openssl rand -hex 32/);
+                expect(warning.hint).toMatch(/DEPRECATED_AES_KEY/);
+            });
+
+            it('rejects a key of the wrong size, without printing it', () => {
+                const result = validateDefinition({
+                    definition: scaffold(aes),
+                    stage: 'prod',
+                    env: { AES_KEY_ID: 'k1', AES_KEY: 'my-secret-short-key' },
+                });
+                const error = result.errors.find(
+                    (e) => e.code === 'invalid-encryption-key'
+                );
+
+                expect(error).toMatchObject({
+                    pointer: '/environment/AES_KEY',
+                });
+                expect(error.hint).toMatch(/openssl rand -hex 32/);
+                expect(JSON.stringify(result)).not.toContain(
+                    'my-secret-short-key'
+                );
+            });
+
+            it('does not judge the key on a stage that skips encryption', () => {
+                expect(withKey('f'.repeat(32), 'dev').warnings).not.toContain(
+                    'weak-encryption-key /environment/AES_KEY'
+                );
+            });
+        });
+
         it('warns that a deployed stage without a method stores plaintext', () => {
             expect(
                 run({ encryption: undefined }, { stage: 'prod' }).warnings
