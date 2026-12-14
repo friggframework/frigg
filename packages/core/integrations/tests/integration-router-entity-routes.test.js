@@ -7,16 +7,25 @@
 const mockStore = { entities: [], credentials: [], nextId: 100 };
 
 jest.mock('../../handlers/app-definition-loader', () => ({
-    loadAppDefinition: () => ({
-        integrations: [mockIntegrationClass()],
-        userConfig: {},
-    }),
+    getPresetAppDefinition: () => null,
+    loadAppDefinition: () => {
+        const { getEntityTypeRegistry, getEntityTypeDefinitions } = require('../../modules/entity-type-registry');
+        const integrations = [mockIntegrationClass()];
+        const entityTypeRegistry = getEntityTypeRegistry({ integrations });
+        return {
+            integrations,
+            entityTypeRegistry,
+            moduleDefinitions: getEntityTypeDefinitions(entityTypeRegistry),
+            userConfig: {},
+        };
+    },
 }));
 jest.mock('../../user/repositories/organization-membership-repository-factory', () => ({
     createOrganizationMembershipRepository: () => ({}),
 }));
 jest.mock('../repositories/integration-repository-factory', () => ({
     createIntegrationRepository: () => ({
+        findIntegrationsByOwnership: async () => [],
         findIntegrationsByUserId: async () => [],
         findIntegrationsByEntityId: async () => [],
     }),
@@ -49,19 +58,21 @@ jest.mock('../../modules/repositories/module-repository-factory', () => ({
                 if (!row) throw new Error(`Entity ${id} not found`);
                 return withCredential(row);
             },
+            findEntitiesByOwnership: async (clauses) =>
+                mockStore.entities
+                    .filter((e) => require('../../modules/tests/doubles/ownership-matching').matchesAnyClause(e, clauses))
+                    .map(withCredential),
             findEntitiesByUserId: async (userId) =>
                 mockStore.entities
                     .filter((e) => e.userId === String(userId))
                     .map(withCredential),
-            findEntity: async ({ externalId, user, moduleName }) => {
-                const row = mockStore.entities.find(
+            findEntities: async ({ externalId, user, moduleName }) =>
+                mockStore.entities.filter(
                     (e) =>
                         e.externalId === externalId &&
                         e.userId === String(user) &&
                         e.moduleName === moduleName
-                );
-                return row ? withCredential(row) : null;
-            },
+                ).map(withCredential),
             createEntity: async ({ user, userId, credential, ...rest }) => {
                 const row = {
                     ...rest,

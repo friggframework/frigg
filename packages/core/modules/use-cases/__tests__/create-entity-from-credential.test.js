@@ -5,6 +5,9 @@ const {
     findModuleDefinitionForEntity,
 } = require('../../utils/find-module-definition');
 
+const { AuthorizeEntityForUser } = require('../authorize-entity-for-user');
+const { DEFAULT_SCOPE_POLICY } = require('../../scope-policy');
+
 const user = (id) => ({ getId: () => id });
 
 function build({ credential } = {}) {
@@ -28,6 +31,10 @@ function build({ credential } = {}) {
         apiParamsFromEntity: () => ({ subdomain: 'eu' }),
     }));
     const useCase = new CreateEntityFromCredential({
+        authorizeEntityForUser: new AuthorizeEntityForUser({
+            scopePolicy: DEFAULT_SCOPE_POLICY,
+            processAuthorizationCallback,
+        }),
         processAuthorizationCallback,
         credentialRepository,
         moduleDefinitions: [definition],
@@ -60,7 +67,8 @@ describe('CreateEntityFromCredential', () => {
                 details: { name: 'Acme', token: 'at', subdomain: 'eu' },
             },
             'acme',
-            'c1'
+            'c1',
+            { scope: 'individual', organizationId: null, legacyOrgId: null }
         );
     });
 
