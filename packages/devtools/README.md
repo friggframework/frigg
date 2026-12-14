@@ -62,6 +62,20 @@ The `mock-api.js` file provides functionality to mock API responses for testing 
 - Recording and replaying of HTTP requests
 - Jest test state management
 
+The CLI and infrastructure builder work without the mock dependencies.
+If you import this helper, install both optional peers in your test project.
+Match the test package to your devtools release, including the canary tag.
+
+```sh
+FRIGG_VERSION=$(node -p "require('@friggframework/devtools/package.json').version") &&
+  npm install --save-dev --save-exact "@friggframework/test@$FRIGG_VERSION" nock@14
+```
+
+When upgrading a build-only project, check `npm explain @friggframework/test`.
+If the old lockfile still includes it solely through devtools, remove devtools
+and reinstall the target version to regenerate that part of the lockfile.
+Keep any direct test dependencies your project uses.
+
 Usage example:
 
 ```javascript
