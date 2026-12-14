@@ -1,0 +1,17 @@
+// Frigg Extension: db-credentials (PostgreSQL)
+// Stores OAuth app credentials (client_id, client_secret) in the database
+// so they can be managed via admin API instead of environment variables.
+// The table is created by ../migrations, which the build copies beside core's.
+
+model OAuthAppCredential {
+  id           String   @id @default(uuid())
+  moduleName   String   @unique
+  clientId     String
+  clientSecret String
+  extra        Json     @default("{}")
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("OAuthAppCredential")
+}

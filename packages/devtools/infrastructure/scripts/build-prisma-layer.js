@@ -34,6 +34,7 @@
 const fs = require('fs-extra');
 const path = require('path');
 const { execSync } = require('child_process');
+const crypto = require('crypto');
 const {
     resolveLambdaArchitecture,
 } = require('../domains/shared/lambda-architectures');
@@ -102,15 +103,46 @@ function getGeneratedClientPackages(databaseConfig = {}) {
  * @param {Object} options
  * @param {Object} options.databaseConfig - Database configuration from AppDefinition.database
  * @param {string} options.prismaBinaryTarget - The engine the deployed architecture loads
- * @returns {{ prismaBinaryTarget: string, clientPackages: string[], coreVersion: string, prismaClientVersion: string }}
+ * @returns {{ prismaBinaryTarget: string, clientPackages: string[], coreVersion: string, prismaClientVersion: string, clientContentHash: string }}
  */
+/**
+ * A hash of what the generated clients are built from: each client's
+ * schema.prisma and the migration folders beside it in core. Core extension
+ * models are composed into exactly these files, so a changed extension
+ * changes the hash even when core's version does not, whoever composed it.
+ * A missing file hashes as absent rather than throwing: the layer build
+ * itself reports a missing client.
+ * @param {string} corePath - The installed @friggframework/core directory
+ * @param {string[]} clientPackages - e.g. ['generated/prisma-postgresql']
+ * @returns {string} sha256 hex digest
+ */
+function clientContentHash(corePath, clientPackages) {
+    const hash = crypto.createHash('sha256');
+    for (const pkg of clientPackages) {
+        hash.update(`client:${pkg}\0`);
+        const schemaPath = path.join(corePath, pkg, 'schema.prisma');
+        hash.update(
+            fs.existsSync(schemaPath) ? fs.readFileSync(schemaPath) : 'absent'
+        );
+        hash.update('\0');
+        const dbType = pkg.replace('generated/prisma-', '');
+        const migrationsPath = path.join(corePath, `prisma-${dbType}`, 'migrations');
+        const migrations = fs.existsSync(migrationsPath)
+            ? fs.readdirSync(migrationsPath).sort()
+            : [];
+        hash.update(`migrations:${migrations.join(',')}\0`);
+    }
+    return hash.digest('hex');
+}
+
 function layerBuildInputs({
     databaseConfig = {},
     prismaBinaryTarget = resolveLambdaArchitecture().prismaBinaryTarget,
 } = {}) {
+    const clientPackages = getGeneratedClientPackages(databaseConfig);
     return {
         prismaBinaryTarget,
-        clientPackages: getGeneratedClientPackages(databaseConfig),
+        clientPackages,
         coreVersion: fs.readJsonSync(path.join(CORE_PACKAGE_PATH, 'package.json'))
             .version,
         prismaClientVersion: fs.readJsonSync(
@@ -118,6 +150,7 @@ function layerBuildInputs({
                 paths: [CORE_PACKAGE_PATH],
             })
         ).version,
+        clientContentHash: clientContentHash(CORE_PACKAGE_PATH, clientPackages),
     };
 }
 
@@ -812,4 +845,5 @@ module.exports = {
     engineFilesToRemove,
     verifyTargetBinaries,
     layerBuildInputs,
+    clientContentHash,
 };

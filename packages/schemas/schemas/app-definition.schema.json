@@ -1380,9 +1380,26 @@
             "examples": ["db-credentials", "audit-log"]
           },
           "schema": {
+            "description": "Prisma schema fragment(s) composed into core's Prisma schema at build time: one absolute path to a .prisma file used for every database, or one path per database type, since a model written for one database (an ObjectId id, a String[] column) does not compile for the other.",
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "\\.prisma$"
+              },
+              {
+                "type": "object",
+                "minProperties": 1,
+                "properties": {
+                  "postgresql": { "type": "string", "pattern": "\\.prisma$" },
+                  "mongodb": { "type": "string", "pattern": "\\.prisma$" }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "migrations": {
             "type": "string",
-            "description": "Absolute path to a .prisma schema fragment. Models/enums from this file are composed into the main Prisma schema at build time.",
-            "pattern": "\\.prisma$"
+            "description": "Absolute path to a directory of Prisma migration folders (<timestamp>_<name>/migration.sql) for the extension's PostgreSQL models. The build copies them beside core's, so prisma migrate deploy applies them. MongoDB has no migrations."
           },
           "encryption": {
             "type": "object",
