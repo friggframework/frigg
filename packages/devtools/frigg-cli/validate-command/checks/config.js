@@ -280,7 +280,7 @@ function checkEncryption({ raw, stage, env }) {
                         'error',
                         'missing-encryption-env',
                         `/environment/${key}`,
-                        `fieldLevelEncryptionMethod 'aes' needs ${key} in the Lambda environment, and only keys listed in \`environment\` (as true) reach it. Without it, deployed stages store sensitive fields unencrypted.`,
+                        `fieldLevelEncryptionMethod 'aes' needs ${key} in the Lambda environment, and only keys listed in \`environment\` (as true) reach it. Without a complete key, deployed functions refuse to start.`,
                         `Add \`${key}: true\` to environment (it cannot be offloaded to SSM).`
                     )
                 );
@@ -319,7 +319,7 @@ function checkEncryption({ raw, stage, env }) {
                 'warning',
                 'no-field-encryption',
                 '/encryption/fieldLevelEncryptionMethod',
-                `No field-level encryption method: stage '${stage}' stores credentials and tokens unencrypted.`,
+                `No field-level encryption method: deployed functions in stage '${stage}' require a key or an explicit opt-out.`,
                 "Set encryption.fieldLevelEncryptionMethod to 'kms' (Frigg creates the key) or 'aes', or to 'none' to store them unencrypted on purpose."
             )
         );
@@ -335,10 +335,10 @@ function checkEncryption({ raw, stage, env }) {
                 'warning',
                 'encryption-bypassed',
                 '/encryption/fieldLevelEncryptionMethod',
-                `Core skips field-level encryption when STAGE is ${ENCRYPTION_BYPASS_STAGES.join(
+                `Local execution skips field-level encryption when STAGE is ${ENCRYPTION_BYPASS_STAGES.join(
                     ', '
-                )}; stage '${stage}' stores sensitive fields unencrypted even when deployed.`,
-                'Deploy production data to another stage name (e.g. prod).'
+                )}; deployed functions still require a key or an explicit opt-out.`,
+                'Use a different local stage with a configured key to test encryption.'
             )
         );
     }

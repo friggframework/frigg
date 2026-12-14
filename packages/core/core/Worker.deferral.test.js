@@ -1342,20 +1342,23 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
     });
 
     describe('the SQS client', () => {
-        it('is built with the offline and endpoint options', () => {
+        it('lazily builds the client with the offline and endpoint options', async () => {
             process.env.AWS_ENDPOINT = 'http://localhost:4566';
             process.env.IS_OFFLINE = 'true';
             const constructed = [];
 
-            jest.isolateModules(() => {
+            await jest.isolateModulesAsync(async () => {
                 jest.doMock('@aws-sdk/client-sqs', () => ({
                     ...jest.requireActual('@aws-sdk/client-sqs'),
                     SQSClient: jest.fn((config) => {
                         constructed.push(config);
-                        return { send: jest.fn() };
+                        return { send: jest.fn().mockResolvedValue({ QueueUrl: QUEUE_URL }) };
                     }),
                 }));
-                require('./Worker');
+                const { Worker } = require('./Worker');
+                const worker = new Worker();
+                expect(constructed).toHaveLength(0);
+                await worker.getQueueURL({ QueueName: QUEUE_NAME });
             });
 
             expect(constructed.length).toBeGreaterThan(0);

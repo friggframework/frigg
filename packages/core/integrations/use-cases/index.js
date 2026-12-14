@@ -12,6 +12,7 @@ const { GetProcess } = require('./get-process');
 const { RecordRateLimitWait } = require('./record-rate-limit-wait');
 const { ClearRateLimitWait } = require('./clear-rate-limit-wait');
 const { RecordRateLimitMessage } = require('./record-rate-limit-message');
+const { DispatchOngoingSyncs } = require('./dispatch-ongoing-syncs');
 
 module.exports = {
     GetIntegrationsForUser,
@@ -26,4 +27,5 @@ module.exports = {
     RecordRateLimitWait,
     ClearRateLimitWait,
     RecordRateLimitMessage,
+    DispatchOngoingSyncs,
 };

@@ -21,8 +21,8 @@ const SECRETS = {
 };
 const CREDENTIAL_KEYS = Object.keys(SECRETS);
 
-jest.mock('../modules/module', () => ({
-    Module: jest.fn().mockImplementation(({ userId, definition, entity }) => ({
+jest.mock('../modules/module', () => {
+    const Module = jest.fn().mockImplementation(({ userId, definition, entity }) => ({
         userId,
         entity,
         // As the real Module: the credential it was built on, decrypted.
@@ -35,8 +35,10 @@ jest.mock('../modules/module', () => ({
         apiParamsFromCredential: jest.fn().mockReturnValue({}),
         apiParamsFromEntity: jest.fn().mockReturnValue({}),
         getName: jest.fn().mockReturnValue(entity?.moduleName ?? 'acme'),
-    })),
-}));
+    }));
+    Module.create = async (params) => new Module(params);
+    return { Module };
+});
 
 const mockState = { entities: [], integrations: [] };
 const mockSame = (a, b) =>

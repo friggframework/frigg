@@ -64,6 +64,7 @@ const schema = getSchema('app-definition');
  * this list short: a key here is checked only by its own tests.
  */
 const READ_OUTSIDE_THE_BUILDERS = {
+    extensions: 'core: extensions/extension-loader.js (ADR-017 keyed object guard)',
     entities: 'core: modules/entity-type-registry.js',
     'entities.$infer': 'core: modules/entity-type-registry.js',
     ownership: 'core: modules/scope-config.js',

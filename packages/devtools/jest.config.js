@@ -21,4 +21,6 @@ module.exports = {
     ],
     modulePathIgnorePatterns: ['<rootDir>/layers/'],
     watchPathIgnorePatterns: ['<rootDir>/layers/'],
+    // Guard against running package installs inside the workspace during tests.
+    setupFiles: ['<rootDir>/test/npm-install-guard.js'],
 };

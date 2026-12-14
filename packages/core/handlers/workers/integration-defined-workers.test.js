@@ -685,26 +685,10 @@ describe('Webhook Queue Worker', () => {
             else process.env.SCHEDULER_ROLE_ARN = savedRoleArn;
         });
 
-        let isolatedSqsMocks = [];
-
-        afterEach(() => {
-            isolatedSqsMocks.forEach((mock) => mock.restore());
-            isolatedSqsMocks = [];
-        });
-
         function buildWorker(waitMs) {
             const appendRateLimitMessage = jest.fn().mockResolvedValue(true);
             let QueueWorker;
             jest.isolateModules(() => {
-                const isolatedSqs = require('@aws-sdk/client-sqs');
-                const isolatedSqsMock = mockClient(isolatedSqs.SQSClient);
-                isolatedSqsMock
-                    .on(isolatedSqs.GetQueueUrlCommand)
-                    .resolves({ QueueUrl: 'queue-url' });
-                isolatedSqsMock
-                    .on(isolatedSqs.SendMessageCommand)
-                    .resolves({ MessageId: 'new' });
-                isolatedSqsMocks.push(isolatedSqsMock);
                 jest.doMock(
                     '../../integrations/repositories/process-repository-factory',
                     () => ({
@@ -748,8 +732,13 @@ describe('Webhook Queue Worker', () => {
                     LimitedIntegration
                 );
             });
+            // Inject at the worker port. The lazy SDK loads outside isolateModules.
+            const queueClient = {
+                getQueueUrl: jest.fn().mockResolvedValue('queue-url'),
+                sendMessage: jest.fn().mockResolvedValue({ MessageId: 'new' }),
+            };
             const run = () =>
-                new QueueWorker().run({
+                new QueueWorker({ queueClient }).run({
                     Records: [
                         {
                             messageId: 'msg-1',

@@ -121,7 +121,9 @@ const localDataKeys = {
         const key = availableKeys[keyId];
 
         if (!key) {
-            throw new Error('Encryption key not found');
+            throw Object.assign(new Error('Encryption key not found'), {
+                code: 'FRIGG_ENCRYPTION_KEY_NOT_FOUND',
+            });
         }
 
         return aes.decrypt(Buffer.from(encryptedKeyB64, 'base64'), key);
