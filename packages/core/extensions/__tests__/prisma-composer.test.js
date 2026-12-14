@@ -417,15 +417,16 @@ describe('composeExtensionPrisma with the real Prisma CLI', () => {
             log: () => {},
         });
 
-        const { PrismaClient } = require(path.join(
+        // Read the generated model list instead of constructing a client: a
+        // PrismaClient loads its query engine asynchronously, and that load
+        // fails after afterAll removes this directory, landing as an error in
+        // whichever suite the worker runs next.
+        const { Prisma } = require(path.join(
             corePath,
             'generated',
             'prisma-postgresql'
         ));
-        const client = new PrismaClient({
-            datasourceUrl: 'postgresql://u:p@localhost:5432/none',
-        });
-        expect(typeof client.oAuthAppCredential.findMany).toBe('function');
-        expect(typeof client.credential.findMany).toBe('function');
+        expect(Prisma.ModelName.OAuthAppCredential).toBe('OAuthAppCredential');
+        expect(Prisma.ModelName.Credential).toBe('Credential');
     }, 120000);
 });
