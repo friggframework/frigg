@@ -725,10 +725,11 @@ functions `sqs:SendMessage`, `sqs:GetQueueUrl`, `sqs:GetQueueAttributes` and
   (`modules/repositories/entity-not-found.js`) for a missing row and use cases match it with
   `isEntityNotFound`. A 500 for a missing id next to a 404 for another tenant's id tells a caller which
   ids exist. A test double that resolves `findEntityById` to `null` hides this: no adapter does that.
-- **Tenant isolation on real PostgreSQL**: `management-api/v2/tenant-isolation.postgres.test.js`, run with
+- **Tenant isolation on real PostgreSQL**: `management-api/v2/tenant-isolation.postgres.db.test.js`, run with
   `FRIGG_TEST_POSTGRES_URL=<a database it may wipe>`. It applies the migrations, truncates every table
   before each test, and drives real adopter-JWT auth through the real router and Prisma repositories.
-  Without the variable it is skipped (and says so), not passed. See `docs/guides/entity-scopes.md`.
+  It is a `*.db.test.js` suite (`npm run test:db`; CI's `db` job runs it). Without the variable it is
+  skipped locally (and says so), not passed, and fails when `CI` is set. See `docs/guides/entity-scopes.md`.
 
 ### 8. Error Handling (`/errors`)
 

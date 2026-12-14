@@ -208,7 +208,7 @@ security setting must not quietly mean something else.
 `GetEntityModuleForUser` maps it to the same 404 another tenant's entity gets. Before F6 it was a 500 on every
 database, which told a caller which ids exist; the real-Postgres suite found it.
 
-**Real-Postgres isolation suite.** `packages/core/management-api/v2/tenant-isolation.postgres.test.js` runs the
+**Real-Postgres isolation suite.** `packages/core/management-api/v2/tenant-isolation.postgres.db.test.js` runs the
 real adopter-JWT authentication, v2 router, use cases and Prisma repositories against PostgreSQL, applying the
 migrations to the database first. Users A and B, organizations X and Y: A cannot list, read, proxy or bind B's
 entities; A active in X cannot reach A's own Y entities; organization entities are refused until `scopes` includes
@@ -217,10 +217,11 @@ organization and nobody else. It needs a database it may wipe (every table is tr
 
 ```bash
 FRIGG_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/frigg_isolation \
-  npx jest management-api/v2/tenant-isolation.postgres.test.js
+  npx jest --config jest.db.config.js management-api/v2/tenant-isolation.postgres.db.test.js
 ```
 
-Without the variable it is skipped and prints that it was skipped, so the default unit run needs no database.
+It is a `*.db.test.js` suite: the default unit run leaves it out, and CI's `db` job runs it with
+`FRIGG_TEST_POSTGRES_URL` set. Without the variable it skips locally (and says so) and fails when `CI` is set.
 
 ## Legacy rows: an existing deployment keeps its entities
 

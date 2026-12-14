@@ -13,10 +13,12 @@
  * Needs a PostgreSQL database it may wipe:
  *
  *   FRIGG_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/frigg_isolation \
- *     npx jest management-api/v2/tenant-isolation.postgres.test.js
+ *     npx jest --config jest.db.config.js management-api/v2/tenant-isolation.postgres.db.test.js
  *
- * Without FRIGG_TEST_POSTGRES_URL the suite is skipped (and says so), so the
- * default unit run does not need a database. The database's tables are
+ * It is a `*.db.test.js` suite: the default unit run leaves it out, and the
+ * CI `db` job (`npm run test:db`, which sets FRIGG_TEST_POSTGRES_URL) runs
+ * it. Without FRIGG_TEST_POSTGRES_URL it skips locally (and says so) and
+ * fails in CI. The database's tables are
  * truncated before every test: never point it at data you want to keep.
  *
  * Users A and B; organizations X and Y. A and B are members of X, A also of
@@ -25,12 +27,31 @@
  */
 const POSTGRES_URL = process.env.FRIGG_TEST_POSTGRES_URL;
 
+// In CI this suite is the tenant-isolation guarantee, so a missing database
+// is a failure there, never a quiet skip.
+if (!POSTGRES_URL && process.env.CI) {
+    throw new Error(
+        '[tenant-isolation] FRIGG_TEST_POSTGRES_URL is not set in CI: the real-Postgres isolation suite must run, not skip.'
+    );
+}
+
+// Set before the modules below are required (they read these at load), and
+// put back afterwards so a Jest worker that runs another file next does not
+// inherit this database, DB type or stage.
+const ENV_KEYS = ['DB_TYPE', 'DATABASE_URL', 'STAGE'];
+const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 if (POSTGRES_URL) {
     process.env.DB_TYPE = 'postgresql';
     process.env.DATABASE_URL = POSTGRES_URL;
     // Field-level encryption is not under test; 'test' bypasses it.
     process.env.STAGE = 'test';
 }
+afterAll(() => {
+    for (const key of ENV_KEYS) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+    }
+});
 
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');

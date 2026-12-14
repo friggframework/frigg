@@ -73,7 +73,8 @@ jobs:
     # Opt-in database integration suites (`*.db.test.js`, `npm run test:db`).
     # They are excluded from test:all so unit runs never need a database.
     # The Postgres service also serves the tenant-isolation suite
-    # (FRIGG_TEST_POSTGRES_URL) once it lands on next.
+    # (management-api/v2/tenant-isolation.postgres.db.test.js), which fails
+    # rather than skips here when FRIGG_TEST_POSTGRES_URL is missing.
     runs-on: ubuntu-latest
     permissions:
       contents: read
