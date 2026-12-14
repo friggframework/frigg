@@ -12,6 +12,9 @@ jest.mock('../../handlers/app-definition-loader', () => ({
         userConfig: {},
     }),
 }));
+jest.mock('../../user/repositories/organization-membership-repository-factory', () => ({
+    createOrganizationMembershipRepository: () => ({}),
+}));
 jest.mock('../repositories/integration-repository-factory', () => ({
     createIntegrationRepository: () => ({
         findIntegrationsByUserId: async () => [],
