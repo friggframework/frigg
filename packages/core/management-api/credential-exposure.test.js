@@ -9,12 +9,15 @@
  * fakes, and they return entities the way the real ones do, with the
  * decrypted credential attached.
  */
+// Random per run, so no token-shaped literal sits in the source (secret
+// scanners flag those) and a value can only match if it really leaked.
+const { randomUUID } = require('crypto');
 const SECRETS = {
-    access_token: 'AT-org-secret-0001',
-    refresh_token: 'RT-org-secret-0002',
-    api_key: 'KEY-org-secret-0003',
-    id_token: 'IDT-org-secret-0004',
-    client_secret: 'CS-org-secret-0005',
+    access_token: `access-${randomUUID()}`,
+    refresh_token: `refresh-${randomUUID()}`,
+    api_key: `key-${randomUUID()}`,
+    id_token: `id-${randomUUID()}`,
+    client_secret: `client-${randomUUID()}`,
 };
 const CREDENTIAL_KEYS = Object.keys(SECRETS);
 
