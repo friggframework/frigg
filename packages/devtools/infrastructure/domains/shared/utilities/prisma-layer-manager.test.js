@@ -22,6 +22,7 @@ const inputsFor = ({ prismaBinaryTarget = 'rhel-openssl-3.0.x' } = {}) => ({
     clientPackages: ['generated/prisma-postgresql'],
     coreVersion: '2.0.0-next.120',
     prismaClientVersion: '6.19.3',
+    clientContentHash: 'hash-a',
 });
 const markerFor = (overrides = {}) =>
     JSON.stringify({ ...inputsFor(), ...overrides });
@@ -246,6 +247,25 @@ describe('Prisma Layer Manager', () => {
                 fs.readFileSync = jest.fn().mockReturnValue(
                     markerFor({ clientPackages: ['generated/prisma-postgresql', 'generated/prisma-mongodb'] })
                 );
+
+                await ensurePrismaLayerExists();
+
+                expect(buildPrismaLayer).toHaveBeenCalledTimes(1);
+            });
+
+            it('rebuilds when the generated client schema or migrations changed at the same versions', async () => {
+                existingMarker();
+                fs.readFileSync = jest.fn().mockReturnValue(markerFor({ clientContentHash: 'hash-b' }));
+
+                await ensurePrismaLayerExists();
+
+                expect(buildPrismaLayer).toHaveBeenCalledTimes(1);
+            });
+
+            it('rebuilds once over a marker written before the client hash existed', async () => {
+                existingMarker();
+                const { clientContentHash, ...older } = inputsFor();
+                fs.readFileSync = jest.fn().mockReturnValue(JSON.stringify(older));
 
                 await ensurePrismaLayerExists();
 

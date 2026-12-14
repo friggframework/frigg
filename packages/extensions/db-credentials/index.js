@@ -28,7 +28,17 @@ const createRouter = require('./routes');
 module.exports = {
     name: 'db-credentials',
 
-    schema: path.join(__dirname, 'prisma', 'schema.prisma'),
+    // One model per database: the MongoDB one uses ObjectId ids, which do not
+    // compile for PostgreSQL. The composer picks the one for each database the
+    // app uses.
+    schema: {
+        mongodb: path.join(__dirname, 'prisma', 'schema.prisma'),
+        postgresql: path.join(__dirname, 'prisma', 'postgresql', 'schema.prisma'),
+    },
+
+    // PostgreSQL creates tables only from migrations; the build copies these
+    // beside core's so `prisma migrate deploy` creates OAuthAppCredential.
+    migrations: path.join(__dirname, 'prisma', 'migrations'),
 
     encryption: {
         OAuthAppCredential: {

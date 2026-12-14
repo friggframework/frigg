@@ -286,7 +286,56 @@ describe('layerBuildInputs()', () => {
             clientPackages: ['generated/prisma-mongodb', 'generated/prisma-postgresql'],
             coreVersion: require('@friggframework/core/package.json').version,
             prismaClientVersion: require('@prisma/client/package.json').version,
+            clientContentHash: expect.stringMatching(/^[0-9a-f]{64}$/),
         });
+    });
+});
+
+describe('clientContentHash()', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { clientContentHash } = require('./build-prisma-layer');
+    const pkgs = ['generated/prisma-postgresql'];
+
+    function fakeCore() {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'core-'));
+        fs.mkdirSync(path.join(dir, 'generated/prisma-postgresql'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'generated/prisma-postgresql/schema.prisma'), 'model User { id Int @id }\n');
+        fs.mkdirSync(path.join(dir, 'prisma-postgresql/migrations/20240101000000_init'), { recursive: true });
+        return dir;
+    }
+
+    it('changes when an extension model is composed into the generated schema at the same core version', () => {
+        const dir = fakeCore();
+        const before = clientContentHash(dir, pkgs);
+        expect(clientContentHash(dir, pkgs)).toBe(before);
+        fs.appendFileSync(
+            path.join(dir, 'generated/prisma-postgresql/schema.prisma'),
+            'model OAuthAppCredential { id String @id }\n'
+        );
+        expect(clientContentHash(dir, pkgs)).not.toBe(before);
+    });
+
+    it('changes when an extension migration is copied in', () => {
+        const dir = fakeCore();
+        const before = clientContentHash(dir, pkgs);
+        fs.mkdirSync(path.join(dir, 'prisma-postgresql/migrations/20261214000000_oauth_app_credential'));
+        expect(clientContentHash(dir, pkgs)).not.toBe(before);
+    });
+
+    it('changes when a migration\'s SQL is corrected under the same folder name', () => {
+        const dir = fakeCore();
+        const sql = path.join(dir, 'prisma-postgresql/migrations/20240101000000_init/migration.sql');
+        fs.writeFileSync(sql, 'CREATE TABLE "A" ();\n');
+        const before = clientContentHash(dir, pkgs);
+        fs.writeFileSync(sql, 'CREATE TABLE "A" (id TEXT);\n');
+        expect(clientContentHash(dir, pkgs)).not.toBe(before);
+    });
+
+    it('does not throw when a client has not been generated', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'core-'));
+        expect(clientContentHash(dir, pkgs)).toMatch(/^[0-9a-f]{64}$/);
     });
 });
 

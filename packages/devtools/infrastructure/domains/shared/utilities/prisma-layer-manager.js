@@ -38,7 +38,7 @@ const LEGACY_MARKER_TARGET = 'rhel-openssl-3.0.x';
  * engine; its versions are unknown, so it never matches and the layer is
  * rebuilt once.
  * @param {string} markerText
- * @returns {{ prismaBinaryTarget: string, clientPackages: string[]|null, coreVersion: string|null, prismaClientVersion: string|null }}
+ * @returns {{ prismaBinaryTarget: string, clientPackages: string[]|null, coreVersion: string|null, prismaClientVersion: string|null, clientContentHash: string|null }}
  */
 function parseLayerMarker(markerText) {
     try {
@@ -48,6 +48,7 @@ function parseLayerMarker(markerText) {
             clientPackages: marker.clientPackages,
             coreVersion: marker.coreVersion,
             prismaClientVersion: marker.prismaClientVersion,
+            clientContentHash: marker.clientContentHash ?? null,
         };
     } catch {
         // A marker written before the JSON format is plain text: treat it as a legacy build
@@ -56,6 +57,7 @@ function parseLayerMarker(markerText) {
             clientPackages: null,
             coreVersion: null,
             prismaClientVersion: null,
+            clientContentHash: null,
         };
     }
 }
@@ -65,6 +67,11 @@ function sameLayerInputs(a, b) {
         a.prismaBinaryTarget === b.prismaBinaryTarget &&
         a.coreVersion === b.coreVersion &&
         a.prismaClientVersion === b.prismaClientVersion &&
+        // A marker from before the hash existed records none, so the layer
+        // is rebuilt once; after that, any change to a client's schema or
+        // migrations (a core extension composed by any build path) rebuilds it.
+        typeof a.clientContentHash === 'string' &&
+        a.clientContentHash === b.clientContentHash &&
         Array.isArray(a.clientPackages) &&
         Array.isArray(b.clientPackages) &&
         a.clientPackages.length === b.clientPackages.length &&
@@ -232,7 +239,17 @@ async function ensurePrismaLayerExists({
     }
 }
 
+/**
+ * Forces the next ensurePrismaLayerExists() to rebuild the layer, e.g. after
+ * the Prisma client it copies was regenerated.
+ */
+function invalidatePrismaLayer() {
+    const marker = path.join(process.cwd(), 'layers/prisma', '.build-complete');
+    fs.rmSync(marker, { force: true });
+}
+
 module.exports = {
+    invalidatePrismaLayer,
     ensurePrismaLayerExists,
     parseLayerMarker,
 };

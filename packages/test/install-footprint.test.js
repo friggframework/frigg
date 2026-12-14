@@ -1,5 +1,4 @@
-// @friggframework/test is a runtime dependency of @friggframework/devtools,
-// so it is installed in every Frigg app. TestMongo downloads its pinned
+// Consumers that opt into test helpers should only download the pinned
 // MongoDB binary on first use; no MongoDB package it depends on may also
 // download one at install time (mongodb-memory-server's postinstall did,
 // and fetched the library default rather than the pinned version).
