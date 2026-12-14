@@ -267,7 +267,7 @@ describe('semantic checks', () => {
             ).toContain('default-changed /user/individualUserRequired');
         });
 
-        it('rejects adopterJwt without a secret and an app with every auth mode off', () => {
+        it('rejects adopterJwt without a key source and an app with every auth mode off', () => {
             expect(
                 run({
                     user: {
@@ -289,7 +289,7 @@ describe('semantic checks', () => {
                         jwtConfig: { userIdClaim: 'sub' },
                     },
                 }).errors
-            ).toEqual(['missing-key /user/jwtConfig/secret']);
+            ).toContain('missing-key /user/jwtConfig/secret');
         });
 
         it('only warns when jwtConfig.secret comes from an env var unset in this shell', () => {
@@ -306,6 +306,17 @@ describe('semantic checks', () => {
             expect(result.warnings).toContain(
                 'missing-env-value /user/jwtConfig/secret'
             );
+        });
+
+        it('accepts JWKS with an audience and rejects ambiguous sources', () => {
+            const check = (jwtConfig) =>
+                run({ user: { authModes: { adopterJwt: true }, jwtConfig } });
+            const jwksUri = 'https://example.com/.well-known/jwks.json';
+            const source = { jwksUri, audience: 'portal' };
+            expect(check(source).errors).toEqual([]);
+            expect(check({ jwksUri }).errors).not.toEqual([]);
+            expect(check({ ...source, secret: 'secret' }).errors).not.toEqual([]);
+            expect(check({ ...source, secret: undefined }).errors).not.toEqual([]);
         });
 
         it('accepts adopterJwt with a secret', () => {
