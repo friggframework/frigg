@@ -324,6 +324,15 @@ describe('clientContentHash()', () => {
         expect(clientContentHash(dir, pkgs)).not.toBe(before);
     });
 
+    it('changes when a migration\'s SQL is corrected under the same folder name', () => {
+        const dir = fakeCore();
+        const sql = path.join(dir, 'prisma-postgresql/migrations/20240101000000_init/migration.sql');
+        fs.writeFileSync(sql, 'CREATE TABLE "A" ();\n');
+        const before = clientContentHash(dir, pkgs);
+        fs.writeFileSync(sql, 'CREATE TABLE "A" (id TEXT);\n');
+        expect(clientContentHash(dir, pkgs)).not.toBe(before);
+    });
+
     it('does not throw when a client has not been generated', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'core-'));
         expect(clientContentHash(dir, pkgs)).toMatch(/^[0-9a-f]{64}$/);

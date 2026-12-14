@@ -107,7 +107,7 @@ function getGeneratedClientPackages(databaseConfig = {}) {
  */
 /**
  * A hash of what the generated clients are built from: each client's
- * schema.prisma and the migration folders beside it in core. Core extension
+ * schema.prisma and the migrations (names and SQL) beside it in core. Core extension
  * models are composed into exactly these files, so a changed extension
  * changes the hash even when core's version does not, whoever composed it.
  * A missing file hashes as absent rather than throwing: the layer build
@@ -127,10 +127,17 @@ function clientContentHash(corePath, clientPackages) {
         hash.update('\0');
         const dbType = pkg.replace('generated/prisma-', '');
         const migrationsPath = path.join(corePath, `prisma-${dbType}`, 'migrations');
-        const migrations = fs.existsSync(migrationsPath)
+        const entries = fs.existsSync(migrationsPath)
             ? fs.readdirSync(migrationsPath).sort()
             : [];
-        hash.update(`migrations:${migrations.join(',')}\0`);
+        for (const entry of entries) {
+            // Hash each migration's SQL, not only its folder name: a corrected
+            // migration that keeps its name must still rebuild the layer.
+            const sqlPath = path.join(migrationsPath, entry, 'migration.sql');
+            hash.update(`migration:${entry}\0`);
+            if (fs.existsSync(sqlPath)) hash.update(fs.readFileSync(sqlPath));
+            hash.update('\0');
+        }
     }
     return hash.digest('hex');
 }
