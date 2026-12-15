@@ -47,8 +47,8 @@ class AuthorizationSession {
         this.sessionId = sessionId;
         this.userId = userId === undefined || userId === null ? userId : String(userId);
         this.entityType = entityType;
-        this.credentialId =
-            credentialId === undefined || credentialId === null ? null : String(credentialId);
+        // The default parameter already turns undefined into null.
+        this.credentialId = credentialId === null ? null : String(credentialId);
         this.currentStep = currentStep;
         this.maxSteps = maxSteps;
         this.stepData = stepData && typeof stepData === 'object' ? stepData : {};
