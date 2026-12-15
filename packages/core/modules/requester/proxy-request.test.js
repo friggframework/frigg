@@ -168,6 +168,7 @@ describe('Requester._proxyRequest (ADR-052 §8)', () => {
             isAllowedRedirect: (path) => path !== '/admin',
         });
         expect(result.status).toBe(302);
+        expect(result.redirectBlocked).toBe(true);
         expect(denied.fetch).toHaveBeenCalledTimes(1);
 
         const loop = build(KeyRequester, [
@@ -178,6 +179,7 @@ describe('Requester._proxyRequest (ADR-052 §8)', () => {
         ]);
         const stopped = await loop.requester._proxyRequest({ ...defaults, method: 'GET', path: '/0' });
         expect(stopped.status).toBe(302);
+        expect(stopped.redirectBlocked).toBe(true);
         expect(loop.fetch).toHaveBeenCalledTimes(4);
     });
 

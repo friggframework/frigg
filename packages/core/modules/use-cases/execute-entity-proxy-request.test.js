@@ -265,3 +265,53 @@ describe('ExecuteEntityProxyRequest (ADR-052)', () => {
         expect(api._proxyRequest.mock.calls[0][0].baseUrl).toBe('https://x-crm-key.example.com');
     });
 });
+
+describe('ExecuteEntityProxyRequest redirect handling with a real requester', () => {
+    const { Requester } = require('../requester/requester');
+    const BASE = 'https://api.example.com/v2';
+
+    class CrmRequester extends Requester {
+        constructor(params) {
+            super({ backOff: [0, 0, 0], ...params });
+            this.baseUrl = BASE;
+            this.api_key_name = 'X-Crm-Key';
+        }
+        async addAuthHeaders(headers) {
+            headers['x-crm-key'] = 'module-key';
+            return headers;
+        }
+    }
+
+    function run(location) {
+        const fetch = jest.fn(async () => new Response(null, { status: 302, headers: { location } }));
+        const api = new CrmRequester({ fetch });
+        const useCase = new ExecuteEntityProxyRequest({
+            getEntityModuleForUser: {
+                execute: async () => ({
+                    entity: { id: 'e1', userId: 'u1', moduleName: 'crm', credential: { id: 'c1', authIsValid: true } },
+                    definition,
+                    module: { api },
+                }),
+            },
+            proxyConfig: resolveManagementApiConfig({ proxy: { enable: true } }).proxy,
+            telemetry: { count: jest.fn() },
+        });
+        return { fetch, result: useCase.execute('e1', user, { method: 'GET', path: '/contacts/7' }) };
+    }
+
+    it('drops the Location of a same-API redirect the allow-list refuses, so a ?code= never reaches the caller', async () => {
+        const { fetch, result } = run(`${BASE}/oauth/callback?code=secret-code`);
+        const { status, body } = await result;
+        expect(status).toBe(302);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(body.headers).not.toHaveProperty('location');
+        expect(JSON.stringify(body)).not.toContain('secret-code');
+    });
+
+    it('drops the Location of a redirect to another host', async () => {
+        const { result } = run('https://evil.example/steal?code=secret-code');
+        const { body } = await result;
+        expect(body.headers).not.toHaveProperty('location');
+    });
+});
+

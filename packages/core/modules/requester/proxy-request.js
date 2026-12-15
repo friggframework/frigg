@@ -102,8 +102,12 @@ async function proxyRequest(requester, params) {
                     currentQuery = undefined;
                     continue;
                 }
+                // Any redirect the proxy does not follow is blocked, not only one
+                // to another origin: a same-API Location the allow-list refused,
+                // or one past the hop limit, can carry a code or token
+                // (?code=...) the caller must not receive.
                 return readResponse(response, maxResponseBytes, {
-                    redirectBlocked: !next,
+                    redirectBlocked: true,
                 });
             }
             return readResponse(response, maxResponseBytes, {
