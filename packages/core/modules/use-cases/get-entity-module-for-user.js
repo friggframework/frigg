@@ -3,8 +3,8 @@ const Boom = require('@hapi/boom');
 /**
  * True when `user` may act on records owned by `ownerId`. Uses the User
  * domain object's rule (individual or organisation user model) when present.
- * @param {Object} user - authenticated User (or a plain { getId } double)
- * @param {string|number} ownerId
+ * @param {Object|null|undefined} user - authenticated User (or a plain { getId } double)
+ * @param {string|number|null|undefined} ownerId
  */
 function userOwns(user, ownerId) {
     if (ownerId === undefined || ownerId === null || !user) return false;

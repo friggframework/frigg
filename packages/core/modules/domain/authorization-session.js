@@ -20,9 +20,9 @@ class AuthorizationSession {
     /**
      * @param {Object} params
      * @param {string} params.sessionId - unguessable id (UUID v4)
-     * @param {string} params.userId
+     * @param {string|number|null|undefined} params.userId - coerced to a string when set
      * @param {string} params.entityType - module name
-     * @param {string|null} [params.credentialId] - set for re-authorization
+     * @param {string|number|null|undefined} [params.credentialId] - set for re-authorization
      * @param {number} [params.currentStep=1] - the step the caller submits next
      * @param {number} params.maxSteps
      * @param {Object} [params.stepData={}]

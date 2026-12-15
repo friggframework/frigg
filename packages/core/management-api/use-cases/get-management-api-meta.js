@@ -44,7 +44,7 @@ class GetManagementApiMeta {
                     .map((r) => r.capability)
                     .filter(Boolean)
             ),
-        ].sort();
+        ].sort((a, b) => a.localeCompare(b));
 
         return {
             api: { versions, preferred: PREFERRED_API_VERSION },
