@@ -235,5 +235,25 @@ describe('multi-step authorization', () => {
         await t.submit.execute({ user: user(), entityType: 'otp', step: 1, sessionId, credentialId: 'c7', data: { email: 'a@example.com' } });
         const done = await t.submit.execute({ user: user(), entityType: 'otp', step: 2, sessionId, credentialId: 'c7', data: { otp: '123456' } });
         expect(done.previousCredentialId).toBe('c7');
+        // The callback renews the bound credential, not the user's first account.
+        expect(t.processAuthorizationCallback.execute).toHaveBeenLastCalledWith(
+            'u1', 'otp', { email: 'a@example.com', token: 'issued' }, { credentialId: 'c7' }
+        );
+    });
+
+    it('reopens the session when finishing fails, so the last step can be retried', async () => {
+        const t = setup();
+        const { sessionId } = await t.getStep.execute({ user: user(), entityType: 'otp' });
+        await t.submit.execute({ user: user(), entityType: 'otp', step: 1, sessionId, data: { email: 'a@example.com' } });
+        t.processAuthorizationCallback.execute.mockRejectedValueOnce(
+            new FetchError({ resource: 'https://provider.example/token', init: { method: 'POST' }, response: { status: 502 } })
+        );
+        await expect(
+            t.submit.execute({ user: user(), entityType: 'otp', step: 2, sessionId, data: { otp: '123456' } })
+        ).rejects.toMatchObject({ output: { statusCode: 502 } });
+        expect(t.sessions.rows.get(sessionId).completed).toBe(false);
+
+        const done = await t.submit.execute({ user: user(), entityType: 'otp', step: 2, sessionId, data: { otp: '123456' } });
+        expect(done.status).toBe('complete');
     });
 });

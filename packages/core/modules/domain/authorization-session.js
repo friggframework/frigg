@@ -139,6 +139,16 @@ class AuthorizationSession {
         this.completed = true;
         this.updatedAt = new Date();
     }
+
+    /**
+     * Undoes markComplete() when finishing the authorization failed (a
+     * provider error or a failed auth test), so the caller can submit the
+     * last step again with the same session.
+     */
+    reopen() {
+        this.completed = false;
+        this.updatedAt = new Date();
+    }
 }
 
 module.exports = { AuthorizationSession, DEFAULT_TTL_MINUTES };

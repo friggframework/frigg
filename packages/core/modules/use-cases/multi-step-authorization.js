@@ -221,14 +221,31 @@ class SubmitAuthorizationStep {
         }
 
         if (result?.completed) {
+            // Marked complete first so a concurrent submit of the same
+            // session cannot finish it a second time.
             session.markComplete();
             await this.sessions.update(session);
-            const outcome = await this.complete({
-                userId,
-                entityType,
-                params: result.authData || {},
-                credentialId,
-            });
+            let outcome;
+            try {
+                outcome = await this.complete({
+                    userId,
+                    entityType,
+                    params: result.authData || {},
+                    credentialId,
+                });
+            } catch (error) {
+                // Nothing was stored, so the caller may retry the last step.
+                session.reopen();
+                await Promise.resolve()
+                    .then(() => this.sessions.update(session))
+                    .catch((updateError) =>
+                        log.warn('Authorization session was not reopened', {
+                            eventName: `${log.name}.session_reopen_failed`,
+                            error: updateError,
+                        })
+                    );
+                throw error;
+            }
             // The collected data is no longer needed once the credential exists.
             await Promise.resolve()
                 .then(() => this.sessions.deleteBySessionId(session.sessionId))
@@ -264,11 +281,13 @@ class SubmitAuthorizationStep {
     async complete({ userId, entityType, params, credentialId }) {
         let callback;
         try {
-            callback = await this.processAuthorizationCallback.execute(
-                userId,
-                entityType,
-                params
-            );
+            // Re-authorization names the credential, so the callback
+            // renews that account and not another one of the same type.
+            callback = credentialId
+                ? await this.processAuthorizationCallback.execute(userId, entityType, params, {
+                      credentialId,
+                  })
+                : await this.processAuthorizationCallback.execute(userId, entityType, params);
         } catch (error) {
             throw toAuthorizationError(error);
         }

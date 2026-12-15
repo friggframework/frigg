@@ -118,6 +118,20 @@ describe("v2 mode keeps the component-facing return shapes", () => {
     assert.equal(calls.at(-1).path, "/api/v2/authorize?entityType=acme");
   });
 
+  it("keeps the v1 shape for an API-key form in v2 mode", async () => {
+    const jsonSchema = { type: "object", properties: { apiKey: { type: "string" } } };
+    const uiSchema = { apiKey: { "ui:widget": "password" } };
+    routes["GET /api/v2/authorize"] = {
+      type: "apiKey", data: { jsonSchema, uiSchema }, step: 1, totalSteps: 1, isMultiStep: false,
+    };
+    const requirements = await api.getAuthorizeRequirements("acme", "");
+    assert.equal(requirements.type, "apiKey");
+    assert.deepEqual(requirements.jsonSchema, jsonSchema);
+    assert.deepEqual(requirements.uiSchema, uiSchema);
+    assert.deepEqual(requirements.data, { jsonSchema, uiSchema });
+    assert.equal(requirements.step, 1);
+  });
+
   it("adds the v1 ids to a completed authorization", async () => {
     routes["POST /api/v2/authorize"] = {
       status: "complete", entity: { id: "e1", type: "acme" }, credential: { id: "c1" },

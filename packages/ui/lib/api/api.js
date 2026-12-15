@@ -228,7 +228,9 @@ export default class API {
   // get authorize url with the following params:
   // ?entityType=Freshbooks&connectingEntityType=Saleforce
   // In v2 mode the requirements also carry step, totalSteps, isMultiStep and
-  // sessionId, and an OAuth2 url is copied to the top level as in v1.
+  // sessionId. v2 nests what the module returned under `data`, so its fields
+  // (an OAuth2 url, an API-key form's jsonSchema/uiSchema) are also copied to
+  // the top level, where v1 callers read them. Top-level v2 fields win.
   async getAuthorizeRequirements(entityType, connectingEntityType, step, sessionId) {
     if (!this.isV2) {
       const url = `${this.endpointAuthorize}?entityType=${entityType}&connectingEntityType=${connectingEntityType}`;
@@ -238,8 +240,9 @@ export default class API {
       step,
       sessionId,
     });
-    if (requirements?.data?.url && !requirements.url) {
-      return { ...requirements, url: requirements.data.url };
+    const data = requirements?.data;
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      return { ...data, ...requirements };
     }
     return requirements;
   }

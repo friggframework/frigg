@@ -10,6 +10,23 @@ const log = getLogger('frigg.modules.authorization_callback');
 // user completes a new authorization flow.
 const STATUSES_RESET_ON_REAUTH = ['ERROR', 'DISABLED'];
 
+/**
+ * The entity whose tokens bootstrap the Module. Without a credential id it is
+ * the user's first entity of the module (the v1 behaviour). With one it is
+ * the entity using that credential, or none: bootstrapping from a different
+ * account would refresh or overwrite that account instead.
+ */
+function pickExistingEntity(entities, credentialId) {
+    if (!Array.isArray(entities) || entities.length === 0) return null;
+    if (credentialId === undefined || credentialId === null) return entities[0];
+    return (
+        entities.find((entity) => {
+            const id = entity?.credential?.id ?? entity?.credentialId;
+            return id !== undefined && id !== null && String(id) === String(credentialId);
+        }) || null
+    );
+}
+
 class ProcessAuthorizationCallback {
     /**
      * @param {Object} params - Configuration parameters.
@@ -30,7 +47,16 @@ class ProcessAuthorizationCallback {
         this.integrationRepository = integrationRepository;
     }
 
-    async execute(userId, entityType, params) {
+    /**
+     * @param {string} userId
+     * @param {string} entityType
+     * @param {Object} params
+     * @param {Object} [options]
+     * @param {string} [options.credentialId] - re-authorization of this
+     *   credential: bootstrap from the entity that uses it, never from
+     *   another account of the same module.
+     */
+    async execute(userId, entityType, params, { credentialId } = {}) {
         log.debug('Authorization callback started', {
             eventName: `${log.name}.started`,
             userId,
@@ -57,10 +83,7 @@ class ProcessAuthorizationCallback {
                 userId,
                 entityType
             );
-        const existingEntity =
-            existingEntities && existingEntities.length > 0
-                ? existingEntities[0]
-                : null;
+        const existingEntity = pickExistingEntity(existingEntities, credentialId);
 
         if (existingEntity) {
             log.debug('Existing entity found', {
