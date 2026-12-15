@@ -183,6 +183,14 @@ describe('Requester._proxyRequest (ADR-052 §8)', () => {
         expect(loop.fetch).toHaveBeenCalledTimes(4);
     });
 
+    it('blocks a same-API redirect whose query has a malformed escape instead of throwing', async () => {
+        const bad = build(KeyRequester, [response(302, '', { location: `${BASE}/contacts/8?q=%E0` })]);
+        const result = await bad.requester._proxyRequest({ ...defaults, method: 'GET', path: '/contacts/7' });
+        expect(result.status).toBe(302);
+        expect(result.redirectBlocked).toBe(true);
+        expect(bad.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it('turns a 303 after POST into a GET without the body', async () => {
         const { requester, calls } = build(KeyRequester, [
             response(303, '', { location: `${BASE}/jobs/1` }),

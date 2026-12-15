@@ -167,8 +167,15 @@ function sameApiRedirect(location, currentUrl, target) {
         return null;
     }
     // _rawRequest percent-encodes the URL once, so hand it the decoded form.
+    // A malformed escape in the query is a redirect we do not follow, not a 500.
+    let search = '';
+    try {
+        search = next.search ? decodeURI(next.search) : '';
+    } catch {
+        return null;
+    }
     return {
-        url: `${target.origin}${target.basePath}${checkedPath}${next.search ? decodeURI(next.search) : ''}`,
+        url: `${target.origin}${target.basePath}${checkedPath}${search}`,
         path: checkedPath,
     };
 }
