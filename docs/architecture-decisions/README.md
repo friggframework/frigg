@@ -54,6 +54,8 @@ An ADR documents a significant architectural decision made in the project, inclu
 | [068](./068-lambda-architecture-arm64.md) | Lambda Architecture Selection (arm64 / Graviton) | Proposed | 2026-11-05 |
 | [070](./070-mcp-gateway.md) | MCP Gateway | Proposed | 2026-11-13 |
 | [071](./071-bring-your-own-mcp-server.md) | Bring Your Own MCP Server | Proposed | 2026-11-13 |
+| [074](./074-execution-context-and-delegation.md) | Execution Context and Delegated Authority | Proposed | 2026-12-16 |
+| [075](./075-portable-runtime.md) | Portable Runtime and Local Execution | Proposed | 2026-12-16 |
 
 ## Conventions
 
