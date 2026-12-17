@@ -8,7 +8,10 @@
  */
 
 // Domain Builders
-const { BuilderOrchestrator } = require('./domains/shared/builder-orchestrator');
+const {
+    BuilderOrchestrator,
+    assignNewFunctions,
+} = require('./domains/shared/builder-orchestrator');
 const { VpcBuilder } = require('./domains/networking/vpc-builder');
 const { KmsBuilder } = require('./domains/security/kms-builder');
 const { AuroraBuilder } = require('./domains/database/aurora-builder');
@@ -125,14 +128,12 @@ const composeServerlessDefinition = async (AppDefinition) => {
     Object.assign(definition.provider.environment, merged.environment);
     // A builder function must never replace a base function (an
     // integration named `auth` would replace the auth router).
-    for (const key of Object.keys(merged.functions)) {
-        if (Object.hasOwn(definition.functions, key)) {
-            throw new Error(
-                `Function "${key}" is already a Frigg function; rename the integration that defines it`
-            );
-        }
-    }
-    Object.assign(definition.functions, merged.functions);
+    assignNewFunctions(
+        definition.functions,
+        merged.functions,
+        (key) =>
+            `Function "${key}" is already a Frigg function; rename the integration that defines it`
+    );
     applyFunctionEnvironments(
         definition.functions,
         merged.functionEnvironments
