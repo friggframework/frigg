@@ -4,6 +4,12 @@
 **Date**: 2026-10-02  
 **Deciders**: Sean Matthews
 
+## Amendment log
+
+| Date | Section | Change | Why | PR |
+|------|---------|--------|-----|----|
+| 2026-12-17 | §3 (name rule), new section "Amendment (2026-12-17): Integration names derive AWS ids" | `Definition.name` is no longer used as an AWS name segment: one core helper derives the queue logical id, env key, function keys and handler paths. Names are letter/digit parts joined by single `-` or `_`; collisions, Frigg queue names and handlers over 128 characters are errors | `meta-leads` passed `frigg validate`, then devtools built the logical id `Meta-leadsQueue` (CloudFormation allows letters and digits only) and the env key `META-LEADS_QUEUE_URL`, while core read `META_LEADS_QUEUE_URL` (integration-builder.js and integration-base.js on origin/next) | frigg#749 |
+
 ## Context
 
 A Frigg app is configured by the `Definition` object that the backend's
@@ -134,9 +140,10 @@ how a class is built.
 
 The class itself is checked structurally by `frigg validate`, mirroring what
 core does with it: the entry is a class, `Definition.name` is a valid AWS
-resource name segment and unique (**Amended 2026-12-17 (PR 749)**: see
+resource name segment and unique (**Amended 2026-12-17 (frigg#749)**: see
 "Amendment (2026-12-17): Integration names derive AWS ids" below; the name is
-no longer itself an AWS name segment, Frigg derives one per target),
+no longer itself an AWS name segment, Frigg derives one per target. See the
+Amendment log),
 `Definition.modules` is an object, and each
 module definition passes the same rules as `Module.validateDefinition`
 (`moduleName`, `API`, `requiredAuthMethods` including `getToken` for OAuth2
@@ -462,7 +469,10 @@ core's `queueWebhook` derived the ids on its own.
    `ReportQueue`, `DbMigrationQueue` and their env keys), that derive the same
    queue logical id, queue URL env key or function key. This is a behaviour
    change: `metaLeads` and `metaleads` deployed before with two queues that
-   shared one env key; the build now stops.
+   shared one env key; the build now stops. The Frigg queue names are
+   reserved whether or not admin scripts or reports are on, so an
+   integration named `report` or `adminScript` that deploys today now fails
+   validation; rename it.
 4. **Handler length**: a name that makes a Lambda handler string longer than
    128 characters is an error (the webhook handler reaches it at 26
    characters).

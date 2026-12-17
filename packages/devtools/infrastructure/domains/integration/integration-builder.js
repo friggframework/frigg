@@ -166,7 +166,10 @@ class IntegrationBuilder extends InfrastructureBuilder {
         const discovery = createEmptyDiscoveryResult();
         // Map each integration queue's logical id back to its integration
         // name with the same derivation that creates it (MetaLeadsQueue ->
-        // meta-leads); lower-casing the id would lose the hyphen.
+        // meta-leads); lower-casing the id would lose the hyphen. The flat
+        // key read below is `<Definition.name>QueueUrl` as written. No
+        // discovery module writes that key today; it serves hand-built flat
+        // discovery only.
         const queueNameByLogicalId = new Map(
             (appDefinition.integrations || [])
                 .map((integration) => integration?.Definition?.name)

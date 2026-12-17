@@ -225,6 +225,11 @@ describe('FriggServerlessPlugin', () => {
         ['provider', 'environment', 'META_LEADS_QUEUE_URL'],
         url
       );
+      // No guessed key that could clobber a `metaleads` integration's queue.
+      expect(mockServerless.extendConfiguration).not.toHaveBeenCalledWith(
+        ['provider', 'environment', 'METALEADS_QUEUE_URL'],
+        expect.anything()
+      );
     });
   });
 

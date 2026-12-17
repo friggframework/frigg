@@ -28,6 +28,7 @@ describe('integration resource names', () => {
             expect(names.extensionFunctionKey('lead-ads')).toBe(
                 'meta-leads__leadads'
             );
+            expect(names.queueWorkerExportKey).toBe('meta-leads');
             expect(names.queueWorkerHandler).toBe(
                 'node_modules/@friggframework/core/handlers/workers/integration-defined-workers.handlers.meta-leads.queueWorker'
             );
@@ -201,6 +202,15 @@ describe('integration resource names', () => {
                     name,
                 }),
             ]);
+        });
+
+        it('leaves binding keys of one integration that sanitize alike to the builder', () => {
+            const route = { extension: { routes: [{ path: '/x' }] } };
+            expect(
+                findIntegrationNameProblems([
+                    { name: 'foo', extensions: { 'a-b': route, ab: route } },
+                ])
+            ).toEqual([]);
         });
 
         it('leaves exact duplicates to the caller', () => {

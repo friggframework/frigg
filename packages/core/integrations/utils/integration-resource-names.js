@@ -77,6 +77,9 @@ function getIntegrationResourceNames(name) {
     const routerFunctionKey = name;
     const webhookFunctionKey = `${name}Webhook`;
     const queueWorkerFunctionKey = `${name}QueueWorker`;
+    // Key of the worker module's `handlers` export (core's
+    // integration-defined-workers.js).
+    const queueWorkerExportKey = name;
 
     return {
         name,
@@ -87,11 +90,12 @@ function getIntegrationResourceNames(name) {
         routerFunctionKey,
         webhookFunctionKey,
         queueWorkerFunctionKey,
+        queueWorkerExportKey,
         extensionFunctionKey: (bindingKey) =>
             `${name}__${sanitizeBindingKey(bindingKey)}`,
         routerHandler: `${HANDLER_PREFIX}/routers/integration-defined-routers.handlers.${routerFunctionKey}.handler`,
         webhookHandler: `${HANDLER_PREFIX}/routers/integration-webhook-routers.handlers.${webhookFunctionKey}.handler`,
-        queueWorkerHandler: `${HANDLER_PREFIX}/workers/integration-defined-workers.handlers.${name}.queueWorker`,
+        queueWorkerHandler: `${HANDLER_PREFIX}/workers/integration-defined-workers.handlers.${queueWorkerExportKey}.queueWorker`,
         extensionHandler: (bindingKey) =>
             `${HANDLER_PREFIX}/routers/integration-defined-routers.handlers.${name}__${sanitizeBindingKey(
                 bindingKey
@@ -231,8 +235,13 @@ function findIntegrationNameProblems(definitions) {
         const derived = getIntegrationResourceNames(name);
         claim('queueLogicalId', derived.queueLogicalId, name);
         claim('queueUrlEnvKey', derived.queueUrlEnvKey, name);
-        for (const fn of getIntegrationFunctions(definition)) {
-            claim('functionKey', fn.key, name);
+        // Two binding keys of one integration that sanitize alike are the
+        // builder's own check (it names both keys); only count each key once
+        // per integration here.
+        for (const key of new Set(
+            getIntegrationFunctions(definition).map((fn) => fn.key)
+        )) {
+            claim('functionKey', key, name);
         }
     }
 

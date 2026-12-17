@@ -4,6 +4,12 @@
 **Date**: 2026-07-10
 **Deciders**: Daniel Klotz
 
+## Amendment log
+
+| Date | Section | Change | Why | PR |
+|------|---------|--------|-----|----|
+| 2026-12-17 | Decision, `<NAME>_QUEUE_URL` | `<NAME>` is the integration name upper-cased with `-` as `_`, from `getIntegrationResourceNames` in core | Devtools wrote `META-LEADS_QUEUE_URL` (not a valid env key) for `meta-leads` while core read `META_LEADS_QUEUE_URL` | frigg#749 |
+
 ## Context
 
 AWS Lambda enforces a hard 4096-byte cap on the JSON-serialized environment
@@ -116,7 +122,7 @@ a key a builder already set directly on a function is never clobbered.
 Verified consumer sets (the reason this is not a naive "each integration's
 functions only" split):
 
-- `<NAME>_QUEUE_URL` (**Amended 2026-12-17 (PR 749)**: `<NAME>` is the
+- `<NAME>_QUEUE_URL` (**Amended 2026-12-17 (frigg#749)**: `<NAME>` is the
   integration name upper-cased with `-` → `_`, derived by
   `getIntegrationResourceNames` in core; see ADR-051's 2026-12-17 amendment)
   → `auth` (the shared router dispatches integration
