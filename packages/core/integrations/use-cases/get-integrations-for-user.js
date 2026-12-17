@@ -1,6 +1,3 @@
-const {
-    findIntegrationClassForType,
-} = require('../utils/integration-type');
 // Removed Integration wrapper - using IntegrationBase directly
 const {
     mapIntegrationClassToIntegrationDTO,
@@ -51,9 +48,10 @@ class GetIntegrationsForUser {
                 integrationRecord.entitiesIds
             );
 
-            const integrationClass = findIntegrationClassForType(
-                this.integrationClasses,
-                integrationRecord.config?.type
+            const integrationClass = this.integrationClasses.find(
+                (integrationClass) =>
+                    integrationClass.Definition.name ===
+                    integrationRecord.config.type
             );
 
             const modules = [];

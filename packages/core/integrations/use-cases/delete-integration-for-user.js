@@ -1,6 +1,3 @@
-const {
-    findIntegrationClassForType,
-} = require('../utils/integration-type');
 const Boom = require('@hapi/boom');
 const { getLogger } = require('../../logs');
 
@@ -50,9 +47,10 @@ class DeleteIntegrationForUser {
             );
         }
 
-        const integrationClass = findIntegrationClassForType(
-            this.integrationClasses,
-            integrationRecord.config?.type
+        const integrationClass = this.integrationClasses.find(
+            (integrationClass) =>
+                integrationClass.Definition.name ===
+                integrationRecord.config.type
         );
 
         // Load modules with API clients for webhook deletion

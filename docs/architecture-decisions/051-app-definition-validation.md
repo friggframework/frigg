@@ -134,7 +134,10 @@ how a class is built.
 
 The class itself is checked structurally by `frigg validate`, mirroring what
 core does with it: the entry is a class, `Definition.name` is a valid AWS
-resource name segment and unique, `Definition.modules` is an object, and each
+resource name segment and unique (**Amended 2026-12-17 (PR 749)**: see
+"Amendment (2026-12-17): Integration names derive AWS ids" below; the name is
+no longer itself an AWS name segment, Frigg derives one per target),
+`Definition.modules` is an object, and each
 module definition passes the same rules as `Module.validateDefinition`
 (`moduleName`, `API`, `requiredAuthMethods` including `getToken` for OAuth2
 requesters). A missing `version` is a warning. A module `rateLimit` (top level
@@ -418,3 +421,56 @@ so this amendment fixes how Frigg schemas are named, versioned and published.
 | `usePrismaLambdaLayer`, `lambda.keepNestedNodeModules`, `scheduler.enable`, `aws.discovery.*`, `migration.ownership.*` | builders | missing | added |
 | `telemetry.*`, `admin.*`, `adminScripts`, `reports`, `deployment.*`, `stage`, `region` | core, admin-scripts, CLI, KMS alias | missing | added (`region` deprecated: the region comes from `AWS_REGION`) |
 | API module `rateLimit` | not read (`requester.js` has fixed back-off) | described in `api-module-definition` | `frigg validate` warns when set |
+
+## Amendment (2026-12-17): Integration names derive AWS ids
+
+### Context
+
+`Definition.name` is the one canonical integration type: clients send it as
+`config.type`, it is stored on the row, and core finds the class by it. The
+rule in section 3 ("a valid AWS resource name segment") let `meta-leads`
+pass, but devtools then built `Meta-leadsQueue` (CloudFormation logical ids
+allow only letters and digits) and wrote `META-LEADS_QUEUE_URL` (Lambda env
+keys allow no `-`), while core read `META_LEADS_QUEUE_URL`. So a hyphenated
+name passed `frigg validate` and failed at deploy, or deployed a queue that
+core could not find. Each builder (integration, resolver, scheduler) and
+core's `queueWebhook` derived the ids on its own.
+
+### Decision
+
+1. **One helper derives every id**:
+   `packages/core/integrations/utils/integration-resource-names.js`. Core
+   (`queueWebhook`, the router and webhook handler exports) and devtools (the
+   integration builder, the queue resolver, the scheduler role, the scoped
+   function environments) all call it.
+   - Queue logical id: split the name on `-` and `_`, upper-case the first
+     character of each part, join, add `Queue` (`meta-leads` →
+     `MetaLeadsQueue`). A name with no separator keeps the id it always had
+     (`zohoCRM` → `ZohoCRMQueue`), so deployed stacks see no change.
+   - Queue URL env key: upper-case, `-` → `_`, add `_QUEUE_URL`
+     (`META_LEADS_QUEUE_URL`), the key core already read.
+   - Function keys, handler exports and HTTP paths keep the name as written
+     (`meta-leadsQueueWorker`, `/api/meta-leads-integration`).
+2. **Name rule**: letters and digits, with single `-` or `_` between parts,
+   starting with a letter (`^[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*$`).
+   `meta-`, `a--b` and `a-_b` are refused. The same rule is in
+   `integration-definition.schema.json`.
+3. **Collisions are errors**, in `frigg validate` and again in
+   `IntegrationBuilder.validate` (which `--skip-validate` and direct calls to
+   the infrastructure composer do not skip): two integrations, or an
+   integration and a Frigg queue (`InternalErrorQueue`, `AdminScriptQueue`,
+   `ReportQueue`, `DbMigrationQueue` and their env keys), that derive the same
+   queue logical id, queue URL env key or function key. This is a behaviour
+   change: `metaLeads` and `metaleads` deployed before with two queues that
+   shared one env key; the build now stops.
+4. **Handler length**: a name that makes a Lambda handler string longer than
+   128 characters is an error (the webhook handler reaches it at 26
+   characters).
+
+### Not changed
+
+The advertised option type (`IntegrationBase.getOptionDetails()` uses the
+first module's name) still differs from `Definition.name` when the first
+module's name differs. Making it `Definition.name` is left to the Management
+API v2 work (#671), with the v1 consumers in mind.
+

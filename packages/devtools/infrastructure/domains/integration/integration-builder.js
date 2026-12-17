@@ -44,6 +44,10 @@ const {
     INTEGRATION_QUEUE_MAX_RECEIVE_COUNT,
     QUEUE_MAX_RECEIVE_COUNT_ENV,
 } = require('@friggframework/core/queues/queue-delivery');
+const {
+    getIntegrationResourceNames,
+    findIntegrationNameProblems,
+} = require('@friggframework/core/integrations/utils/integration-resource-names');
 
 class IntegrationBuilder extends InfrastructureBuilder {
     constructor() {
@@ -83,6 +87,18 @@ class IntegrationBuilder extends InfrastructureBuilder {
             }
         });
 
+        // Names must derive valid, distinct AWS ids. `frigg validate` reports
+        // the same problems; this check also covers --skip-validate and
+        // direct calls to the infrastructure composer.
+        const problems = findIntegrationNameProblems(
+            appDefinition.integrations
+                .map((integration) => integration?.Definition)
+                .filter(Boolean)
+        );
+        for (const problem of problems) {
+            result.addError(problem.message);
+        }
+
         return result;
     }
 
@@ -108,7 +124,10 @@ class IntegrationBuilder extends InfrastructureBuilder {
         // Get structured discovery result
         const discovery =
             discoveredResources._structured ||
-            this.convertFlatDiscoveryToStructured(discoveredResources);
+            this.convertFlatDiscoveryToStructured(
+                discoveredResources,
+                appDefinition
+            );
 
         // Use IntegrationResourceResolver to make ownership decisions
         const resolver = new IntegrationResourceResolver();
@@ -143,8 +162,20 @@ class IntegrationBuilder extends InfrastructureBuilder {
      * Convert flat discovery to structured discovery
      * Provides backwards compatibility
      */
-    convertFlatDiscoveryToStructured(flatDiscovery) {
+    convertFlatDiscoveryToStructured(flatDiscovery, appDefinition = {}) {
         const discovery = createEmptyDiscoveryResult();
+        // Map each integration queue's logical id back to its integration
+        // name with the same derivation that creates it (MetaLeadsQueue ->
+        // meta-leads); lower-casing the id would lose the hyphen.
+        const queueNameByLogicalId = new Map(
+            (appDefinition.integrations || [])
+                .map((integration) => integration?.Definition?.name)
+                .filter(Boolean)
+                .map((name) => [
+                    getIntegrationResourceNames(name).queueLogicalId,
+                    name,
+                ])
+        );
 
         if (!flatDiscovery) {
             return discovery;
@@ -165,12 +196,10 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 if (logicalId === 'InternalErrorQueue') {
                     resourceType = 'AWS::SQS::Queue';
                     physicalId = flatDiscovery.internalErrorQueueUrl;
-                } else if (logicalId.endsWith('Queue')) {
-                    // Integration-specific queue (e.g., SlackQueue, HubspotQueue)
+                } else if (queueNameByLogicalId.has(logicalId)) {
+                    // Integration-specific queue (e.g., SlackQueue, MetaLeadsQueue)
                     resourceType = 'AWS::SQS::Queue';
-                    const integrationName = logicalId
-                        .replace('Queue', '')
-                        .toLowerCase();
+                    const integrationName = queueNameByLogicalId.get(logicalId);
                     physicalId = flatDiscovery[`${integrationName}QueueUrl`];
                 }
 
@@ -338,6 +367,18 @@ class IntegrationBuilder extends InfrastructureBuilder {
         usePrismaLayer = true
     ) {
         const integrationName = integration.Definition.name;
+        // Wire contract: core's routers and workers export handlers under the
+        // keys this helper derives.
+        const names = getIntegrationResourceNames(integrationName);
+        const defineFunction = (key, definition) => {
+            if (Object.prototype.hasOwnProperty.call(result.functions, key)) {
+                throw new Error(
+                    `Integration "${integrationName}" function conflict: "${key}" is already defined. ` +
+                        `Rename one of the integrations.`
+                );
+            }
+            result.functions[key] = definition;
+        };
 
         // Add webhook handler if enabled (BEFORE catch-all proxy route)
         // CRITICAL: Webhook routes must be defined before the catch-all {proxy+} route
@@ -347,10 +388,8 @@ class IntegrationBuilder extends InfrastructureBuilder {
             webhookConfig &&
             (webhookConfig === true || webhookConfig.enabled === true)
         ) {
-            const webhookFunctionName = `${integrationName}Webhook`;
-
-            result.functions[webhookFunctionName] = {
-                handler: `node_modules/@friggframework/core/handlers/routers/integration-webhook-routers.handlers.${integrationName}Webhook.handler`,
+            defineFunction(names.webhookFunctionKey, {
+                handler: names.webhookHandler,
                 skipEsbuild: true, // Nested exports in node_modules - skip esbuild bundling
                 package: functionPackageConfig,
                 ...(usePrismaLayer && {
@@ -359,43 +398,41 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 events: [
                     {
                         httpApi: {
-                            path: `/api/${integrationName}-integration/webhooks`,
+                            path: names.webhookBasePath,
                             method: 'POST',
                         },
                     },
                     {
                         httpApi: {
-                            path: `/api/${integrationName}-integration/webhooks/{integrationId}`,
+                            path: `${names.webhookBasePath}/{integrationId}`,
                             method: 'POST',
                         },
                     },
                 ],
-            };
+            });
             console.log(`      ✓ Webhook handler function defined`);
         }
 
         // Create HTTP API handler for integration (catch-all route AFTER
         // webhooks). Extension routes get their own functions below.
-        result.functions[integrationName] = {
-            handler: `node_modules/@friggframework/core/handlers/routers/integration-defined-routers.handlers.${integrationName}.handler`,
+        defineFunction(names.routerFunctionKey, {
+            handler: names.routerHandler,
             skipEsbuild: true, // Nested exports in node_modules - skip esbuild bundling
             package: functionPackageConfig,
             ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }), // HTTP handlers need Prisma for integration queries
             events: [
                 {
                     httpApi: {
-                        path: `/api/${integrationName}-integration/{proxy+}`,
+                        path: `${names.basePath}/{proxy+}`,
                         method: 'ANY',
                     },
                 },
             ],
-        };
+        });
         console.log(`      ✓ HTTP handler function defined`);
 
         // One serverless function per extension binding, namespaced under
         // /{bindingKey}. Prisma layer attached only when useDatabase is true.
-        const sanitizeBindingKey = (name) =>
-            String(name).replace(/[^A-Za-z0-9]/g, '');
         const extensionEntries = Object.entries(
             integration.Definition.extensions || {}
         );
@@ -407,11 +444,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 binding.useDatabase ??
                 (extension && extension.useDatabase) ??
                 false;
-            // Wire contract: core's integration-defined-routers derives the
-            // identical handler key. Keep both in sync.
-            const fnName = `${integrationName}__${sanitizeBindingKey(
-                bindingKey
-            )}`;
+            const fnName = names.extensionFunctionKey(bindingKey);
             // Distinct binding keys can sanitize to the same fnName — fail loud rather than overwrite.
             if (
                 Object.prototype.hasOwnProperty.call(result.functions, fnName)
@@ -423,14 +456,14 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 );
             }
             result.functions[fnName] = {
-                handler: `node_modules/@friggframework/core/handlers/routers/integration-defined-routers.handlers.${fnName}.handler`,
+                handler: names.extensionHandler(bindingKey),
                 skipEsbuild: true,
                 package: functionPackageConfig,
                 ...(usePrismaLayer &&
                     useDatabase && { layers: [{ Ref: 'PrismaLambdaLayer' }] }),
                 events: routes.map((route) => ({
                     httpApi: {
-                        path: `/api/${integrationName}-integration/${bindingKey}${route.path}`,
+                        path: `${names.basePath}/${bindingKey}${route.path}`,
                         method: route.method,
                     },
                 })),
@@ -441,7 +474,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
         }
 
         // Create Queue Worker function
-        const queueWorkerName = `${integrationName}QueueWorker`;
+        const queueWorkerName = names.queueWorkerFunctionKey;
         const queueWorkerReservedConcurrency = 20;
         // Only the integration caps the queue; a module's maxConcurrency is
         // reported.
@@ -449,8 +482,8 @@ class IntegrationBuilder extends InfrastructureBuilder {
             integration,
             queueWorkerReservedConcurrency
         );
-        result.functions[queueWorkerName] = {
-            handler: `node_modules/@friggframework/core/handlers/workers/integration-defined-workers.handlers.${integrationName}.queueWorker`,
+        defineFunction(queueWorkerName, {
+            handler: names.queueWorkerHandler,
             skipEsbuild: true, // Nested exports in node_modules - skip esbuild bundling
             package: functionPackageConfig,
             ...(usePrismaLayer && { layers: [{ Ref: 'PrismaLambdaLayer' }] }), // Queue workers need Prisma for database operations
@@ -459,10 +492,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 {
                     sqs: {
                         arn: {
-                            'Fn::GetAtt': [
-                                `${this.capitalizeFirst(integrationName)}Queue`,
-                                'Arn',
-                            ],
+                            'Fn::GetAtt': [names.queueLogicalId, 'Arn'],
                         },
                         batchSize: 1,
                         functionResponseType: 'ReportBatchItemFailures',
@@ -473,7 +503,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
                 },
             ],
             timeout: 900, // 15 minutes max for queue workers (Lambda maximum)
-        };
+        });
         console.log(`      ✓ Queue worker function defined`);
         const concurrencySource = queueWorkerConcurrencySource(integration);
         if (
@@ -604,7 +634,8 @@ class IntegrationBuilder extends InfrastructureBuilder {
      * Create integration-specific SQS queue CloudFormation resource
      */
     createIntegrationQueue(integrationName, result, appDefinition) {
-        const queueReference = `${this.capitalizeFirst(integrationName)}Queue`;
+        const queueReference =
+            getIntegrationResourceNames(integrationName).queueLogicalId;
         const queueName = `\${self:service}--\${self:provider.stage}-${queueReference}`;
 
         result.resources[queueReference] = {
@@ -686,7 +717,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
      * integration's own functions.
      */
     setQueueUrlEnvironment(integrationName, value, result, appDefinition) {
-        const key = `${integrationName.toUpperCase()}_QUEUE_URL`;
+        const key = getIntegrationResourceNames(integrationName).queueUrlEnvKey;
 
         if (!isScopedEnvironmentActive(appDefinition)) {
             result.environment[key] = value;
@@ -710,13 +741,6 @@ class IntegrationBuilder extends InfrastructureBuilder {
             };
         }
         console.log(`  ✓ Scoped ${key} to: ${targets.join(', ')}`);
-    }
-
-    /**
-     * Capitalize first letter of string (e.g., 'slack' -> 'Slack')
-     */
-    capitalizeFirst(str) {
-        return str.charAt(0).toUpperCase() + str.slice(1);
     }
 }
 

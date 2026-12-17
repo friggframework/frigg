@@ -403,27 +403,3 @@ describe('DeleteIntegrationForUser Use-Case', () => {
         });
     });
 });
-describe('DeleteIntegrationForUser with the advertised option type', () => {
-    const {
-        AdvertisedTypeIntegration,
-    } = require('../doubles/advertised-type-integration');
-
-    it('deletes a row stored under the advertised type', async () => {
-        const integrationRepository = new TestIntegrationRepository();
-        const useCase = new DeleteIntegrationForUser({
-            integrationRepository,
-            integrationClasses: [DummyIntegration, AdvertisedTypeIntegration],
-        });
-        const record = await integrationRepository.createIntegration(
-            ['e1'],
-            'user-1',
-            { type: 'advertised-type' }
-        );
-
-        await useCase.execute(record.id, 'user-1');
-
-        expect(
-            await integrationRepository.findIntegrationById(record.id)
-        ).toBeNull();
-    });
-});

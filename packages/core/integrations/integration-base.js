@@ -18,6 +18,9 @@ const {
     UpdateIntegrationConfig,
 } = require('./use-cases/update-integration-config');
 const { validateExtensionBinding, readHandlerRef } = require('./extension');
+const {
+    getIntegrationQueueUrlEnvKey,
+} = require('./utils/integration-resource-names');
 const { getTelemetry } = require('../telemetry/telemetry-runtime');
 const { instrumentHandler } = require('../telemetry/instrument-handler');
 const { bindTelemetryContext } = require('../telemetry/bind-telemetry-context');
@@ -635,9 +638,9 @@ class IntegrationBase {
     async queueWebhook(data) {
         const { QueuerUtil } = require('../queues');
 
-        const queueName = `${this.constructor.Definition.name
-            .toUpperCase()
-            .replace(/-/g, '_')}_QUEUE_URL`;
+        const queueName = getIntegrationQueueUrlEnvKey(
+            this.constructor.Definition.name
+        );
         const queueUrl = process.env[queueName];
 
         if (!queueUrl) {

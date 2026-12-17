@@ -190,6 +190,20 @@ describe('SchedulerBuilder', () => {
             ]);
         });
 
+        it('allows sending to the queue of a hyphenated integration by its derived logical id', async () => {
+            const result = await schedulerBuilder.build(
+                {
+                    scheduler: { enable: true },
+                    integrations: [{ Definition: { name: 'meta-leads' } }],
+                },
+                {}
+            );
+
+            expect(sendableQueues(result)).toEqual([
+                { 'Fn::GetAtt': ['MetaLeadsQueue', 'Arn'] },
+            ]);
+        });
+
         it('allows sending to an external queue by its ARN, not a resource the stack lacks', async () => {
             const result = await schedulerBuilder.build(
                 {

@@ -8,8 +8,8 @@
   "properties": {
     "name": {
       "type": "string",
-      "description": "Integration name identifier",
-      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$",
+      "description": "Integration name identifier and the one canonical integration type (config.type). Letters and digits, with single '-' or '_' between parts, starting with a letter (for example 'meta-leads'). Frigg derives AWS resource ids from it.",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*$",
       "minLength": 1,
       "maxLength": 100
     },

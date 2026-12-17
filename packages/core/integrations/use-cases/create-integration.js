@@ -1,4 +1,3 @@
-const { findIntegrationClassForType } = require('../utils/integration-type');
 // Removed Integration wrapper - using IntegrationBase directly
 const {
     mapIntegrationClassToIntegrationDTO,
@@ -39,11 +38,9 @@ class CreateIntegration {
             `[Frigg] Creating ${config?.type} integration for user ${userId} with entities [${entities}]`
         );
 
-        // Resolve the class before any write: an unknown or ambiguous type
-        // must not leave a row that no later get, list or delete can load.
-        if (
-            !findIntegrationClassForType(this.integrationClasses, config?.type)
-        ) {
+        // Resolve the class before any write: an unknown type must not leave
+        // a row that no later get, list or delete can load.
+        if (!this._findIntegrationClass(config?.type)) {
             throw new Error(
                 `No integration class found for type: ${config?.type}`
             );
@@ -105,20 +102,13 @@ class CreateIntegration {
         // The caller may be reconnecting with changed settings. Persist the
         // requested config onto the reused row as a shallow patch, so new
         // values take effect while keys added during the original create
-        // (webhook ids, secrets) survive. `type` keeps the stored value: the
-        // dedupe may have matched the other accepted type of the same class
-        // (Definition.name vs the advertised option type), and rewriting it
-        // would hide the row from clients and queries that use the old value.
+        // (webhook ids, secrets) survive. `type` is re-written to the same
+        // value it dedupe-matched on, which is a harmless no-op.
         if (config && Object.keys(config).length > 0) {
-            const storedType = integrationRecord.config?.type;
-            const patch =
-                storedType === undefined
-                    ? config
-                    : { ...config, type: storedType };
             integrationRecord =
                 await this.integrationRepository.patchIntegrationConfig(
                     integrationRecord.id,
-                    patch
+                    config
                 );
         }
 
@@ -157,21 +147,6 @@ class CreateIntegration {
         const candidates =
             await this.integrationRepository.findIntegrationsByUserId(userId);
         const target = new Set((entityIds ?? []).map(String));
-        // A row may store either accepted type of its class (Definition.name
-        // or the advertised option type), so compare by class, not by string.
-        const integrationClass = findIntegrationClassForType(
-            this.integrationClasses,
-            type
-        );
-        // Resolve the row's type with the same rule (an exact Definition.name
-        // wins), so a row that belongs to another class never counts.
-        const sameType = (rowType) =>
-            rowType === type ||
-            (integrationClass !== undefined &&
-                findIntegrationClassForType(
-                    this.integrationClasses,
-                    rowType
-                ) === integrationClass);
 
         const live = candidates.filter(
             (integration) =>
@@ -184,7 +159,7 @@ class CreateIntegration {
                 // out-of-band, matching how teardown failures are already
                 // handled here.
                 integration.status !== 'IN_DELETION' &&
-                sameType(integration.config?.type)
+                integration.config?.type === type
         );
         const entitySet = (integration) =>
             new Set((integration.entitiesIds ?? []).map(String));
@@ -244,9 +219,14 @@ class CreateIntegration {
         })[0];
     }
 
+    _findIntegrationClass(type) {
+        return this.integrationClasses.find(
+            (integrationClass) => integrationClass.Definition.name === type
+        );
+    }
+
     async _buildInstance(integrationRecord) {
-        const integrationClass = findIntegrationClassForType(
-            this.integrationClasses,
+        const integrationClass = this._findIntegrationClass(
             integrationRecord.config?.type
         );
 

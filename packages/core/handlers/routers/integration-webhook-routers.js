@@ -1,6 +1,9 @@
 const { createAppHandler } = require('./../app-handler-helpers');
 const { loadAppDefinition } = require('../app-definition-loader');
 const { Router } = require('express');
+const {
+    getIntegrationResourceNames,
+} = require('../../integrations/utils/integration-resource-names');
 const { runInContext, LOGGER_SCOPE_KEY } = require('../../logs/context');
 const {
     IntegrationEventDispatcher,
@@ -24,7 +27,8 @@ for (const IntegrationClass of integrationClasses) {
     }
 
     const router = Router();
-    const basePath = `/api/${IntegrationClass.Definition.name}-integration/webhooks`;
+    const names = getIntegrationResourceNames(IntegrationClass.Definition.name);
+    const basePath = names.webhookBasePath;
 
     console.log(
         `\n│ Configuring webhook routes for ${IntegrationClass.Definition.name}:`
@@ -75,7 +79,7 @@ for (const IntegrationClass of integrationClasses) {
     console.log(`│ POST ${basePath}/:integrationId`);
     console.log('│');
 
-    handlers[`${IntegrationClass.Definition.name}Webhook`] = {
+    handlers[names.webhookFunctionKey] = {
         handler: createAppHandler(
             `HTTP Event: ${IntegrationClass.Definition.name} Webhook`,
             router,

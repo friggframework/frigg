@@ -127,6 +127,30 @@ describe('CreateIntegration Use-Case', () => {
                 )
             ).rejects.toThrow('No integration class found for type: dummy');
         });
+
+        it('writes no row when the type has no integration class', async () => {
+            await expect(
+                createIntegration.execute(['entity-1'], 'user-1', {
+                    type: 'unknown-type',
+                })
+            ).rejects.toThrow(
+                'No integration class found for type: unknown-type'
+            );
+
+            expect(
+                await integrationRepository.findIntegrationsByUserId('user-1')
+            ).toEqual([]);
+        });
+
+        it('writes no row when config has no type', async () => {
+            await expect(
+                createIntegration.execute(['entity-1'], 'user-1', {})
+            ).rejects.toThrow('No integration class found for type: undefined');
+
+            expect(
+                await integrationRepository.findIntegrationsByUserId('user-1')
+            ).toEqual([]);
+        });
     });
 
     describe('edge cases', () => {
@@ -836,130 +860,5 @@ describe('CreateIntegration Use-Case', () => {
                 [competitor.id, dto.id].sort()
             );
         });
-    });
-});
-
-describe('CreateIntegration with the advertised option type', () => {
-    const {
-        AdvertisedTypeIntegration,
-    } = require('../doubles/advertised-type-integration');
-    let integrationRepository;
-    let createIntegration;
-
-    beforeEach(() => {
-        integrationRepository = new TestIntegrationRepository();
-        createIntegration = new CreateIntegration({
-            integrationRepository,
-            integrationClasses: [DummyIntegration, AdvertisedTypeIntegration],
-            moduleFactory: new TestModuleFactory(),
-        });
-    });
-
-    it('creates the integration when the client sends the type GET /api/integrations advertised', async () => {
-        const dto = await createIntegration.execute(['entity-1'], 'user-1', {
-            type: 'advertised-type',
-        });
-
-        expect(dto.status).toBe('IN_CREATION');
-        // The row keeps the value the client sent, so the client finds it again.
-        const record = await integrationRepository.findIntegrationById(dto.id);
-        expect(record.config.type).toBe('advertised-type');
-    });
-
-    it('still creates the integration by Definition.name', async () => {
-        const dto = await createIntegration.execute(['entity-1'], 'user-1', {
-            type: 'canonical',
-        });
-
-        expect(dto.status).toBe('IN_CREATION');
-    });
-
-    it('reuses a row stored under the other accepted type of the same class', async () => {
-        const first = await createIntegration.execute(['entity-1'], 'user-1', {
-            type: 'canonical',
-        });
-        const second = await createIntegration.execute(['entity-1'], 'user-1', {
-            type: 'advertised-type',
-        });
-
-        expect(second.id).toBe(first.id);
-        expect(
-            await integrationRepository.findIntegrationsByUserId('user-1')
-        ).toHaveLength(1);
-        // The reconnect must not rewrite the stored type.
-        const record = await integrationRepository.findIntegrationById(
-            first.id
-        );
-        expect(record.config.type).toBe('canonical');
-    });
-
-    it("does not reuse a row named for a class whose name equals this class's advertised type", async () => {
-        // DummyIntegration is named 'dummy'. ShadowIntegration advertises 'dummy'
-        // (its first module) but is named 'shadow'. A 'dummy' row belongs to
-        // DummyIntegration, so a 'shadow' create must not reuse it.
-        class ShadowIntegration extends DummyIntegration {
-            static Definition = {
-                ...DummyIntegration.Definition,
-                name: 'shadow',
-            };
-        }
-        const create = new CreateIntegration({
-            integrationRepository,
-            integrationClasses: [DummyIntegration, ShadowIntegration],
-            moduleFactory: new TestModuleFactory(),
-        });
-        const dummy = await create.execute(['entity-1'], 'user-2', {
-            type: 'dummy',
-        });
-        const shadow = await create.execute(['entity-1'], 'user-2', {
-            type: 'shadow',
-        });
-
-        expect(shadow.id).not.toBe(dummy.id);
-    });
-
-    it('writes no row when the type is ambiguous (advertised by two classes)', async () => {
-        class OtherAdvertised extends AdvertisedTypeIntegration {
-            static Definition = {
-                ...AdvertisedTypeIntegration.Definition,
-                name: 'other-canonical',
-            };
-        }
-        const create = new CreateIntegration({
-            integrationRepository,
-            integrationClasses: [AdvertisedTypeIntegration, OtherAdvertised],
-            moduleFactory: new TestModuleFactory(),
-        });
-
-        await expect(
-            create.execute(['entity-1'], 'user-3', { type: 'advertised-type' })
-        ).rejects.toThrow(
-            'No integration class found for type: advertised-type'
-        );
-        expect(
-            await integrationRepository.findIntegrationsByUserId('user-3')
-        ).toHaveLength(0);
-    });
-
-    it('writes no row when the type is unknown', async () => {
-        await expect(
-            createIntegration.execute(['entity-1'], 'user-4', { type: 'nope' })
-        ).rejects.toThrow('No integration class found for type: nope');
-        expect(
-            await integrationRepository.findIntegrationsByUserId('user-4')
-        ).toHaveLength(0);
-    });
-
-    it('does not reuse a row of another class with the same entities', async () => {
-        const dummy = await createIntegration.execute(['entity-1'], 'user-1', {
-            type: 'dummy',
-        });
-        const advertised = await createIntegration.execute(
-            ['entity-1'],
-            'user-1',
-            { type: 'advertised-type' }
-        );
-
-        expect(advertised.id).not.toBe(dummy.id);
     });
 });

@@ -19,7 +19,7 @@ class FindIntegrationContextByExternalEntityIdUseCase {
         this.loadIntegrationContextUseCase = loadIntegrationContextUseCase;
     }
 
-    async execute({ externalId, type, acceptedTypes }) {
+    async execute({ externalId, type }) {
         if (!externalId) {
             const error = new Error('externalId is required');
             error.code = 'EXTERNAL_ID_REQUIRED';
@@ -49,14 +49,8 @@ class FindIntegrationContextByExternalEntityIdUseCase {
                 entity.id
             );
 
-        // acceptedTypes lists every config.type of one integration class
-        // (Definition.name and its advertised option type). Build it with
-        // getAcceptedIntegrationTypes(MyIntegration, appIntegrationClasses) so
-        // a type owned by another class is left out. Without it, only an exact
-        // match on type counts.
-        const types = new Set([type, ...(acceptedTypes ?? [])]);
-        const integrationRecord = integrations?.find((i) =>
-            types.has(i.config?.type)
+        const integrationRecord = integrations?.find(
+            (i) => i.config?.type === type
         );
 
         if (!integrationRecord) {

@@ -798,6 +798,9 @@ class MyIntegration extends IntegrationBase {
         });
 
         this.processManager = new ProcessManager();
+        // Frigg derives the env key from Definition.name ('my-integration'
+        // -> MY_INTEGRATION_QUEUE_URL). getIntegrationQueueUrlEnvKey from
+        // @friggframework/core gives the same key.
         this.queueManager = new QueueManager({
             queueUrl: process.env.MY_INTEGRATION_QUEUE_URL
         });

@@ -482,8 +482,16 @@ describe('CloudFormation Template Generation', () => {
 
             const result = await composeServerlessDefinition(appDefinition);
 
-            // Queue name should be capitalized (first letter only)
-            expect(result.resources.Resources['My-integrationQueue']).toBeDefined();
+            // Queue logical id is letters and digits only (CloudFormation),
+            // derived from the hyphenated name; the env key is the one core reads
+            expect(result.resources.Resources['MyIntegrationQueue']).toBeDefined();
+            expect(result.resources.Resources['My-integrationQueue']).toBeUndefined();
+            expect(
+                result.functions['my-integrationQueueWorker'].events[0].sqs.arn
+            ).toEqual({ 'Fn::GetAtt': ['MyIntegrationQueue', 'Arn'] });
+            expect(result.provider.environment.MY_INTEGRATION_QUEUE_URL).toEqual({
+                Ref: 'MyIntegrationQueue',
+            });
 
             // Function name should match integration name
             expect(result.functions['my-integration']).toBeDefined();

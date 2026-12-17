@@ -351,19 +351,52 @@ describe('IntegrationResourceResolver', () => {
         });
     });
 
-    describe('capitalizeFirst', () => {
-        it('should capitalize first letter', () => {
-            expect(resolver.capitalizeFirst('slack')).toBe('Slack');
-            expect(resolver.capitalizeFirst('hubspot')).toBe('Hubspot');
-            expect(resolver.capitalizeFirst('s')).toBe('S');
+    describe('queue logical id', () => {
+        it('finds the stack queue of a hyphenated integration by its derived id', () => {
+            const appDef = {
+                integrations: [{ Definition: { name: 'meta-leads' } }],
+            };
+            const queueUrl =
+                'https://sqs.us-east-1.amazonaws.com/123456789/meta-leads-queue';
+            const discovery = {
+                fromCloudFormationStack: true,
+                stackName: 'test-stack',
+                existingLogicalIds: ['MetaLeadsQueue'],
+                stackManaged: [
+                    {
+                        logicalId: 'MetaLeadsQueue',
+                        physicalId: queueUrl,
+                        type: 'AWS::SQS::Queue',
+                    },
+                ],
+                stackResources: {},
+                external: [],
+            };
+
+            const decision = resolver.resolveQueue(
+                'meta-leads',
+                appDef,
+                discovery
+            );
+
+            expect(decision.ownership).toBe(ResourceOwnership.STACK);
+            expect(decision.physicalId).toBe(queueUrl);
+            expect(decision.reason).toContain('MetaLeadsQueue');
         });
 
-        it('should handle already capitalized strings', () => {
-            expect(resolver.capitalizeFirst('Slack')).toBe('Slack');
-        });
+        it('keeps the existing logical id of a name without a separator', () => {
+            const decision = resolver.resolveQueue(
+                'zohoCRM',
+                { integrations: [{ Definition: { name: 'zohoCRM' } }] },
+                {
+                    stackManaged: [],
+                    stackResources: {},
+                    existingLogicalIds: [],
+                    external: [],
+                }
+            );
 
-        it('should handle empty string', () => {
-            expect(resolver.capitalizeFirst('')).toBe('');
+            expect(decision.reason).toContain('ZohoCRMQueue');
         });
     });
 });

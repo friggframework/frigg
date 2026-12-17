@@ -326,6 +326,24 @@ describe('@friggframework/schemas', () => {
             expect(result.errors).toBeTruthy();
         });
 
+        test.each(['meta-leads', 'zohoCRM', 'my_app'])(
+            'should accept the integration name %s',
+            (name) => {
+                expect(
+                    validateIntegrationDefinition({ name, version: "1.0.0" }).valid
+                ).toBe(true);
+            }
+        );
+
+        test.each(['meta-', 'a--b', 'a-_b', '-meta'])(
+            'should reject the integration name %s',
+            (name) => {
+                expect(
+                    validateIntegrationDefinition({ name, version: "1.0.0" }).valid
+                ).toBe(false);
+            }
+        );
+
         test('should validate integration definition with modules', () => {
             const integrationDef = {
                 name: "attio",

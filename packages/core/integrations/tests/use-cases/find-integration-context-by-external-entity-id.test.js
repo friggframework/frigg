@@ -93,37 +93,4 @@ describe('FindIntegrationContextByExternalEntityIdUseCase', () => {
         expect(result.entity).toEqual(entity);
         expect(result.record).toEqual(integrationRecord);
     });
-
-    it('finds a row stored under another accepted type of the class', async () => {
-        const entity = { id: 'entity-1', externalId: 'ext-1', userId: 'user-1' };
-        moduleRepository.addEntity(entity);
-        const integrationRecord = await integrationRepository.createIntegration(
-            [entity.id],
-            entity.userId,
-            { type: 'advertised-type' },
-        );
-        loadIntegrationContextUseCase.execute.mockResolvedValue({});
-
-        const result = await useCase.execute({
-            externalId: 'ext-1',
-            type: 'canonical',
-            acceptedTypes: ['canonical', 'advertised-type'],
-        });
-
-        expect(result.record).toEqual(integrationRecord);
-    });
-
-    it('does not match another type when acceptedTypes is not given', async () => {
-        const entity = { id: 'entity-1', externalId: 'ext-1', userId: 'user-1' };
-        moduleRepository.addEntity(entity);
-        await integrationRepository.createIntegration(
-            [entity.id],
-            entity.userId,
-            { type: 'advertised-type' },
-        );
-
-        await expect(
-            useCase.execute({ externalId: 'ext-1', type: 'canonical' }),
-        ).rejects.toHaveProperty('code', 'INTEGRATION_NOT_FOUND');
-    });
 });

@@ -210,18 +210,6 @@ packages/core/
 - `load-integration-context.js` - Full integration context loading
 - `add-entities-to-integration.js` / `remove-entities-from-integration.js` - Attach or detach entities on an existing integration
 
-**Integration type** (`integrations/utils/integration-type.js`): a row's
-`config.type` resolves to its class by `Definition.name`, or else by the type
-`GET /api/integrations` advertises for the class (its first module's name,
-`Options#get`). A client that echoes the advertised type therefore works even
-when that differs from `Definition.name`; the row keeps the value it was sent.
-An exact `Definition.name` match always wins. Use `findIntegrationClassForType`
-instead of comparing `Definition.name` to `config.type`, and pass
-`acceptedTypes: getAcceptedIntegrationTypes(MyIntegration, appIntegrationClasses)`
-to `findIntegrationContextByExternalEntityId` to find rows stored under either
-type. A reconnect that dedupes onto an existing row keeps that row's stored
-`config.type`.
-
 **Repositories**:
 - `integration-repository-factory.js` - Creates database-specific repositories
 - `integration-repository-mongo.js` - MongoDB implementation
@@ -331,6 +319,14 @@ type. A reconnect that dedupes onto an existing row keeps that row's stored
   multiple queue workers may concurrently mutate the same Process row
   (counters, flags, error history). The legacy `update(id, patch)`
   remains available but is clobber-prone under concurrency.
+
+**Integration names** (ADR-051, amended 2026-12-17): `Definition.name` is the
+one canonical integration type (`config.type`); create, get, update and delete
+match it exactly, and create refuses an unknown type before it writes a row.
+A name may contain `-` or `_` between letter/digit parts (`meta-leads`).
+`integrations/utils/integration-resource-names.js` derives every AWS id from
+it (`MetaLeadsQueue`, `META_LEADS_QUEUE_URL`, function keys, handler paths);
+core and devtools both use it, so never build those ids by hand.
 
 **Integration developers extend IntegrationBase**:
 

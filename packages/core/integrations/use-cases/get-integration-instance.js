@@ -1,4 +1,3 @@
-const { findIntegrationClassForType } = require('../utils/integration-type');
 const Boom = require('@hapi/boom');
 // Removed Integration wrapper - using IntegrationBase directly
 
@@ -43,14 +42,15 @@ class GetIntegrationInstance {
             );
         }
 
-        const integrationClass = findIntegrationClassForType(
-            this.integrationClasses,
-            integrationRecord.config?.type
+        const integrationClass = this.integrationClasses.find(
+            (integrationClass) =>
+                integrationClass.Definition.name ===
+                integrationRecord.config.type
         );
 
         if (!integrationClass) {
             throw new Error(
-                `No integration class found for type: ${integrationRecord.config?.type}`
+                `No integration class found for type: ${integrationRecord.config.type}`
             );
         }
 

@@ -231,29 +231,3 @@ describe('UpdateIntegration Use-Case', () => {
         });
     });
 }); 
-describe('UpdateIntegration with the advertised option type', () => {
-    const {
-        AdvertisedTypeIntegration,
-    } = require('../doubles/advertised-type-integration');
-
-    it('updates a row stored under the advertised type', async () => {
-        const integrationRepository = new TestIntegrationRepository();
-        const useCase = new UpdateIntegration({
-            integrationRepository,
-            integrationClasses: [DummyIntegration, AdvertisedTypeIntegration],
-            moduleFactory: new TestModuleFactory(),
-        });
-        const record = await integrationRepository.createIntegration(
-            ['e1'],
-            'user-1',
-            { type: 'advertised-type', foo: 'bar' }
-        );
-
-        const dto = await useCase.execute(record.id, 'user-1', {
-            type: 'advertised-type',
-            foo: 'baz',
-        });
-
-        expect(dto.config.foo).toBe('baz');
-    });
-});

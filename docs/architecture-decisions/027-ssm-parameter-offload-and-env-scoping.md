@@ -116,7 +116,10 @@ a key a builder already set directly on a function is never clobbered.
 Verified consumer sets (the reason this is not a naive "each integration's
 functions only" split):
 
-- `<NAME>_QUEUE_URL` → `auth` (the shared router dispatches integration
+- `<NAME>_QUEUE_URL` (**Amended 2026-12-17 (PR 749)**: `<NAME>` is the
+  integration name upper-cased with `-` → `_`, derived by
+  `getIntegrationResourceNames` in core; see ADR-051's 2026-12-17 amendment)
+  → `auth` (the shared router dispatches integration
   actions synchronously) ∪ `adminScriptExecutor` and `adminScriptRouter`
   (admin scripts instantiate arbitrary integrations, including sync
   in-process execution) ∪ the owning integration's full function set
