@@ -50,7 +50,6 @@ const RESERVED_FUNCTION_KEYS = Object.freeze([
     'auth',
     'user',
     'health',
-    'prisma',
     'dbMigrationRouter',
     'dbMigrationWorker',
     'adminScriptExecutor',

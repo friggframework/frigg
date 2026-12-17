@@ -176,7 +176,7 @@ describe('integration resource names', () => {
             );
         });
 
-        it.each(['auth', 'user', 'health', 'prisma', 'dlqProcessor'])(
+        it.each(['auth', 'user', 'health', 'dlqProcessor'])(
             'reports %s against the Frigg function of that key',
             (name) => {
                 expect(findIntegrationNameProblems(defs(name))).toEqual([
@@ -190,6 +190,10 @@ describe('integration resource names', () => {
                 ]);
             }
         );
+
+        it('allows prisma, which is a layer key and not a function', () => {
+            expect(findIntegrationNameProblems(defs('prisma'))).toEqual([]);
+        });
 
         it('matches Frigg function keys exactly, not by prefix', () => {
             expect(findIntegrationNameProblems(defs('authWebhook'))).toEqual(

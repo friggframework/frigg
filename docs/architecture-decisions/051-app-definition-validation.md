@@ -469,7 +469,7 @@ core's `queueWebhook` derived the ids on its own.
    the infrastructure composer do not skip): two integrations, or an
    integration and a Frigg queue (`InternalErrorQueue`, `AdminScriptQueue`,
    `ReportQueue`, `DbMigrationQueue` and their env keys), or an integration
-   and a Frigg function (`auth`, `user`, `health`, `prisma`, the admin script,
+   and a Frigg function (`auth`, `user`, `health`, the admin script,
    report, migration, websocket and DLQ functions), that derive the same
    queue logical id, queue URL env key or function key. An integration named
    `auth` would otherwise replace the auth router when the function
