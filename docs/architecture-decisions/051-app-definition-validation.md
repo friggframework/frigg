@@ -455,7 +455,9 @@ core's `queueWebhook` derived the ids on its own.
      `MetaLeadsQueue`). A name with no separator keeps the id it always had
      (`zohoCRM` → `ZohoCRMQueue`), so deployed stacks see no change.
    - Queue URL env key: upper-case, `-` → `_`, add `_QUEUE_URL`
-     (`META_LEADS_QUEUE_URL`), the key core already read.
+     (`META_LEADS_QUEUE_URL`), the key core already read. Integrations read
+     it with `IntegrationBase#getQueueUrl()` (key: `getQueueUrlEnvKey()`),
+     which `queueWebhook` also uses, so no app builds the key by hand.
    - Function keys, handler exports and HTTP paths keep the name as written
      (`meta-leadsQueueWorker`, `/api/meta-leads-integration`).
 2. **Name rule**: letters and digits, with single `-` or `_` between parts,

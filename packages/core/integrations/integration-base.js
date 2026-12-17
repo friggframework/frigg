@@ -623,6 +623,28 @@ class IntegrationBase {
     }
 
     /**
+     * Name of the environment variable that holds this integration's
+     * queue URL, as the infrastructure builder sets it
+     * (e.g. `meta-leads` -> `META_LEADS_QUEUE_URL`).
+     *
+     * @returns {string}
+     */
+    getQueueUrlEnvKey() {
+        return getIntegrationQueueUrlEnvKey(this.constructor.Definition.name);
+    }
+
+    /**
+     * URL of this integration's own SQS queue, read from the environment
+     * variable the infrastructure builder sets. Use this instead of building
+     * the env key by hand, so hyphenated names work.
+     *
+     * @returns {string|undefined} undefined when the variable is not set
+     */
+    getQueueUrl() {
+        return process.env[this.getQueueUrlEnvKey()];
+    }
+
+    /**
      * Queue a webhook for asynchronous worker dispatch.
      *
      * The dispatch event defaults to `ON_WEBHOOK` for backward compatibility
@@ -638,13 +660,12 @@ class IntegrationBase {
     async queueWebhook(data) {
         const { QueuerUtil } = require('../queues');
 
-        const queueName = getIntegrationQueueUrlEnvKey(
-            this.constructor.Definition.name
-        );
-        const queueUrl = process.env[queueName];
+        const queueUrl = this.getQueueUrl();
 
         if (!queueUrl) {
-            throw new Error(`Queue URL not found for ${queueName}`);
+            throw new Error(
+                `Queue URL not found for ${this.getQueueUrlEnvKey()}`
+            );
         }
 
         const { event: dispatchEvent, ...payload } = data || {};
@@ -935,12 +956,15 @@ class IntegrationBase {
             if (this.status === 'ERROR') return;
 
             const moduleName = notifier?.name;
-            this.logger.warn('Module reported invalid credentials, marking ERROR', {
-                eventName: `${this.logger.name}.credentials_invalidated`,
-                moduleName,
-                statusCode: object?.statusCode,
-                reason: object?.reason,
-            });
+            this.logger.warn(
+                'Module reported invalid credentials, marking ERROR',
+                {
+                    eventName: `${this.logger.name}.credentials_invalidated`,
+                    moduleName,
+                    statusCode: object?.statusCode,
+                    reason: object?.reason,
+                }
+            );
             await this._recordCredentialRejection(
                 moduleName,
                 object?.statusCode
@@ -951,10 +975,13 @@ class IntegrationBase {
 
         if (delegateString === 'CREDENTIAL_VALIDATED') {
             if (this.status !== 'ERROR') return;
-            this.logger.info('Module reported valid credentials, clearing ERROR', {
-                eventName: `${this.logger.name}.credentials_validated`,
-                moduleName: notifier?.name,
-            });
+            this.logger.info(
+                'Module reported valid credentials, clearing ERROR',
+                {
+                    eventName: `${this.logger.name}.credentials_validated`,
+                    moduleName: notifier?.name,
+                }
+            );
             await this.persistStatus('ENABLED');
         }
     }
