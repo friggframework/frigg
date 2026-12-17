@@ -166,10 +166,9 @@ class IntegrationBuilder extends InfrastructureBuilder {
         const discovery = createEmptyDiscoveryResult();
         // Map each integration queue's logical id back to its integration
         // name with the same derivation that creates it (MetaLeadsQueue ->
-        // meta-leads); lower-casing the id would lose the hyphen. The flat
-        // key read below is `<Definition.name>QueueUrl` as written. No
-        // discovery module writes that key today; it serves hand-built flat
-        // discovery only.
+        // meta-leads); lower-casing the id would lose the hyphen. No
+        // discovery module writes `<name>QueueUrl` today; it serves
+        // hand-built flat discovery only.
         const queueNameByLogicalId = new Map(
             (appDefinition.integrations || [])
                 .map((integration) => integration?.Definition?.name)
@@ -203,7 +202,13 @@ class IntegrationBuilder extends InfrastructureBuilder {
                     // Integration-specific queue (e.g., SlackQueue, MetaLeadsQueue)
                     resourceType = 'AWS::SQS::Queue';
                     const integrationName = queueNameByLogicalId.get(logicalId);
-                    physicalId = flatDiscovery[`${integrationName}QueueUrl`];
+                    // The name as written, then the lower-cased form the
+                    // earlier converter read (`zohocrmQueueUrl`).
+                    physicalId =
+                        flatDiscovery[`${integrationName}QueueUrl`] ??
+                        flatDiscovery[
+                            `${integrationName.toLowerCase()}QueueUrl`
+                        ];
                 }
 
                 if (physicalId && typeof physicalId === 'string') {

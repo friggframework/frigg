@@ -708,6 +708,26 @@ describe('IntegrationBuilder', () => {
                 expect(sent).toEqual(['url-for-META_LEADS_QUEUE_URL']);
             });
 
+            it('still finds a mixed-case name under the lower-cased flat key', () => {
+                const discovery =
+                    integrationBuilder.convertFlatDiscoveryToStructured(
+                        {
+                            fromCloudFormationStack: true,
+                            stackName: 'app-dev',
+                            existingLogicalIds: ['ZohoCRMQueue'],
+                            zohocrmQueueUrl: 'https://sqs/zoho',
+                        },
+                        { integrations: [{ Definition: { name: 'zohoCRM' } }] }
+                    );
+
+                expect(discovery.stackManaged).toEqual([
+                    expect.objectContaining({
+                        logicalId: 'ZohoCRMQueue',
+                        physicalId: 'https://sqs/zoho',
+                    }),
+                ]);
+            });
+
             it('finds the stack-managed queue of a hyphenated name in flat discovery', () => {
                 const discovery =
                     integrationBuilder.convertFlatDiscoveryToStructured(
