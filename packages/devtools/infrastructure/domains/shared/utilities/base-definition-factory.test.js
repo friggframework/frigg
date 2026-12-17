@@ -460,3 +460,15 @@ describe('logging (ADR-048)', () => {
         expect(result.provider.logRetentionInDays).toBe(14);
     });
 });
+
+describe('base functions and the reserved function keys', () => {
+    it('reserves every function the base definition defines', () => {
+        const {
+            RESERVED_FUNCTION_KEYS,
+        } = require('@friggframework/core/integrations/utils/integration-resource-names');
+        const { functions } = createBaseDefinition({ name: 'app' }, {}, {});
+        for (const key of Object.keys(functions)) {
+            expect(RESERVED_FUNCTION_KEYS).toContain(key);
+        }
+    });
+});

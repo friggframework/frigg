@@ -123,6 +123,15 @@ const composeServerlessDefinition = async (AppDefinition) => {
     Object.assign(definition.resources.Resources, merged.resources);
     definition.provider.iamRoleStatements.push(...merged.iamStatements);
     Object.assign(definition.provider.environment, merged.environment);
+    // A builder function must never replace a base function (an
+    // integration named `auth` would replace the auth router).
+    for (const key of Object.keys(merged.functions)) {
+        if (Object.hasOwn(definition.functions, key)) {
+            throw new Error(
+                `Function "${key}" is already a Frigg function; rename the integration that defines it`
+            );
+        }
+    }
     Object.assign(definition.functions, merged.functions);
     applyFunctionEnvironments(
         definition.functions,

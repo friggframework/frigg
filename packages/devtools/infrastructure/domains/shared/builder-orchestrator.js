@@ -170,6 +170,13 @@ class BuilderOrchestrator {
 
             // Merge functions
             if (result.functions) {
+                for (const key of Object.keys(result.functions)) {
+                    if (Object.hasOwn(merged.functions, key)) {
+                        throw new Error(
+                            `Function "${key}" is defined by two builders; one would replace the other`
+                        );
+                    }
+                }
                 Object.assign(merged.functions, result.functions);
             }
 

@@ -41,6 +41,26 @@ const RESERVED_QUEUE_URL_ENV_KEYS = Object.freeze([
     'DB_MIGRATION_QUEUE_URL',
 ]);
 
+/**
+ * Function keys that Frigg's own builders define. An integration function
+ * with one of these keys would replace Frigg's function when the
+ * definitions merge (an integration named `auth` replaces the auth router).
+ */
+const RESERVED_FUNCTION_KEYS = Object.freeze([
+    'auth',
+    'user',
+    'health',
+    'prisma',
+    'dbMigrationRouter',
+    'dbMigrationWorker',
+    'adminScriptExecutor',
+    'adminScriptRouter',
+    'reportRouter',
+    'reportExecutor',
+    'defaultWebsocket',
+    'dlqProcessor',
+]);
+
 /** Lambda's limit on the length of a function's handler string. */
 const MAX_LAMBDA_HANDLER_LENGTH = 128;
 
@@ -210,7 +230,9 @@ function findIntegrationNameProblems(definitions) {
         queueUrlEnvKey: new Map(
             RESERVED_QUEUE_URL_ENV_KEYS.map((key) => [key, 'a Frigg queue'])
         ),
-        functionKey: new Map(),
+        functionKey: new Map(
+            RESERVED_FUNCTION_KEYS.map((key) => [key, 'a Frigg function'])
+        ),
     };
     const labels = {
         queueLogicalId: 'queue logical id',
@@ -252,6 +274,7 @@ module.exports = {
     INTEGRATION_NAME_PATTERN,
     RESERVED_QUEUE_LOGICAL_IDS,
     RESERVED_QUEUE_URL_ENV_KEYS,
+    RESERVED_FUNCTION_KEYS,
     MAX_LAMBDA_HANDLER_LENGTH,
     isValidIntegrationName,
     toPascalIdentifier,

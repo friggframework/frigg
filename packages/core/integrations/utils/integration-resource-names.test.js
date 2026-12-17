@@ -176,6 +176,27 @@ describe('integration resource names', () => {
             );
         });
 
+        it.each(['auth', 'user', 'health', 'prisma', 'dlqProcessor'])(
+            'reports %s against the Frigg function of that key',
+            (name) => {
+                expect(findIntegrationNameProblems(defs(name))).toEqual([
+                    expect.objectContaining({
+                        code: 'integration-name-collision',
+                        name,
+                        message: expect.stringContaining(
+                            `function key "${name}", which a Frigg function`
+                        ),
+                    }),
+                ]);
+            }
+        );
+
+        it('matches Frigg function keys exactly, not by prefix', () => {
+            expect(findIntegrationNameProblems(defs('authWebhook'))).toEqual(
+                []
+            );
+        });
+
         it("reports a name that equals another integration's function key", () => {
             const problems = findIntegrationNameProblems([
                 { name: 'foo', webhooks: true },

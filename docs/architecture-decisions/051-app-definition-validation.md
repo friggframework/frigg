@@ -468,8 +468,14 @@ core's `queueWebhook` derived the ids on its own.
    `IntegrationBuilder.validate` (which `--skip-validate` and direct calls to
    the infrastructure composer do not skip): two integrations, or an
    integration and a Frigg queue (`InternalErrorQueue`, `AdminScriptQueue`,
-   `ReportQueue`, `DbMigrationQueue` and their env keys), that derive the same
-   queue logical id, queue URL env key or function key. This is a behaviour
+   `ReportQueue`, `DbMigrationQueue` and their env keys), or an integration
+   and a Frigg function (`auth`, `user`, `health`, `prisma`, the admin script,
+   report, migration, websocket and DLQ functions), that derive the same
+   queue logical id, queue URL env key or function key. An integration named
+   `auth` would otherwise replace the auth router when the function
+   definitions merge. As a last guard, the builder orchestrator and the
+   composer also throw when a function key is defined twice, so a bypassed
+   validation cannot replace a function either. This is a behaviour
    change: `metaLeads` and `metaleads` deployed before with two queues that
    shared one env key; the build now stops. The Frigg queue names are
    reserved whether or not admin scripts or reports are on, so an

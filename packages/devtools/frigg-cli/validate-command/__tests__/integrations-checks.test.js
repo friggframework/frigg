@@ -128,6 +128,14 @@ describe('checkIntegrations', () => {
         expect(issues[0].message).toContain('AdminScriptQueue');
     });
 
+    it('reports an integration named auth, which would replace the auth router', () => {
+        const issues = checkIntegrations({ integrations: [named('auth')] });
+        expect(codes(issues)).toEqual([
+            'error:integration-name-collision:/integrations/0/Definition/name',
+        ]);
+        expect(issues[0].message).toContain('a Frigg function');
+    });
+
     it('reports a name that makes a Lambda handler too long', () => {
         expect(
             codes(

@@ -133,6 +133,17 @@ describe('IntegrationBuilder', () => {
             expect(result.errors.join('\n')).toContain('ReportQueue');
         });
 
+        it('should error on a name that takes a Frigg function key (auth router)', () => {
+            const result = integrationBuilder.validate({
+                integrations: [{ Definition: { name: 'auth' } }],
+            });
+
+            expect(result.valid).toBe(false);
+            expect(result.errors.join('\n')).toContain(
+                'function key "auth", which a Frigg function already uses'
+            );
+        });
+
         it('should pass a hyphenated name', () => {
             const result = integrationBuilder.validate({
                 integrations: [{ Definition: { name: 'meta-leads' } }],
