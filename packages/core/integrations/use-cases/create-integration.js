@@ -242,7 +242,7 @@ class CreateIntegration {
 
         if (!integrationClass) {
             throw new Error(
-                `No integration class found for type: ${integrationRecord.config.type}`
+                `No integration class found for type: ${integrationRecord.config?.type}`
             );
         }
 

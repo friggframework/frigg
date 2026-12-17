@@ -19,13 +19,27 @@
  */
 
 /**
- * The type `GET /api/integrations` advertises for a class: its first module's
- * name. Mirrors `Options#get` without building the full options object.
+ * The type `GET /api/integrations` advertises for a class. It reads
+ * `getOptionDetails().type`, so a class that overrides `getOptionDetails` is
+ * matched on what it really advertises. When that gives no type (or throws),
+ * it falls back to the first module's name, the value `Options#get` uses.
  *
  * @param {Function} IntegrationClass
  * @returns {string|null}
  */
 function getAdvertisedIntegrationType(IntegrationClass) {
+    if (typeof IntegrationClass?.getOptionDetails === 'function') {
+        try {
+            const type = IntegrationClass.getOptionDetails()?.type;
+            if (typeof type === 'string' && type.length > 0) return type;
+        } catch {
+            // e.g. Options throws when display is missing: use the fallback
+        }
+    }
+    return getFirstModuleName(IntegrationClass);
+}
+
+function getFirstModuleName(IntegrationClass) {
     const modules = IntegrationClass?.Definition?.modules;
     if (!modules || typeof modules !== 'object') return null;
     const firstModule = Object.values(modules)[0];
@@ -78,7 +92,14 @@ function integrationClassMatchesType(IntegrationClass, type) {
 
 /**
  * Resolve a `config.type` value to its integration class. An exact
- * `Definition.name` match wins over an advertised-type match.
+ * `Definition.name` match wins. Else the type resolves to the one class that
+ * advertises it. A type that two or more classes advertise (e.g. both list
+ * the same first module) is ambiguous and resolves to no class, so the caller
+ * fails loudly instead of picking a class by registration order.
+ *
+ * In a list of one class (a queue worker, a class-bound command) the exact-name
+ * rule cannot see the app's other classes, so an advertised match there trusts
+ * that binding.
  *
  * @param {Function[]} integrationClasses
  * @param {string} type
@@ -87,15 +108,15 @@ function integrationClassMatchesType(IntegrationClass, type) {
 function findIntegrationClassForType(integrationClasses, type) {
     if (!Array.isArray(integrationClasses)) return undefined;
     if (typeof type !== 'string' || type.length === 0) return undefined;
-    return (
-        integrationClasses.find(
-            (IntegrationClass) => IntegrationClass?.Definition?.name === type
-        ) ??
-        integrationClasses.find(
-            (IntegrationClass) =>
-                getAdvertisedIntegrationType(IntegrationClass) === type
-        )
+    const byName = integrationClasses.find(
+        (IntegrationClass) => IntegrationClass?.Definition?.name === type
     );
+    if (byName) return byName;
+    const byAdvertised = integrationClasses.filter(
+        (IntegrationClass) =>
+            getAdvertisedIntegrationType(IntegrationClass) === type
+    );
+    return byAdvertised.length === 1 ? byAdvertised[0] : undefined;
 }
 
 module.exports = {

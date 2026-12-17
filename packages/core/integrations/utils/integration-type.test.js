@@ -55,6 +55,33 @@ describe('integration type matching', () => {
         });
     });
 
+    describe('getAdvertisedIntegrationType with getOptionDetails', () => {
+        it('uses the type getOptionDetails returns', () => {
+            const overridden = {
+                ...integrationClass('custom', ['module-a']),
+                getOptionDetails: () => ({ type: 'custom-advertised' }),
+            };
+            expect(getAdvertisedIntegrationType(overridden)).toBe(
+                'custom-advertised'
+            );
+        });
+
+        it('falls back to the first module when getOptionDetails gives no type or throws', () => {
+            const noType = {
+                ...integrationClass('custom', ['module-a']),
+                getOptionDetails: () => ({ name: 'custom' }),
+            };
+            const throws = {
+                ...integrationClass('custom', ['module-b']),
+                getOptionDetails: () => {
+                    throw new Error('display is required');
+                },
+            };
+            expect(getAdvertisedIntegrationType(noType)).toBe('module-a');
+            expect(getAdvertisedIntegrationType(throws)).toBe('module-b');
+        });
+    });
+
     describe('getAcceptedIntegrationTypes', () => {
         it('lists Definition.name first, then the advertised type', () => {
             expect(getAcceptedIntegrationTypes(differentNames)).toEqual([
@@ -119,6 +146,30 @@ describe('integration type matching', () => {
             expect(
                 findIntegrationClassForType([shadow, sameNames], 'hubspot')
             ).toBe(sameNames);
+        });
+
+        it('resolves a type that two classes advertise to no class', () => {
+            // Both list 'hubspot' first, so both are advertised as 'hubspot'.
+            const toSalesforce = integrationClass('hubspot-salesforce', [
+                'hubspot',
+                'salesforce',
+            ]);
+            const toSlack = integrationClass('hubspot-slack', [
+                'hubspot',
+                'slack',
+            ]);
+            expect(
+                findIntegrationClassForType([toSalesforce, toSlack], 'hubspot')
+            ).toBeUndefined();
+            expect(
+                findIntegrationClassForType([toSlack, toSalesforce], 'hubspot')
+            ).toBeUndefined();
+            expect(
+                findIntegrationClassForType(
+                    [toSalesforce, toSlack],
+                    'hubspot-slack'
+                )
+            ).toBe(toSlack);
         });
 
         it('returns undefined for an unknown type or bad input', () => {

@@ -173,3 +173,33 @@ describe('GetIntegrationsForUser Use-Case', () => {
         });
     });
 }); 
+describe('GetIntegrationsForUser with the advertised option type', () => {
+    const {
+        AdvertisedTypeIntegration,
+    } = require('../doubles/advertised-type-integration');
+
+    it('lists rows stored under either accepted type', async () => {
+        const integrationRepository = new TestIntegrationRepository();
+        const moduleRepository = new TestModuleRepository();
+        moduleRepository.addEntity({ id: 'entity-1' });
+        const useCase = new GetIntegrationsForUser({
+            integrationRepository,
+            integrationClasses: [DummyIntegration, AdvertisedTypeIntegration],
+            moduleFactory: new TestModuleFactory(),
+            moduleRepository,
+        });
+        await integrationRepository.createIntegration(['entity-1'], 'user-1', {
+            type: 'advertised-type',
+        });
+        await integrationRepository.createIntegration(['entity-1'], 'user-1', {
+            type: 'canonical',
+        });
+
+        const list = await useCase.execute('user-1');
+
+        expect(list.map((i) => i.config.type).sort()).toEqual([
+            'advertised-type',
+            'canonical',
+        ]);
+    });
+});
