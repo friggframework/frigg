@@ -918,6 +918,38 @@ describe('CreateIntegration with the advertised option type', () => {
         expect(shadow.id).not.toBe(dummy.id);
     });
 
+    it('writes no row when the type is ambiguous (advertised by two classes)', async () => {
+        class OtherAdvertised extends AdvertisedTypeIntegration {
+            static Definition = {
+                ...AdvertisedTypeIntegration.Definition,
+                name: 'other-canonical',
+            };
+        }
+        const create = new CreateIntegration({
+            integrationRepository,
+            integrationClasses: [AdvertisedTypeIntegration, OtherAdvertised],
+            moduleFactory: new TestModuleFactory(),
+        });
+
+        await expect(
+            create.execute(['entity-1'], 'user-3', { type: 'advertised-type' })
+        ).rejects.toThrow(
+            'No integration class found for type: advertised-type'
+        );
+        expect(
+            await integrationRepository.findIntegrationsByUserId('user-3')
+        ).toHaveLength(0);
+    });
+
+    it('writes no row when the type is unknown', async () => {
+        await expect(
+            createIntegration.execute(['entity-1'], 'user-4', { type: 'nope' })
+        ).rejects.toThrow('No integration class found for type: nope');
+        expect(
+            await integrationRepository.findIntegrationsByUserId('user-4')
+        ).toHaveLength(0);
+    });
+
     it('does not reuse a row of another class with the same entities', async () => {
         const dummy = await createIntegration.execute(['entity-1'], 'user-1', {
             type: 'dummy',

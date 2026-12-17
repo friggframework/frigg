@@ -39,6 +39,16 @@ class CreateIntegration {
             `[Frigg] Creating ${config?.type} integration for user ${userId} with entities [${entities}]`
         );
 
+        // Resolve the class before any write: an unknown or ambiguous type
+        // must not leave a row that no later get, list or delete can load.
+        if (
+            !findIntegrationClassForType(this.integrationClasses, config?.type)
+        ) {
+            throw new Error(
+                `No integration class found for type: ${config?.type}`
+            );
+        }
+
         const existing = await this._findDuplicate(
             userId,
             config?.type,
