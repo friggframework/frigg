@@ -1,3 +1,4 @@
+const { findIntegrationClassForType } = require('../utils/integration-type');
 // Removed Integration wrapper - using IntegrationBase directly
 const {
     mapIntegrationClassToIntegrationDTO,
@@ -139,6 +140,21 @@ class CreateIntegration {
         const candidates =
             await this.integrationRepository.findIntegrationsByUserId(userId);
         const target = new Set((entityIds ?? []).map(String));
+        // A row may store either accepted type of its class (Definition.name
+        // or the advertised option type), so compare by class, not by string.
+        const integrationClass = findIntegrationClassForType(
+            this.integrationClasses,
+            type
+        );
+        // Resolve the row's type with the same rule (an exact Definition.name
+        // wins), so a row that belongs to another class never counts.
+        const sameType = (rowType) =>
+            rowType === type ||
+            (integrationClass !== undefined &&
+                findIntegrationClassForType(
+                    this.integrationClasses,
+                    rowType
+                ) === integrationClass);
 
         const live = candidates.filter(
             (integration) =>
@@ -151,7 +167,7 @@ class CreateIntegration {
                 // out-of-band, matching how teardown failures are already
                 // handled here.
                 integration.status !== 'IN_DELETION' &&
-                integration.config?.type === type
+                sameType(integration.config?.type)
         );
         const entitySet = (integration) =>
             new Set((integration.entitiesIds ?? []).map(String));
@@ -212,10 +228,9 @@ class CreateIntegration {
     }
 
     async _buildInstance(integrationRecord) {
-        const integrationClass = this.integrationClasses.find(
-            (integrationClass) =>
-                integrationClass.Definition.name ===
-                integrationRecord.config.type
+        const integrationClass = findIntegrationClassForType(
+            this.integrationClasses,
+            integrationRecord.config?.type
         );
 
         if (!integrationClass) {

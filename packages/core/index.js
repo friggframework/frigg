@@ -71,6 +71,10 @@ const {
     LoadIntegrationContextUseCase,
 } = require('./integrations/index');
 const {
+    getAcceptedIntegrationTypes,
+    findIntegrationClassForType,
+} = require('./integrations/utils/integration-type');
+const {
     ReportBase,
     IntegrationsReport,
     BUILTIN_REPORTS,
@@ -185,6 +189,8 @@ module.exports = {
     checkRequiredParams,
     createIntegrationRouter,
     getModulesDefinitionFromIntegrationClasses,
+    getAcceptedIntegrationTypes,
+    findIntegrationClassForType,
     LoadIntegrationContextUseCase,
     CreateProcess,
     UpdateProcessState,

@@ -1,3 +1,4 @@
+const { findIntegrationClassForType } = require('../utils/integration-type');
 const Boom = require('@hapi/boom');
 const {
     mapIntegrationClassToIntegrationDTO,
@@ -47,10 +48,9 @@ class UpdateIntegration {
         }
 
         // 2. Get the correct Integration class by type
-        const integrationClass = this.integrationClasses.find(
-            (integrationClass) =>
-                integrationClass.Definition.name ===
-                integrationRecord.config.type
+        const integrationClass = findIntegrationClassForType(
+            this.integrationClasses,
+            integrationRecord.config?.type
         );
 
         if (!integrationClass) {

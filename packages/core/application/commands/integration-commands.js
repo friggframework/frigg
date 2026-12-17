@@ -195,13 +195,20 @@ function createIntegrationCommands({ integrationClass } = {}) {
          * @param {Object} params
          * @param {string} params.externalId - External ID of the entity
          * @param {string} params.type - Integration type (config.type)
+         * @param {string[]} [params.acceptedTypes] - Other config.type values
+         *   to accept, e.g. getAcceptedIntegrationTypes(MyIntegration)
          * @returns {Promise<Object>} Integration context, entity, and record
          */
-        async findIntegrationContextByExternalEntityId({ externalId, type }) {
+        async findIntegrationContextByExternalEntityId({
+            externalId,
+            type,
+            acceptedTypes,
+        }) {
             try {
                 const result = await findByExternalEntityIdUseCase.execute({
                     externalId,
                     type,
+                    acceptedTypes,
                 });
                 return result;
             } catch (error) {

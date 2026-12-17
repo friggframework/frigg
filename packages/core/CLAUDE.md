@@ -210,6 +210,16 @@ packages/core/
 - `load-integration-context.js` - Full integration context loading
 - `add-entities-to-integration.js` / `remove-entities-from-integration.js` - Attach or detach entities on an existing integration
 
+**Integration type** (`integrations/utils/integration-type.js`): a row's
+`config.type` resolves to its class by `Definition.name`, or else by the type
+`GET /api/integrations` advertises for the class (its first module's name,
+`Options#get`). A client that echoes the advertised type therefore works even
+when that differs from `Definition.name`; the row keeps the value it was sent.
+An exact `Definition.name` match always wins. Use `findIntegrationClassForType`
+instead of comparing `Definition.name` to `config.type`, and pass
+`acceptedTypes: getAcceptedIntegrationTypes(MyIntegration)` to
+`findIntegrationContextByExternalEntityId` to find rows stored under either type.
+
 **Repositories**:
 - `integration-repository-factory.js` - Creates database-specific repositories
 - `integration-repository-mongo.js` - MongoDB implementation

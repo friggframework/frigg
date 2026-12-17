@@ -838,3 +838,91 @@ describe('CreateIntegration Use-Case', () => {
         });
     });
 });
+
+describe('CreateIntegration with the advertised option type', () => {
+    const {
+        AdvertisedTypeIntegration,
+    } = require('../doubles/advertised-type-integration');
+    let integrationRepository;
+    let createIntegration;
+
+    beforeEach(() => {
+        integrationRepository = new TestIntegrationRepository();
+        createIntegration = new CreateIntegration({
+            integrationRepository,
+            integrationClasses: [DummyIntegration, AdvertisedTypeIntegration],
+            moduleFactory: new TestModuleFactory(),
+        });
+    });
+
+    it('creates the integration when the client sends the type GET /api/integrations advertised', async () => {
+        const dto = await createIntegration.execute(['entity-1'], 'user-1', {
+            type: 'advertised-type',
+        });
+
+        expect(dto.status).toBe('IN_CREATION');
+        // The row keeps the value the client sent, so the client finds it again.
+        const record = await integrationRepository.findIntegrationById(dto.id);
+        expect(record.config.type).toBe('advertised-type');
+    });
+
+    it('still creates the integration by Definition.name', async () => {
+        const dto = await createIntegration.execute(['entity-1'], 'user-1', {
+            type: 'canonical',
+        });
+
+        expect(dto.status).toBe('IN_CREATION');
+    });
+
+    it('reuses a row stored under the other accepted type of the same class', async () => {
+        const first = await createIntegration.execute(['entity-1'], 'user-1', {
+            type: 'canonical',
+        });
+        const second = await createIntegration.execute(['entity-1'], 'user-1', {
+            type: 'advertised-type',
+        });
+
+        expect(second.id).toBe(first.id);
+        expect(
+            await integrationRepository.findIntegrationsByUserId('user-1')
+        ).toHaveLength(1);
+    });
+
+    it("does not reuse a row named for a class whose name equals this class's advertised type", async () => {
+        // DummyIntegration is named 'dummy'. ShadowIntegration advertises 'dummy'
+        // (its first module) but is named 'shadow'. A 'dummy' row belongs to
+        // DummyIntegration, so a 'shadow' create must not reuse it.
+        class ShadowIntegration extends DummyIntegration {
+            static Definition = {
+                ...DummyIntegration.Definition,
+                name: 'shadow',
+            };
+        }
+        const create = new CreateIntegration({
+            integrationRepository,
+            integrationClasses: [DummyIntegration, ShadowIntegration],
+            moduleFactory: new TestModuleFactory(),
+        });
+        const dummy = await create.execute(['entity-1'], 'user-2', {
+            type: 'dummy',
+        });
+        const shadow = await create.execute(['entity-1'], 'user-2', {
+            type: 'shadow',
+        });
+
+        expect(shadow.id).not.toBe(dummy.id);
+    });
+
+    it('does not reuse a row of another class with the same entities', async () => {
+        const dummy = await createIntegration.execute(['entity-1'], 'user-1', {
+            type: 'dummy',
+        });
+        const advertised = await createIntegration.execute(
+            ['entity-1'],
+            'user-1',
+            { type: 'advertised-type' }
+        );
+
+        expect(advertised.id).not.toBe(dummy.id);
+    });
+});

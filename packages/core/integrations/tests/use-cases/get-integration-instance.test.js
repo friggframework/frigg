@@ -199,3 +199,28 @@ describe('GetIntegrationInstance Use-Case', () => {
         });
     });
 }); 
+
+describe('GetIntegrationInstance with the advertised option type', () => {
+    const {
+        AdvertisedTypeIntegration,
+    } = require('../doubles/advertised-type-integration');
+
+    it('loads a row stored under the advertised type with its class', async () => {
+        const integrationRepository = new TestIntegrationRepository();
+        const useCase = new GetIntegrationInstance({
+            integrationRepository,
+            integrationClasses: [DummyIntegration, AdvertisedTypeIntegration],
+            moduleFactory: new TestModuleFactory(),
+        });
+        const record = await integrationRepository.createIntegration(
+            ['entity-1'],
+            'user-1',
+            { type: 'advertised-type' }
+        );
+
+        const instance = await useCase.execute(record.id, 'user-1');
+
+        expect(instance).toBeInstanceOf(AdvertisedTypeIntegration);
+        expect(instance.getConfig().type).toBe('advertised-type');
+    });
+});
