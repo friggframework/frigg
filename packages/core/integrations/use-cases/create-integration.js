@@ -95,13 +95,20 @@ class CreateIntegration {
         // The caller may be reconnecting with changed settings. Persist the
         // requested config onto the reused row as a shallow patch, so new
         // values take effect while keys added during the original create
-        // (webhook ids, secrets) survive. `type` is re-written to the same
-        // value it dedupe-matched on, which is a harmless no-op.
+        // (webhook ids, secrets) survive. `type` keeps the stored value: the
+        // dedupe may have matched the other accepted type of the same class
+        // (Definition.name vs the advertised option type), and rewriting it
+        // would hide the row from clients and queries that use the old value.
         if (config && Object.keys(config).length > 0) {
+            const storedType = integrationRecord.config?.type;
+            const patch =
+                storedType === undefined
+                    ? config
+                    : { ...config, type: storedType };
             integrationRecord =
                 await this.integrationRepository.patchIntegrationConfig(
                     integrationRecord.id,
-                    config
+                    patch
                 );
         }
 

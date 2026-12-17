@@ -217,8 +217,10 @@ packages/core/
 when that differs from `Definition.name`; the row keeps the value it was sent.
 An exact `Definition.name` match always wins. Use `findIntegrationClassForType`
 instead of comparing `Definition.name` to `config.type`, and pass
-`acceptedTypes: getAcceptedIntegrationTypes(MyIntegration)` to
-`findIntegrationContextByExternalEntityId` to find rows stored under either type.
+`acceptedTypes: getAcceptedIntegrationTypes(MyIntegration, appIntegrationClasses)`
+to `findIntegrationContextByExternalEntityId` to find rows stored under either
+type. A reconnect that dedupes onto an existing row keeps that row's stored
+`config.type`.
 
 **Repositories**:
 - `integration-repository-factory.js` - Creates database-specific repositories

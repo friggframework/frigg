@@ -886,6 +886,11 @@ describe('CreateIntegration with the advertised option type', () => {
         expect(
             await integrationRepository.findIntegrationsByUserId('user-1')
         ).toHaveLength(1);
+        // The reconnect must not rewrite the stored type.
+        const record = await integrationRepository.findIntegrationById(
+            first.id
+        );
+        expect(record.config.type).toBe('canonical');
     });
 
     it("does not reuse a row named for a class whose name equals this class's advertised type", async () => {

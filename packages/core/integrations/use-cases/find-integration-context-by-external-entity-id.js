@@ -50,8 +50,10 @@ class FindIntegrationContextByExternalEntityIdUseCase {
             );
 
         // acceptedTypes lists every config.type of one integration class
-        // (Definition.name and its advertised option type). Without it, only
-        // an exact match on type counts.
+        // (Definition.name and its advertised option type). Build it with
+        // getAcceptedIntegrationTypes(MyIntegration, appIntegrationClasses) so
+        // a type owned by another class is left out. Without it, only an exact
+        // match on type counts.
         const types = new Set([type, ...(acceptedTypes ?? [])]);
         const integrationRecord = integrations?.find((i) =>
             types.has(i.config?.type)

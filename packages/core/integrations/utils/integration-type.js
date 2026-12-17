@@ -43,15 +43,26 @@ function getAdvertisedIntegrationType(IntegrationClass) {
  * Every `config.type` value that resolves to this class: `Definition.name`
  * first, then the advertised type when it differs.
  *
+ * Pass the app's integration classes to leave out an advertised type that is
+ * another class's `Definition.name` (that value resolves to the other class).
+ * Without them, the advertised type is listed as is.
+ *
  * @param {Function} IntegrationClass
+ * @param {Function[]} [integrationClasses]
  * @returns {string[]}
  */
-function getAcceptedIntegrationTypes(IntegrationClass) {
+function getAcceptedIntegrationTypes(IntegrationClass, integrationClasses) {
     const types = [];
     const name = IntegrationClass?.Definition?.name;
     if (typeof name === 'string' && name.length > 0) types.push(name);
     const advertised = getAdvertisedIntegrationType(IntegrationClass);
-    if (advertised && !types.includes(advertised)) types.push(advertised);
+    if (advertised && !types.includes(advertised)) {
+        const ownedByAnotherClass =
+            Array.isArray(integrationClasses) &&
+            findIntegrationClassForType(integrationClasses, advertised) !==
+                IntegrationClass;
+        if (!ownedByAnotherClass) types.push(advertised);
+    }
     return types;
 }
 

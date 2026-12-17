@@ -63,6 +63,19 @@ describe('integration type matching', () => {
             ]);
         });
 
+        it("leaves out an advertised type that is another class's name, when given the classes", () => {
+            const shadow = integrationClass('hubspot-sync', ['hubspot']);
+            expect(
+                getAcceptedIntegrationTypes(shadow, [sameNames, shadow])
+            ).toEqual(['hubspot-sync']);
+            expect(
+                getAcceptedIntegrationTypes(differentNames, [
+                    sameNames,
+                    differentNames,
+                ])
+            ).toEqual(['metaleadads', 'meta-leads']);
+        });
+
         it('lists one type when both names are the same', () => {
             expect(getAcceptedIntegrationTypes(sameNames)).toEqual(['hubspot']);
         });
