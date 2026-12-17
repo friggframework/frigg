@@ -330,4 +330,31 @@ describe('ProcessAuthorizationCallback — re-auth status restoration', () => {
 
         expect(moduleRepository.updateEntity).not.toHaveBeenCalled();
     });
+    describe('which existing entity bootstraps the module', () => {
+        const { Module } = require('../../module');
+        const accounts = [
+            { id: 'entity-a', userId: 'user-1', moduleName: 'testmodule', externalId: 'ext-a', credential: { id: 'cred-a' } },
+            { id: 'entity-b', userId: 'user-1', moduleName: 'testmodule', externalId: 'ext-b', credential: { id: 'cred-b' } },
+        ];
+        const bootstrapped = () => Module.mock.calls[Module.mock.calls.length - 1][0].entity;
+
+        beforeEach(() => {
+            moduleRepository.findEntitiesByUserIdAndModuleName.mockResolvedValue(accounts);
+        });
+
+        it('uses the first entity when no credential is named (v1 behaviour)', async () => {
+            await useCase.execute('user-1', 'testmodule', { apiKey: 'k' });
+            expect(bootstrapped()).toBe(accounts[0]);
+        });
+
+        it('uses the entity of the credential being re-authorized', async () => {
+            await useCase.execute('user-1', 'testmodule', { apiKey: 'k' }, { credentialId: 'cred-b' });
+            expect(bootstrapped()).toBe(accounts[1]);
+        });
+
+        it('bootstraps from no entity rather than another account when none uses the credential', async () => {
+            await useCase.execute('user-1', 'testmodule', { apiKey: 'k' }, { credentialId: 'cred-z' });
+            expect(bootstrapped()).toBeNull();
+        });
+    });
 });
