@@ -77,11 +77,11 @@ class FriggServerlessPlugin {
     const { provider = {}, functions = {} } = this.serverless.service;
     const environments = [
       provider.environment,
-      ...Object.values(functions).map((fn) => fn && fn.environment),
+      ...Object.values(functions).map((fn) => fn?.environment),
     ];
     return environments.some((environment) =>
       Object.values(environment || {}).some(
-        (value) => value && value.Ref === queueKey
+        (value) => value?.Ref === queueKey
       )
     );
   }

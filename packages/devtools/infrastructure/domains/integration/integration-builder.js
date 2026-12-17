@@ -379,7 +379,7 @@ class IntegrationBuilder extends InfrastructureBuilder {
         // keys this helper derives.
         const names = getIntegrationResourceNames(integrationName);
         const defineFunction = (key, definition) => {
-            if (Object.prototype.hasOwnProperty.call(result.functions, key)) {
+            if (Object.hasOwn(result.functions, key)) {
                 throw new Error(
                     `Integration "${integrationName}" function conflict: "${key}" is already defined. ` +
                         `Rename one of the integrations.`

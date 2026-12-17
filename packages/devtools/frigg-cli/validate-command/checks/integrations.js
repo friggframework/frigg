@@ -97,6 +97,32 @@ function checkModuleDefinition(definition, pointer) {
     return issues;
 }
 
+function checkIntegrationName(Definition, label, pointer) {
+    if (typeof Definition.name !== 'string' || !Definition.name) {
+        return [
+            issue(
+                'error',
+                'integration-name-missing',
+                `${pointer}/Definition/name`,
+                `${label}.Definition has no name.`,
+                "Set Definition.name; it names the integration's routes, queue and Lambda functions."
+            ),
+        ];
+    }
+    if (!isValidIntegrationName(Definition.name)) {
+        return [
+            issue(
+                'error',
+                'integration-name-invalid',
+                `${pointer}/Definition/name`,
+                `${label}.Definition.name "${Definition.name}" is not a valid name.`,
+                'Use letters and digits, with single "-" or "_" between parts, starting with a letter (for example "meta-leads"): Frigg derives AWS resource names from it.'
+            ),
+        ];
+    }
+    return [];
+}
+
 function checkIntegration(integration, index) {
     const pointer = `/integrations/${index}`;
     const issues = [];
@@ -131,27 +157,7 @@ function checkIntegration(integration, index) {
         return issues;
     }
 
-    if (typeof Definition.name !== 'string' || !Definition.name) {
-        issues.push(
-            issue(
-                'error',
-                'integration-name-missing',
-                `${pointer}/Definition/name`,
-                `${label}.Definition has no name.`,
-                "Set Definition.name; it names the integration's routes, queue and Lambda functions."
-            )
-        );
-    } else if (!isValidIntegrationName(Definition.name)) {
-        issues.push(
-            issue(
-                'error',
-                'integration-name-invalid',
-                `${pointer}/Definition/name`,
-                `${label}.Definition.name "${Definition.name}" is not a valid name.`,
-                'Use letters and digits, with single "-" or "_" between parts, starting with a letter (for example "meta-leads"): Frigg derives AWS resource names from it.'
-            )
-        );
-    }
+    issues.push(...checkIntegrationName(Definition, label, pointer));
 
     if (
         Definition.version === undefined ||

@@ -59,7 +59,7 @@ function toPascalIdentifier(name) {
 }
 
 function toEnvKeySegment(name) {
-    return String(name).toUpperCase().replace(/-/g, '_');
+    return String(name).toUpperCase().replaceAll('-', '_');
 }
 
 /** `{BindingKey}` part of an extension function key: letters and digits only. */
