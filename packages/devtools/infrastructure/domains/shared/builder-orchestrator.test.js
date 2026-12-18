@@ -209,6 +209,28 @@ describe('BuilderOrchestrator', () => {
             await expect(orchestrator.buildAll({})).rejects.toThrow('Build failed');
         });
 
+        it('should throw when two builders define the same function key', async () => {
+            const fnBuilder = (name, deps = []) =>
+                new (class extends InfrastructureBuilder {
+                    getName() { return name; }
+                    shouldExecute() { return true; }
+                    validate() { return new ValidationResult(); }
+                    getDependencies() { return deps; }
+                    async build() {
+                        return { functions: { auth: { handler: name } } };
+                    }
+                })();
+
+            orchestrator = new BuilderOrchestrator([
+                fnBuilder('FnBuilderA'),
+                fnBuilder('FnBuilderB', ['FnBuilderA']),
+            ]);
+
+            await expect(orchestrator.buildAll({})).rejects.toThrow(
+                'Function "auth" is defined by two builders'
+            );
+        });
+
         it('should merge functionEnvironments per function, later builder winning on key conflict', async () => {
             class ScopedEnvBuilderA extends InfrastructureBuilder {
                 getName() { return 'ScopedEnvBuilderA'; }

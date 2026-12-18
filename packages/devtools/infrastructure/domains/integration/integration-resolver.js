@@ -14,6 +14,9 @@
 
 const BaseResourceResolver = require('../shared/base-resolver');
 const { ResourceOwnership } = require('../shared/types/resource-ownership');
+const {
+    getIntegrationResourceNames,
+} = require('@friggframework/core/integrations/utils/integration-resource-names');
 
 class IntegrationResourceResolver extends BaseResourceResolver {
     /**
@@ -113,7 +116,8 @@ class IntegrationResourceResolver extends BaseResourceResolver {
         const userIntent = integration?.ownership?.queue || ResourceOwnership.AUTO;
 
         // Queue logical ID follows pattern: ${IntegrationName}Queue (e.g., SlackQueue)
-        const queueLogicalId = `${this.capitalizeFirst(integrationName)}Queue`;
+        const queueLogicalId =
+            getIntegrationResourceNames(integrationName).queueLogicalId;
         const inStack = this.isInStack(queueLogicalId, discovery);
 
         // STACK: User wants this in the CloudFormation stack
@@ -157,14 +161,6 @@ class IntegrationResourceResolver extends BaseResourceResolver {
         );
     }
 
-    /**
-     * Capitalize first letter of string (e.g., 'slack' -> 'Slack')
-     * @param {string} str - String to capitalize
-     * @returns {string} Capitalized string
-     */
-    capitalizeFirst(str) {
-        return str.charAt(0).toUpperCase() + str.slice(1);
-    }
 }
 
 module.exports = IntegrationResourceResolver;

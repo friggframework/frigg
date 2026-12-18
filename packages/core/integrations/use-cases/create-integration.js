@@ -38,6 +38,14 @@ class CreateIntegration {
             `[Frigg] Creating ${config?.type} integration for user ${userId} with entities [${entities}]`
         );
 
+        // Resolve the class before any write: an unknown type must not leave
+        // a row that no later get, list or delete can load.
+        if (!this._findIntegrationClass(config?.type)) {
+            throw new Error(
+                `No integration class found for type: ${config?.type}`
+            );
+        }
+
         const existing = await this._findDuplicate(
             userId,
             config?.type,
@@ -211,16 +219,20 @@ class CreateIntegration {
         })[0];
     }
 
+    _findIntegrationClass(type) {
+        return this.integrationClasses.find(
+            (integrationClass) => integrationClass.Definition.name === type
+        );
+    }
+
     async _buildInstance(integrationRecord) {
-        const integrationClass = this.integrationClasses.find(
-            (integrationClass) =>
-                integrationClass.Definition.name ===
-                integrationRecord.config.type
+        const integrationClass = this._findIntegrationClass(
+            integrationRecord.config?.type
         );
 
         if (!integrationClass) {
             throw new Error(
-                `No integration class found for type: ${integrationRecord.config.type}`
+                `No integration class found for type: ${integrationRecord.config?.type}`
             );
         }
 

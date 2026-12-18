@@ -5,7 +5,10 @@
  * (IntegrationBase, Module.validateDefinition, the integration builder).
  */
 
-const NAME_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
+const {
+    isValidIntegrationName,
+    findIntegrationNameProblems,
+} = require('@friggframework/core/integrations/utils/integration-resource-names');
 
 function issue(severity, code, pointer, message, hint) {
     return { severity, code, pointer, message, hint };
@@ -94,6 +97,32 @@ function checkModuleDefinition(definition, pointer) {
     return issues;
 }
 
+function checkIntegrationName(Definition, label, pointer) {
+    if (typeof Definition.name !== 'string' || !Definition.name) {
+        return [
+            issue(
+                'error',
+                'integration-name-missing',
+                `${pointer}/Definition/name`,
+                `${label}.Definition has no name.`,
+                "Set Definition.name; it names the integration's routes, queue and Lambda functions."
+            ),
+        ];
+    }
+    if (!isValidIntegrationName(Definition.name)) {
+        return [
+            issue(
+                'error',
+                'integration-name-invalid',
+                `${pointer}/Definition/name`,
+                `${label}.Definition.name "${Definition.name}" is not a valid name.`,
+                'Use letters and digits, with single "-" or "_" between parts, starting with a letter (for example "meta-leads"): Frigg derives AWS resource names from it.'
+            ),
+        ];
+    }
+    return [];
+}
+
 function checkIntegration(integration, index) {
     const pointer = `/integrations/${index}`;
     const issues = [];
@@ -128,27 +157,7 @@ function checkIntegration(integration, index) {
         return issues;
     }
 
-    if (typeof Definition.name !== 'string' || !Definition.name) {
-        issues.push(
-            issue(
-                'error',
-                'integration-name-missing',
-                `${pointer}/Definition/name`,
-                `${label}.Definition has no name.`,
-                "Set Definition.name; it names the integration's routes, queue and Lambda functions."
-            )
-        );
-    } else if (!NAME_PATTERN.test(Definition.name)) {
-        issues.push(
-            issue(
-                'error',
-                'integration-name-invalid',
-                `${pointer}/Definition/name`,
-                `${label}.Definition.name "${Definition.name}" is not a valid name.`,
-                'Use letters, digits, "-" and "_", starting with a letter: it becomes part of AWS resource names.'
-            )
-        );
-    }
+    issues.push(...checkIntegrationName(Definition, label, pointer));
 
     if (
         Definition.version === undefined ||
@@ -257,6 +266,44 @@ function checkIntegrations(definition) {
             }
         }
     });
+    // Names that derive the same queue, env key or function key (or that
+    // make a Lambda handler too long). Invalid names are reported above.
+    const definitions = integrations
+        .map((integration, index) => ({
+            index,
+            definition:
+                typeof integration === 'function'
+                    ? integration.Definition
+                    : undefined,
+        }))
+        .filter(
+            ({ definition }) =>
+                definition && isValidIntegrationName(definition.name)
+        );
+    const indexByName = new Map();
+    for (const { index, definition } of definitions) {
+        if (!indexByName.has(definition.name)) {
+            indexByName.set(definition.name, index);
+        }
+    }
+    for (const problem of findIntegrationNameProblems(
+        definitions.map(({ definition }) => definition)
+    )) {
+        issues.push(
+            issue(
+                'error',
+                problem.code,
+                `/integrations/${indexByName.get(
+                    problem.name
+                )}/Definition/name`,
+                problem.message,
+                problem.code === 'integration-name-too-long'
+                    ? 'Use a shorter Definition.name.'
+                    : 'Rename one of the integrations: Frigg derives each queue, env key and Lambda function from Definition.name.'
+            )
+        );
+    }
+
     if (integrations.length === 0) {
         issues.push(
             issue(

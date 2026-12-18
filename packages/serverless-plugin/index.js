@@ -59,11 +59,31 @@ class FriggServerlessPlugin {
     const createdQueues = await queueService.createQueues(queues);
 
     createdQueues.forEach(({ key, url }) => {
-      const envKey = mapper.getEnvironmentKey(key, environmentMap);
-      this.serverless.extendConfiguration(['provider', 'environment', envKey], url);
-      console.log(`Set ${envKey} to ${url}`);
+      // A queue that some env var already Refs (every queue devtools
+      // generates) gets its URL through that var, under the key core reads
+      // (META_LEADS_QUEUE_URL for MetaLeadsQueue). The mapper's guess from the
+      // logical id (METALEADS_QUEUE_URL) is only for queues with no Ref: it
+      // could otherwise overwrite another integration's real key.
+      if (!this.hasQueueRef(key)) {
+        const envKey = mapper.getEnvironmentKey(key, environmentMap);
+        this.serverless.extendConfiguration(['provider', 'environment', envKey], url);
+        console.log(`Set ${envKey} to ${url}`);
+      }
       this.resolveQueueRefs(key, url);
     });
+  }
+
+  hasQueueRef(queueKey) {
+    const { provider = {}, functions = {} } = this.serverless.service;
+    const environments = [
+      provider.environment,
+      ...Object.values(functions).map((fn) => fn?.environment),
+    ];
+    return environments.some((environment) =>
+      Object.values(environment || {}).some(
+        (value) => value?.Ref === queueKey
+      )
+    );
   }
 
   // Deployed AWS resolves `{ Ref: <Queue> }` to the queue URL; offline it stays an

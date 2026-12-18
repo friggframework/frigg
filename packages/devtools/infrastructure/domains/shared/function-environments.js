@@ -7,6 +7,10 @@
  * function definitions after every function (base + builder) exists.
  */
 
+const {
+    getIntegrationFunctions,
+} = require('@friggframework/core/integrations/utils/integration-resource-names');
+
 /**
  * Whether builders should scope framework env vars per function. Skipped in
  * local mode: the serverless-plugin injects LocalStack queue URLs at
@@ -46,31 +50,14 @@ function applyFunctionEnvironments(functions, functionEnvironments = {}) {
 
 /**
  * Function names the integration builder creates for one integration.
- * Wire contract: must stay in sync with
- * IntegrationBuilder.createFunctionDefinitions — a drift here surfaces as a
- * hard unknown-function error at compose time, not a silent var drop.
+ * Derived by the same core helper that IntegrationBuilder and core's
+ * routers use, so the three cannot drift.
  *
  * @param {Object} integration - entry from appDefinition.integrations
  * @returns {string[]}
  */
 function getIntegrationFunctionNames(integration) {
-    const name = integration.Definition.name;
-    const names = [name, `${name}QueueWorker`];
-
-    const webhooks = integration.Definition.webhooks;
-    if (webhooks === true || webhooks?.enabled === true) {
-        names.splice(1, 0, `${name}Webhook`);
-    }
-
-    for (const [bindingKey, binding] of Object.entries(
-        integration.Definition.extensions || {}
-    )) {
-        const routes = binding?.extension?.routes || [];
-        if (routes.length === 0) continue;
-        names.push(`${name}__${String(bindingKey).replace(/[^A-Za-z0-9]/g, '')}`);
-    }
-
-    return names;
+    return getIntegrationFunctions(integration.Definition).map((fn) => fn.key);
 }
 
 /**

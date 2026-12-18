@@ -6,19 +6,22 @@ const express = require('express');
 const { Router } = express;
 const { loadRouterFromObject } = require('../backend-utils');
 const { getExtensionRoutes } = require('../../integrations/extension');
+const {
+    getIntegrationResourceNames,
+} = require('../../integrations/utils/integration-resource-names');
 
 const handlers = {};
 const { integrations: integrationClasses } = loadAppDefinition();
 
 const routeKey = (method, path) => `${(method || 'ANY').toUpperCase()} ${path}`;
 
-// Serverless function keys must be alphanumeric; binding keys are developer-chosen.
-const sanitizeBindingKey = (name) => String(name).replace(/[^A-Za-z0-9]/g, '');
-
 //todo: this should be in a use case class
 for (const IntegrationClass of integrationClasses) {
     const router = Router();
-    const basePath = `/api/${IntegrationClass.Definition.name}-integration`;
+    // Wire contract: devtools derives the function keys, handler paths and
+    // HTTP paths from the same helper.
+    const names = getIntegrationResourceNames(IntegrationClass.Definition.name);
+    const basePath = names.basePath;
     // Track (method, path) tuples to fail fast on conflicts between Definition.routes,
     // extension routes, or two extensions claiming the same path.
     const claimedRoutes = new Map();
@@ -83,7 +86,7 @@ for (const IntegrationClass of integrationClasses) {
     }
     console.log('│');
 
-    handlers[`${IntegrationClass.Definition.name}`] = {
+    handlers[names.routerFunctionKey] = {
         handler: createAppHandler(
             `HTTP Event: ${IntegrationClass.Definition.name}`,
             router
@@ -91,11 +94,7 @@ for (const IntegrationClass of integrationClasses) {
     };
 
     for (const [bindingName, group] of bindingGroups) {
-        // Wire contract: integration-builder.js (devtools) derives the identical
-        // function key for the serverless config. Keep both in sync.
-        const fnKey = `${IntegrationClass.Definition.name}__${sanitizeBindingKey(
-            bindingName
-        )}`;
+        const fnKey = names.extensionFunctionKey(bindingName);
         // Distinct binding keys can sanitize to the same fnKey — fail loud rather than overwrite.
         if (Object.prototype.hasOwnProperty.call(handlers, fnKey)) {
             throw new Error(

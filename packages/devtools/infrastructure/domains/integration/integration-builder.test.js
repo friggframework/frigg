@@ -4,6 +4,14 @@
  * Tests integration-specific Lambda functions and SQS queues
  */
 
+// The env-key contract test builds a core IntegrationBase, whose constructor
+// reads the database type.
+jest.mock('@friggframework/core/database/config', () => ({
+    DB_TYPE: 'mongodb',
+    getDatabaseType: jest.fn(() => 'mongodb'),
+    PRISMA_LOG_LEVEL: 'error,warn',
+}));
+
 const {
     INTEGRATION_QUEUE_MAX_RECEIVE_COUNT,
     QUEUE_MAX_RECEIVE_COUNT_ENV,
@@ -13,6 +21,7 @@ const { ValidationResult } = require('../shared/base-builder');
 const { itBundlesOnlyTheTargetPrismaEngine } = require('../../__tests__/helpers/bundled-prisma-engine-excludes');
 const { BuilderOrchestrator } = require('../shared/builder-orchestrator');
 const { SchedulerBuilder } = require('../scheduler/scheduler-builder');
+const { IntegrationBase } = require('@friggframework/core/integrations/integration-base');
 
 describe('IntegrationBuilder', () => {
     let integrationBuilder;
@@ -88,6 +97,59 @@ describe('IntegrationBuilder', () => {
 
             expect(result.valid).toBe(false);
             expect(result.errors).toContain('integrations must be an array');
+        });
+
+        it('should error on a name that breaks the name rule', () => {
+            const result = integrationBuilder.validate({
+                integrations: [{ Definition: { name: 'meta-' } }],
+            });
+
+            expect(result.valid).toBe(false);
+            expect(result.errors).toEqual([
+                expect.stringContaining('Integration name "meta-" is not valid'),
+            ]);
+        });
+
+        it('should error on two names that derive the same queue logical id', () => {
+            const result = integrationBuilder.validate({
+                integrations: [
+                    { Definition: { name: 'meta-leads' } },
+                    { Definition: { name: 'metaLeads' } },
+                ],
+            });
+
+            expect(result.valid).toBe(false);
+            expect(result.errors).toEqual([
+                expect.stringContaining('"MetaLeadsQueue"'),
+            ]);
+        });
+
+        it('should error on a name that takes a Frigg queue id', () => {
+            const result = integrationBuilder.validate({
+                integrations: [{ Definition: { name: 'report' } }],
+            });
+
+            expect(result.valid).toBe(false);
+            expect(result.errors.join('\n')).toContain('ReportQueue');
+        });
+
+        it('should error on a name that takes a Frigg function key (auth router)', () => {
+            const result = integrationBuilder.validate({
+                integrations: [{ Definition: { name: 'auth' } }],
+            });
+
+            expect(result.valid).toBe(false);
+            expect(result.errors.join('\n')).toContain(
+                'function key "auth", which a Frigg function already uses'
+            );
+        });
+
+        it('should pass a hyphenated name', () => {
+            const result = integrationBuilder.validate({
+                integrations: [{ Definition: { name: 'meta-leads' } }],
+            });
+
+            expect(result.valid).toBe(true);
         });
 
         it('should error when integration is missing Definition', () => {
@@ -568,6 +630,155 @@ describe('IntegrationBuilder', () => {
             expect(result.functions['my-integration']).toBeDefined();
             expect(result.functions['my-integrationQueueWorker']).toBeDefined();
         });
+
+        describe('hyphenated integration name (meta-leads)', () => {
+            const appDefinition = {
+                integrations: [
+                    { Definition: { name: 'meta-leads', webhooks: true } },
+                ],
+            };
+
+            it('creates the queue under a valid logical id and every reference uses it', async () => {
+                const result = await integrationBuilder.build(appDefinition, {});
+
+                expect(Object.keys(result.resources)).toContain('MetaLeadsQueue');
+                for (const id of Object.keys(result.resources)) {
+                    expect(id).toMatch(/^[A-Za-z0-9]+$/);
+                }
+                expect(result.custom.MetaLeadsQueue).toBe(
+                    '${self:service}--${self:provider.stage}-MetaLeadsQueue'
+                );
+                expect(
+                    result.resources.MetaLeadsQueue.Properties.QueueName
+                ).toBe('${self:custom.MetaLeadsQueue}');
+                expect(
+                    result.functions['meta-leadsQueueWorker'].events[0].sqs.arn
+                ).toEqual({ 'Fn::GetAtt': ['MetaLeadsQueue', 'Arn'] });
+                expect(result.environment.META_LEADS_QUEUE_URL).toEqual({
+                    Ref: 'MetaLeadsQueue',
+                });
+                for (const key of Object.keys(result.environment)) {
+                    expect(key).toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/);
+                }
+            });
+
+            it('keeps the name as written in function keys, handlers and paths', async () => {
+                const result = await integrationBuilder.build(appDefinition, {});
+
+                expect(result.functions['meta-leads'].handler).toBe(
+                    'node_modules/@friggframework/core/handlers/routers/integration-defined-routers.handlers.meta-leads.handler'
+                );
+                expect(
+                    result.functions['meta-leads'].events[0].httpApi.path
+                ).toBe('/api/meta-leads-integration/{proxy+}');
+                expect(
+                    result.functions['meta-leadsWebhook'].events.map(
+                        (e) => e.httpApi.path
+                    )
+                ).toEqual([
+                    '/api/meta-leads-integration/webhooks',
+                    '/api/meta-leads-integration/webhooks/{integrationId}',
+                ]);
+                expect(result.functions['meta-leadsQueueWorker'].handler).toBe(
+                    'node_modules/@friggframework/core/handlers/workers/integration-defined-workers.handlers.meta-leads.queueWorker'
+                );
+            });
+
+            it('writes the queue URL under the env key that core reads', async () => {
+                const result = await integrationBuilder.build(appDefinition, {});
+
+                class MetaLeads extends IntegrationBase {
+                    static Definition = { name: 'meta-leads', modules: {} };
+                }
+                const integration = new MetaLeads();
+                const sent = [];
+                const { QueuerUtil } = require('@friggframework/core/queues');
+                const sendSpy = jest
+                    .spyOn(QueuerUtil, 'send')
+                    .mockImplementation(async (message, queueUrl) => {
+                        sent.push(queueUrl);
+                    });
+                const envKeys = Object.keys(result.environment).filter((k) =>
+                    k.endsWith('_QUEUE_URL')
+                );
+                const saved = {};
+                for (const key of envKeys) {
+                    saved[key] = process.env[key];
+                    process.env[key] = `url-for-${key}`;
+                }
+                try {
+                    await integration.queueWebhook({ any: 'payload' });
+                } finally {
+                    sendSpy.mockRestore();
+                    for (const key of envKeys) {
+                        if (saved[key] === undefined) delete process.env[key];
+                        else process.env[key] = saved[key];
+                    }
+                }
+
+                expect(sent).toEqual(['url-for-META_LEADS_QUEUE_URL']);
+            });
+
+            it('still finds a mixed-case name under the lower-cased flat key', () => {
+                const discovery =
+                    integrationBuilder.convertFlatDiscoveryToStructured(
+                        {
+                            fromCloudFormationStack: true,
+                            stackName: 'app-dev',
+                            existingLogicalIds: ['ZohoCRMQueue'],
+                            zohocrmQueueUrl: 'https://sqs/zoho',
+                        },
+                        { integrations: [{ Definition: { name: 'zohoCRM' } }] }
+                    );
+
+                expect(discovery.stackManaged).toEqual([
+                    expect.objectContaining({
+                        logicalId: 'ZohoCRMQueue',
+                        physicalId: 'https://sqs/zoho',
+                    }),
+                ]);
+            });
+
+            it('finds the stack-managed queue of a hyphenated name in flat discovery', () => {
+                const discovery =
+                    integrationBuilder.convertFlatDiscoveryToStructured(
+                        {
+                            fromCloudFormationStack: true,
+                            stackName: 'app-dev',
+                            existingLogicalIds: ['MetaLeadsQueue'],
+                            'meta-leadsQueueUrl': 'https://sqs/meta-leads',
+                        },
+                        appDefinition
+                    );
+
+                expect(discovery.stackManaged).toEqual([
+                    expect.objectContaining({
+                        logicalId: 'MetaLeadsQueue',
+                        physicalId: 'https://sqs/meta-leads',
+                    }),
+                ]);
+            });
+        });
+
+        // Deployed stacks keep these ids: a change replaces a live queue.
+        it.each([
+            ['hubspot', 'HubspotQueue', 'HUBSPOT_QUEUE_URL'],
+            ['myIntegration', 'MyIntegrationQueue', 'MYINTEGRATION_QUEUE_URL'],
+            ['zohoCRM', 'ZohoCRMQueue', 'ZOHOCRM_QUEUE_URL'],
+        ])(
+            'keeps the deployed queue id and env key of %s',
+            async (name, queueLogicalId, envKey) => {
+                const result = await integrationBuilder.build(
+                    { integrations: [{ Definition: { name } }] },
+                    {}
+                );
+
+                expect(result.resources[queueLogicalId]).toBeDefined();
+                expect(result.environment[envKey]).toEqual({
+                    Ref: queueLogicalId,
+                });
+            }
+        );
 
         // ============================================================
         // Theory-proving tests: demonstrate current dangerous config

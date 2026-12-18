@@ -197,6 +197,42 @@ describe('FriggServerlessPlugin', () => {
     });
   });
 
+  describe('setupOfflineQueues with a hyphenated integration name', () => {
+    it('sets the env key that core reads (META_LEADS_QUEUE_URL) from the queue Ref', async () => {
+      plugin = new FriggServerlessPlugin(mockServerless, mockOptions);
+      const url = 'http://localhost:4566/meta-leads';
+      // What the devtools integration builder emits for `meta-leads`.
+      mockServerless.service.custom = {
+        MetaLeadsQueue: 'app--local-MetaLeadsQueue',
+      };
+      mockServerless.service.provider.environment = {
+        META_LEADS_QUEUE_URL: { Ref: 'MetaLeadsQueue' },
+      };
+      mockServerless.service.functions = {};
+      const RealMapper = jest.requireActual(
+        './lib/queue-environment-mapper'
+      ).QueueEnvironmentMapper;
+      QueueEnvironmentMapper.mockImplementation(() => new RealMapper());
+      LocalStackQueueService.mockImplementation(() => ({
+        createQueues: jest
+          .fn()
+          .mockResolvedValue([{ key: 'MetaLeadsQueue', url }]),
+      }));
+
+      await plugin.setupOfflineQueues();
+
+      expect(mockServerless.extendConfiguration).toHaveBeenCalledWith(
+        ['provider', 'environment', 'META_LEADS_QUEUE_URL'],
+        url
+      );
+      // No guessed key that could clobber a `metaleads` integration's queue.
+      expect(mockServerless.extendConfiguration).not.toHaveBeenCalledWith(
+        ['provider', 'environment', 'METALEADS_QUEUE_URL'],
+        expect.anything()
+      );
+    });
+  });
+
   describe('createLocalStackSQSClient', () => {
     const ENV_KEYS = [
       'AWS_REGION',

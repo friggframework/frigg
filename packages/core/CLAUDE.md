@@ -320,6 +320,16 @@ packages/core/
   (counters, flags, error history). The legacy `update(id, patch)`
   remains available but is clobber-prone under concurrency.
 
+**Integration names** (ADR-051, amended 2026-12-17): `Definition.name` is the
+one canonical integration type (`config.type`); create, get, update and delete
+match it exactly, and create refuses an unknown type before it writes a row.
+A name may contain `-` or `_` between letter/digit parts (`meta-leads`).
+`integrations/utils/integration-resource-names.js` derives every AWS id from
+it (`MetaLeadsQueue`, `META_LEADS_QUEUE_URL`, function keys, handler paths);
+core and devtools both use it, so never build those ids by hand. In an
+integration, read the queue URL with `this.getQueueUrl()` (env key:
+`this.getQueueUrlEnvKey()`).
+
 **Integration developers extend IntegrationBase**:
 
 ```javascript

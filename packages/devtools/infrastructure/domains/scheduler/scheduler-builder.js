@@ -15,6 +15,9 @@
 const { InfrastructureBuilder, ValidationResult } = require('../shared/base-builder');
 const { ResourceOwnership } = require('../shared/types/resource-ownership');
 const {
+    getIntegrationResourceNames,
+} = require('@friggframework/core/integrations/utils/integration-resource-names');
+const {
     isScopedEnvironmentActive,
     getIntegrationFunctionNames,
     getAdminFunctionNames,
@@ -120,11 +123,12 @@ class SchedulerBuilder extends InfrastructureBuilder {
                 ) {
                     queueArns.push(queueArnFromUrl(integration.queue.url));
                 } else if (integrationName) {
-                    const capitalizedName =
-                        integrationName.charAt(0).toUpperCase() +
-                        integrationName.slice(1);
                     queueArns.push({
-                        'Fn::GetAtt': [`${capitalizedName}Queue`, 'Arn'],
+                        'Fn::GetAtt': [
+                            getIntegrationResourceNames(integrationName)
+                                .queueLogicalId,
+                            'Arn',
+                        ],
                     });
                 }
             });

@@ -13,6 +13,56 @@
 const { gatherDiscoveredResources } = require('./resource-discovery');
 const { getAppEnvironmentVars, buildEnvironment } = require('./environment-builder');
 
+/**
+ * Copies functions into target, and throws when a key is already there:
+ * a function must never silently replace another one.
+ *
+ * @param {Object} target - function definitions, changed in place
+ * @param {Object} functions - function definitions to add
+ * @param {(key: string) => string} message - error text for a duplicate key
+ */
+function assignNewFunctions(target, functions, message) {
+    for (const key of Object.keys(functions)) {
+        if (Object.hasOwn(target, key)) {
+            throw new Error(message(key));
+        }
+    }
+    Object.assign(target, functions);
+}
+
+/**
+ * Merges one builder's result into the merged result, in place.
+ * Object.assign ignores an undefined source, so absent parts add nothing.
+ */
+function mergeBuildResult(merged, result) {
+    Object.assign(merged.resources, result.resources);
+    merged.iamStatements.push(...(result.iamStatements ?? []));
+    Object.assign(merged.environment, result.environment);
+    assignNewFunctions(
+        merged.functions,
+        result.functions ?? {},
+        (key) =>
+            `Function "${key}" is defined by two builders; one would replace the other`
+    );
+    // Function-scoped environment maps, applied by the composer once base
+    // and builder functions all exist. Later builders win per key.
+    for (const [fnName, env] of Object.entries(
+        result.functionEnvironments ?? {}
+    )) {
+        merged.functionEnvironments[fnName] = {
+            ...merged.functionEnvironments[fnName],
+            ...env,
+        };
+    }
+    Object.assign(merged.layers, result.layers);
+    merged.plugins.push(...(result.plugins ?? []));
+    Object.assign(merged.custom, result.pluginConfig, result.custom);
+    // VPC config comes from VpcBuilder.
+    if (result.vpcConfig) {
+        merged.vpcConfig = result.vpcConfig;
+    }
+}
+
 class BuilderOrchestrator {
     constructor(builders = []) {
         this.builders = new Map();
@@ -153,62 +203,7 @@ class BuilderOrchestrator {
 
         // Merge results from each builder
         for (const [builderName, result] of Object.entries(buildResults)) {
-            // Merge resources
-            if (result.resources) {
-                Object.assign(merged.resources, result.resources);
-            }
-
-            // Merge IAM statements
-            if (result.iamStatements) {
-                merged.iamStatements.push(...result.iamStatements);
-            }
-
-            // Merge environment variables
-            if (result.environment) {
-                Object.assign(merged.environment, result.environment);
-            }
-
-            // Merge functions
-            if (result.functions) {
-                Object.assign(merged.functions, result.functions);
-            }
-
-            // Merge function-scoped environment maps (applied by the
-            // composer once base + builder functions all exist)
-            if (result.functionEnvironments) {
-                for (const [fnName, env] of Object.entries(
-                    result.functionEnvironments
-                )) {
-                    merged.functionEnvironments[fnName] = {
-                        ...merged.functionEnvironments[fnName],
-                        ...env,
-                    };
-                }
-            }
-
-            // Merge layers
-            if (result.layers) {
-                Object.assign(merged.layers, result.layers);
-            }
-
-            // Merge plugins
-            if (result.plugins) {
-                merged.plugins.push(...result.plugins);
-            }
-
-            // Merge custom configuration
-            if (result.pluginConfig) {
-                Object.assign(merged.custom, result.pluginConfig);
-            }
-            if (result.custom) {
-                Object.assign(merged.custom, result.custom);
-            }
-
-            // Capture VPC config (from VpcBuilder)
-            if (result.vpcConfig) {
-                merged.vpcConfig = result.vpcConfig;
-            }
-
+            mergeBuildResult(merged, result);
             console.log(`  ✓ Merged ${builderName} results`);
         }
 
@@ -222,5 +217,5 @@ class BuilderOrchestrator {
     }
 }
 
-module.exports = { BuilderOrchestrator };
+module.exports = { BuilderOrchestrator, assignNewFunctions };
 

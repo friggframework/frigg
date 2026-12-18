@@ -71,6 +71,14 @@ const {
     LoadIntegrationContextUseCase,
 } = require('./integrations/index');
 const {
+    getIntegrationResourceNames,
+    getIntegrationQueueUrlEnvKey,
+    getIntegrationFunctions,
+    findIntegrationNameProblems,
+    findOverlongHandlers,
+    isValidIntegrationName,
+} = require('./integrations/utils/integration-resource-names');
+const {
     ReportBase,
     IntegrationsReport,
     BUILTIN_REPORTS,
@@ -186,6 +194,12 @@ module.exports = {
     createIntegrationRouter,
     getModulesDefinitionFromIntegrationClasses,
     LoadIntegrationContextUseCase,
+    getIntegrationResourceNames,
+    getIntegrationQueueUrlEnvKey,
+    getIntegrationFunctions,
+    findIntegrationNameProblems,
+    findOverlongHandlers,
+    isValidIntegrationName,
     CreateProcess,
     UpdateProcessState,
     UpdateProcessMetrics,

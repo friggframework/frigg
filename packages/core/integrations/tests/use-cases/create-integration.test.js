@@ -127,6 +127,30 @@ describe('CreateIntegration Use-Case', () => {
                 )
             ).rejects.toThrow('No integration class found for type: dummy');
         });
+
+        it('writes no row when the type has no integration class', async () => {
+            await expect(
+                createIntegration.execute(['entity-1'], 'user-1', {
+                    type: 'unknown-type',
+                })
+            ).rejects.toThrow(
+                'No integration class found for type: unknown-type'
+            );
+
+            expect(
+                await integrationRepository.findIntegrationsByUserId('user-1')
+            ).toEqual([]);
+        });
+
+        it('writes no row when config has no type', async () => {
+            await expect(
+                createIntegration.execute(['entity-1'], 'user-1', {})
+            ).rejects.toThrow('No integration class found for type: undefined');
+
+            expect(
+                await integrationRepository.findIntegrationsByUserId('user-1')
+            ).toEqual([]);
+        });
     });
 
     describe('edge cases', () => {

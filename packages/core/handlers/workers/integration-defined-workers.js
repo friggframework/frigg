@@ -2,6 +2,9 @@ const { createHandler } = require('@friggframework/core');
 const { loadAppDefinition } = require('../app-definition-loader');
 const { createQueueWorker } = require('../backend-utils');
 const { MAX_IN_PROCESS_WAIT_MS } = require('../../core/invocation-deadline');
+const {
+    getIntegrationResourceNames,
+} = require('../../integrations/utils/integration-resource-names');
 // TODO(Phase 2): mount extension-declared workers in addition to the per-integration
 // default queue worker. Today, getExtensionWorkers(IntegrationClass) returns the
 // declared workers but they are not yet bound to dedicated SQS sources. Extension-
@@ -16,7 +19,11 @@ const { integrations: integrationClasses } = loadAppDefinition();
 integrationClasses.forEach((IntegrationClass) => {
     const defaultQueueWorker = createQueueWorker(IntegrationClass);
 
-    handlers[`${IntegrationClass.Definition.name}`] = {
+    // Wire contract: devtools points the worker function's handler at this key.
+    handlers[
+        getIntegrationResourceNames(IntegrationClass.Definition.name)
+            .queueWorkerExportKey
+    ] = {
         queueWorker: createHandler({
             eventName: `Queue Worker for ${IntegrationClass.Definition.name}`,
             isUserFacingResponse: false,

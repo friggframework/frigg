@@ -83,6 +83,71 @@ describe('checkIntegrations', () => {
         ]);
     });
 
+    const named = (name, extra = {}) =>
+        integrationClass({
+            name,
+            version: '1.0.0',
+            modules: { acme: { definition: moduleDefinition() } },
+            ...extra,
+        });
+
+    it('accepts a hyphenated name', () => {
+        expect(
+            checkIntegrations({ integrations: [named('meta-leads')] })
+        ).toEqual([]);
+    });
+
+    it.each(['meta-', 'a--b', 'a-_b'])('rejects the name %s', (name) => {
+        expect(
+            codes(checkIntegrations({ integrations: [named(name)] }))
+        ).toEqual([
+            'error:integration-name-invalid:/integrations/0/Definition/name',
+        ]);
+    });
+
+    it('reports names that derive the same queue logical id', () => {
+        const issues = checkIntegrations({
+            integrations: [named('meta-leads'), named('metaLeads')],
+        });
+        expect(codes(issues)).toEqual([
+            'error:integration-name-collision:/integrations/1/Definition/name',
+        ]);
+        expect(issues[0].message).toContain('MetaLeadsQueue');
+    });
+
+    it('reports a name that takes a Frigg queue', () => {
+        const issues = checkIntegrations({
+            integrations: [named('admin-script')],
+        });
+        // Both the queue logical id and the queue URL env key are Frigg's.
+        expect(codes(issues)).toEqual([
+            'error:integration-name-collision:/integrations/0/Definition/name',
+            'error:integration-name-collision:/integrations/0/Definition/name',
+        ]);
+        expect(issues[1].message).toContain('ADMIN_SCRIPT_QUEUE_URL');
+        expect(issues[0].message).toContain('AdminScriptQueue');
+    });
+
+    it('reports an integration named auth, which would replace the auth router', () => {
+        const issues = checkIntegrations({ integrations: [named('auth')] });
+        expect(codes(issues)).toEqual([
+            'error:integration-name-collision:/integrations/0/Definition/name',
+        ]);
+        expect(issues[0].message).toContain('a Frigg function');
+    });
+
+    it('reports a name that makes a Lambda handler too long', () => {
+        expect(
+            codes(
+                checkIntegrations({
+                    integrations: [named('a'.repeat(26), { webhooks: true })],
+                })
+            )
+        ).toEqual([
+            'error:integration-name-too-long:/integrations/0/Definition/name',
+        ]);
+    });
+
     it('checks module definitions the way Module.validateDefinition does', () => {
         const definition = moduleDefinition();
         delete definition.requiredAuthMethods.getToken;

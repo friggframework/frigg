@@ -107,3 +107,55 @@ describe('IntegrationBase.queueWebhook', () => {
         expect(message.data).toEqual({ integrationId: 'int-1' });
     });
 });
+
+describe('IntegrationBase.getQueueUrl', () => {
+    let originalEnv;
+
+    beforeEach(() => {
+        originalEnv = { ...process.env };
+    });
+
+    afterEach(() => {
+        process.env = originalEnv;
+    });
+
+    it('reads the env key the infrastructure builder sets for a hyphenated name', () => {
+        process.env.MULTI_WORD_NAME_QUEUE_URL = 'https://sqs/multi';
+        const integration = new HyphenatedIntegration();
+        expect(integration.getQueueUrlEnvKey()).toBe(
+            'MULTI_WORD_NAME_QUEUE_URL'
+        );
+        expect(integration.getQueueUrl()).toBe('https://sqs/multi');
+    });
+
+    it('keeps the upper-cased key for a name without a hyphen', () => {
+        class PlainIntegration extends IntegrationBase {
+            static Definition = { name: 'hubspot' };
+        }
+        process.env.HUBSPOT_QUEUE_URL = 'https://sqs/hubspot';
+        expect(new PlainIntegration().getQueueUrlEnvKey()).toBe(
+            'HUBSPOT_QUEUE_URL'
+        );
+        expect(new PlainIntegration().getQueueUrl()).toBe(
+            'https://sqs/hubspot'
+        );
+    });
+
+    it('returns undefined when the variable is not set', () => {
+        delete process.env.TEST_INTEGRATION_QUEUE_URL;
+        expect(new TestIntegration().getQueueUrl()).toBeUndefined();
+    });
+
+    it('lets queueWebhook use a subclass override of getQueueUrl', async () => {
+        mockSend.mockReset();
+        mockSend.mockResolvedValue({});
+        class OverrideIntegration extends IntegrationBase {
+            static Definition = { name: 'override' };
+            getQueueUrl() {
+                return 'https://sqs/override';
+            }
+        }
+        await new OverrideIntegration().queueWebhook({ integrationId: 'i' });
+        expect(mockSend.mock.calls[0][1]).toBe('https://sqs/override');
+    });
+});
