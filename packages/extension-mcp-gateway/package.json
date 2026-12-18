@@ -3,5 +3,5 @@
   "version": "0.0.0",
   "private": true,
   "main": "policy.js",
-  "scripts": { "test": "node --test policy.test.js" }
+  "scripts": { "test": "node --test *.test.js" }
 }
