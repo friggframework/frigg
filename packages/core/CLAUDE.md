@@ -608,7 +608,8 @@ redelivery. It puts the message back so it runs at `retryAt`:
 | Over 900 s, and `SCHEDULER_ROLE_ARN` is set | Creates a one-time EventBridge schedule at `retryAt` that sends the body to the queue, then acknowledges | handled |
 | Over 900 s, no scheduler | Extends the message's visibility timeout to `retryAt` (12 h less 20 minutes at most). This uses one receive | reported failed |
 
-- An unknown `retryAt` (a non-429 limit that `classify` names without a time)
+- An unknown `retryAt` (a non-429 limit that `classify` names without a time,
+  a 429 with no hint after the `backOff` ladder, or a 429 from a token call)
   uses now plus the probe interval, `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default
   1 h). The worker does not wait for the visibility timeout of the queue. The
   log record then has `probe: true`.
