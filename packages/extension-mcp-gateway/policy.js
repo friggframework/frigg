@@ -7,10 +7,16 @@ const { createHash } = require('node:crypto');
 const id = (s) => typeof s === 'string' && s.trim().length > 0;
 const validPart = (s) => id(s) && /^[a-zA-Z0-9_.-]+$/.test(s) && !s.includes('__') && !s.startsWith('_') && !s.endsWith('_');
 
+// Digest keys follow UTF-16 code-unit order, independent of host locale.
+function compareKeys(a, b) {
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+}
+
 function canonical(value) {
     if (Array.isArray(value)) return value.map(canonical);
     if (!value || typeof value !== 'object') return value;
-    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, canonical(value[k])]));
+    return Object.fromEntries(Object.keys(value).sort(compareKeys).map((k) => [k, canonical(value[k])]));
 }
 
 // Input schemas are JSON parsed by the transport. Provider annotations never
@@ -56,6 +62,17 @@ function candidate(connector, tool) {
     return { name: connector.name + '__' + tool.name, _meta: { frigg: meta } };
 }
 
+function addTools(result, connector) {
+    for (const tool of connector.tools) {
+        const item = candidate(connector, tool);
+        if (!item) continue;
+        if (result.has(item.name)) throw new Error('tool_name_conflict');
+        // Host supplies per-tool authorization after resolving the current
+        // client, owner and API or MCP grant. No credentials in this view.
+        result.set(item.name, { item, granted: tool.granted === true });
+    }
+}
+
 function catalog({ actor, connectors, stored = {} }) {
     if (![actor?.instanceId, actor?.orgId, actor?.userId].every(id)) throw new Error('invalid_actor');
     const result = new Map();
@@ -71,14 +88,7 @@ function catalog({ actor, connectors, stored = {} }) {
         if (['personal', 'organization'].includes(c.kind) && reserved.has(c.name)) continue;
         if (namespaces.has(c.name)) throw new Error('connector_name_conflict');
         namespaces.add(c.name);
-        for (const tool of c.tools) {
-            const item = candidate(c, tool);
-            if (!item) continue;
-            if (result.has(item.name)) throw new Error('tool_name_conflict');
-            // Host supplies per-tool authorization after resolving the current
-            // client, owner and API or MCP grant. No credentials in this view.
-            result.set(item.name, { item, granted: tool.granted === true });
-        }
+        addTools(result, c);
     }
     return result;
 }

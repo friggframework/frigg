@@ -78,3 +78,9 @@ test('reject ambiguous separator boundaries and malformed remote tools', () => {
     withheld(native);
     assert.equal(resolveTool(native, 'calendar___list').code, 'tool_unavailable');
 });
+test('schema digest preserves ordinal ordering across locales', () => {
+    const digest = toolDigest({
+        name: 'sample', description: 'check', inputSchema: { properties: { 'é': {}, a: {}, Z: {} } },
+    });
+    assert.equal(digest, '48a57c04ce36082e947c4262ad77c6a1c2dc09630a1ebf71487e71900b8eaecc');
+});
