@@ -220,3 +220,114 @@ describe('Module.onTokenUpdate CREDENTIAL_VALIDATED propagation', () => {
         );
     });
 });
+
+describe('Module.onTokenUpdate after a refresh', () => {
+    let credentialRepository;
+    let getCredentialDetails;
+    let module;
+
+    beforeEach(() => {
+        credentialRepository = {
+            updateCredential: jest.fn().mockResolvedValue({
+                id: 'cred-9',
+                userId: 'user-1',
+                authIsValid: true,
+            }),
+            upsertCredential: jest.fn().mockResolvedValue({
+                id: 'cred-new',
+                userId: 'user-1',
+                authIsValid: true,
+            }),
+        };
+        getCredentialDetails = jest.fn(async (api, userId) => ({
+            identifiers: { userId, externalId: 'provider-user-1' },
+            details: {},
+        }));
+
+        module = new Module({
+            definition: {
+                moduleName: 'testmodule',
+                modelName: 'TestModule',
+                API: class MockAPI {
+                    constructor() {}
+                },
+                requiredAuthMethods: {
+                    getToken: jest.fn(),
+                    getEntityDetails: jest.fn(),
+                    getCredentialDetails,
+                    apiPropertiesToPersist: {
+                        credential: ['access_token', 'refresh_token'],
+                        entity: [],
+                    },
+                    testAuthRequest: jest.fn(),
+                },
+            },
+            userId: 'user-1',
+            entity: {
+                id: 'entity-1',
+                userId: 'user-1',
+                credential: { id: 'cred-9', data: {} },
+            },
+        });
+        module.credentialRepository = credentialRepository;
+        module.api = {
+            access_token: 'fresh-access-token',
+            refresh_token: 'fresh-refresh-token',
+            DLGT_TOKEN_UPDATE: 'TOKEN_UPDATE',
+        };
+    });
+
+    it('writes the new tokens to the stored credential without a provider call', async () => {
+        await module.onTokenUpdate({ refresh: true });
+
+        expect(getCredentialDetails).not.toHaveBeenCalled();
+        expect(credentialRepository.upsertCredential).not.toHaveBeenCalled();
+        expect(credentialRepository.updateCredential).toHaveBeenCalledWith(
+            'cred-9',
+            {
+                access_token: 'fresh-access-token',
+                refresh_token: 'fresh-refresh-token',
+                authIsValid: true,
+            }
+        );
+        expect(module.credential.id).toBe('cred-9');
+    });
+
+    it('receives the refresh flag from the requester notification', async () => {
+        await module.receiveNotification(module.api, 'TOKEN_UPDATE', {
+            refresh: true,
+        });
+
+        expect(getCredentialDetails).not.toHaveBeenCalled();
+        expect(credentialRepository.updateCredential).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses getCredentialDetails for tokens that are not a refresh (authorization)', async () => {
+        await module.receiveNotification(module.api, 'TOKEN_UPDATE', {
+            refresh: false,
+        });
+
+        expect(credentialRepository.updateCredential).not.toHaveBeenCalled();
+        expect(getCredentialDetails).toHaveBeenCalledWith(module.api, 'user-1');
+        expect(credentialRepository.upsertCredential).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to getCredentialDetails when the stored row is gone', async () => {
+        credentialRepository.updateCredential.mockResolvedValueOnce(null);
+
+        await module.onTokenUpdate({ refresh: true });
+
+        expect(getCredentialDetails).toHaveBeenCalledTimes(1);
+        expect(credentialRepository.upsertCredential).toHaveBeenCalledTimes(1);
+        expect(module.credential.id).toBe('cred-new');
+    });
+
+    it('falls back to getCredentialDetails when the module holds no credential', async () => {
+        module.credential = undefined;
+
+        await module.onTokenUpdate({ refresh: true });
+
+        expect(credentialRepository.updateCredential).not.toHaveBeenCalled();
+        expect(getCredentialDetails).toHaveBeenCalledTimes(1);
+    });
+});

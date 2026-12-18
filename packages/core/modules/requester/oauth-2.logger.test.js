@@ -1,6 +1,10 @@
 const { OAuth2Requester } = require('./oauth-2');
 const { Requester } = require('./requester');
-const { createMemorySink, resetLoggerForTests } = require('../../logs');
+const {
+    createMemorySink,
+    getLogger,
+    resetLoggerForTests,
+} = require('../../logs');
 const { SECRETS } = require('../../logs/__fixtures__/secrets');
 
 let sink;
@@ -72,6 +76,30 @@ describe('OAuth2Requester logs (ADR-048 Phase 2)', () => {
         expect(failed).not.toHaveProperty('response_data');
         expect(sink.records).toContainNoSecretWindow(SECRETS);
         expectNoConsole();
+    });
+
+    it('a transport failure keeps its cause, and the boundary log of it leaks nothing', async () => {
+        const requester = makeOAuth(jest.fn());
+        const formBody =
+            `grant_type=refresh_token&client_secret=${SECRETS.clientSecret}` +
+            `&refresh_token=${SECRETS.refreshToken}`;
+        requester.refreshAccessToken = jest
+            .fn()
+            .mockRejectedValue(new Error(`token call failed: ${formBody}`));
+
+        const error = await requester.refreshAuth().catch((e) => e);
+        getLogger('frigg.worker').warn('Record failed, returned for retry', {
+            eventName: 'frigg.worker.record_failed',
+            error,
+        });
+
+        expect(error.cause).toBeInstanceOf(Error);
+        const [failed] = byEvent('frigg.worker.record_failed');
+        expect(failed.error.message).toBe(
+            '[Frigg] Token refresh transport failure for hubspot'
+        );
+        expect(failed.error.cause.message).toMatch(/^token call failed/);
+        expect(sink.records).toContainNoSecretWindow(SECRETS);
     });
 
     it('a successful refresh writes INFO token_refreshed and DEBUG steps only', async () => {

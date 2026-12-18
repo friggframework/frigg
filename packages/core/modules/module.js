@@ -117,11 +117,12 @@ class Module extends Delegate {
         return validAuth;
     }
 
-    async onTokenUpdate() {
-        const credentialDetails = await this.getCredentialDetails(
-            this.api,
-            this.userId
-        );
+    /**
+     * @param {Object} [update]
+     * @param {boolean} [update.refresh] True when the tokens come from a
+     *   refresh of the credential this module holds.
+     */
+    async onTokenUpdate({ refresh = false } = {}) {
         const apiParams = this.apiParamsFromCredential(this.api);
 
         if (!apiParams.refresh_token && this.api.isRefreshable) {
@@ -130,12 +131,16 @@ class Module extends Delegate {
             });
         }
 
-        Object.assign(credentialDetails.details, apiParams);
-        credentialDetails.details.authIsValid = true;
-
-        const persisted = await this.credentialRepository.upsertCredential(
-            credentialDetails
-        );
+        // A refresh of a stored credential writes the new tokens to that
+        // row. It does not call getCredentialDetails: a refresh does not
+        // change the credential's identity, and that call is one more
+        // provider request. A rate limit on it made a refresh that had a
+        // new token fail. New tokens from an authorization can belong to
+        // another account, so they still go through getCredentialDetails.
+        const persisted =
+            (refresh &&
+                (await this._updateStoredCredentialTokens(apiParams))) ||
+            (await this._upsertCredentialFromDetails(apiParams));
         this.credential = persisted;
 
         if (this.credential?.id) {
@@ -153,9 +158,35 @@ class Module extends Delegate {
         }
     }
 
+    /**
+     * Writes the token fields to the credential that this module holds.
+     * @returns {Promise<Object|null>} The updated credential, or null when
+     *   the module holds no stored credential (or its row is gone).
+     */
+    async _updateStoredCredentialTokens(apiParams) {
+        const credentialId =
+            this.credential?.id ??
+            (typeof this.credential === 'string' ? this.credential : null);
+        if (!credentialId) return null;
+        return this.credentialRepository.updateCredential(credentialId, {
+            ...apiParams,
+            authIsValid: true,
+        });
+    }
+
+    async _upsertCredentialFromDetails(apiParams) {
+        const credentialDetails = await this.getCredentialDetails(
+            this.api,
+            this.userId
+        );
+        Object.assign(credentialDetails.details, apiParams);
+        credentialDetails.details.authIsValid = true;
+        return this.credentialRepository.upsertCredential(credentialDetails);
+    }
+
     async receiveNotification(notifier, delegateString, object = null) {
         if (delegateString === this.api.DLGT_TOKEN_UPDATE) {
-            await this.onTokenUpdate();
+            await this.onTokenUpdate({ refresh: object?.refresh === true });
         } else if (delegateString === this.api.DLGT_TOKEN_DEAUTHORIZED) {
             await this.deauthorize();
         } else if (delegateString === this.api.DLGT_INVALID_AUTH) {

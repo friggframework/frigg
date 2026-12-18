@@ -349,7 +349,9 @@ class Api extends ApiKeyRequester {
    (the larger of `minRetryAfterMs` and the `perMs` of the window named by the
    reason).
 2. With no time, a 429 keeps the fixed ladder: the same calls, the same delays,
-   then a plain `FetchError`, as before. A response with another status that
+   then `RateLimitError` with `retryAt` and `waitMs` `undefined`, so a queue
+   worker defers the message with the probe interval. A 429 from the OAuth
+   token endpoint does not use the ladder: it throws `RateLimitError` at once. A response with another status that
    `classify` recognises but that gets no time throws `RateLimitError` at once,
    after one call, with `retryAt` and `waitMs` `undefined`: the time is unknown,
    and a ladder of seconds cannot outwait a daily limit. A 5xx that `classify`
@@ -380,7 +382,8 @@ until `retryAt`. When `retryAt` is unknown, it sends no `Retry-After` and no
 `retryAt`. The response does not show the provider URL or body.
 
 A Requester built with `backOff: []` never sleeps: a hinted wait throws
-`RateLimitError` at once, and a 429 with no hint throws a plain `FetchError`.
+`RateLimitError` at once, and a 429 with no hint throws `RateLimitError` with
+`retryAt` unknown.
 
 The parsers, `Retry-After` among them, read the headers of a 429 and of a
 response that `classify` recognises, and of no other response: a 503 with

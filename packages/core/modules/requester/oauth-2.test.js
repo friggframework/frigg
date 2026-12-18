@@ -247,6 +247,112 @@ describe('OAuth2Requester', () => {
             expect(error.retryAt).toBeUndefined();
         });
 
+        it('flags a token refresh 429 as rate limited when nothing else did', async () => {
+            const requester = new OAuth2Requester({
+                grant_type: 'authorization_code',
+                refresh_token: 'test-refresh-token',
+                credentialReloadBackoffMs: [],
+            });
+            const original = Object.assign(new Error('POST /token 429'), {
+                statusCode: 429,
+            });
+            requester.refreshAccessToken = jest
+                .fn()
+                .mockRejectedValue(original);
+            requester.notify = jest.fn();
+
+            const error = await requester.refreshAuth().catch((e) => e);
+
+            expect(error).toMatchObject({
+                isTokenRefreshTransportFailure: true,
+                isRateLimited: true,
+                statusCode: 429,
+                reason: 'unknown',
+            });
+            expect(error.retryAt).toBeUndefined();
+            expect(error.cause).toBe(original);
+            expect(requester.notify).not.toHaveBeenCalledWith(
+                requester.DLGT_INVALID_AUTH,
+                expect.anything()
+            );
+        });
+
+        it('reads the rate limit from the cause of a wrapped error', async () => {
+            const requester = new OAuth2Requester({
+                grant_type: 'authorization_code',
+                refresh_token: 'test-refresh-token',
+                credentialReloadBackoffMs: [],
+            });
+            const retryAt = new Date(Date.now() + 3_600_000);
+            const rateLimited = new RateLimitError({
+                resource: 'https://api.example.com/users/me',
+                response: { status: 429, bodyUsed: true },
+                waitMs: 3_600_000,
+                module: 'crm',
+            });
+            rateLimited.retryAt = retryAt;
+            const wrapper = new Error('Failed to get credential details', {
+                cause: rateLimited,
+            });
+            requester.refreshAccessToken = jest.fn().mockRejectedValue(wrapper);
+            requester.notify = jest.fn();
+
+            const error = await requester.refreshAuth().catch((e) => e);
+
+            expect(error).toMatchObject({
+                isRateLimited: true,
+                module: 'crm',
+                retryAt,
+            });
+            expect(error.cause).toBe(wrapper);
+        });
+
+        it('keeps the original error as the cause of a transport failure', async () => {
+            const requester = new OAuth2Requester({
+                grant_type: 'authorization_code',
+                refresh_token: 'test-refresh-token',
+                credentialReloadBackoffMs: [],
+            });
+            const original = new Error('socket hang up');
+            requester.refreshAccessToken = jest
+                .fn()
+                .mockRejectedValue(original);
+            requester.notify = jest.fn();
+
+            const error = await requester.refreshAuth().catch((e) => e);
+
+            expect(error.message).toBe(
+                '[Frigg] Token refresh transport failure for unknown module'
+            );
+            expect(error.cause).toBe(original);
+        });
+
+        it('tells the delegate that the tokens of a refresh renew its credential', async () => {
+            const requester = new OAuth2Requester({
+                grant_type: 'authorization_code',
+                refresh_token: 'test-refresh-token',
+                credentialReloadBackoffMs: [],
+            });
+            requester._post = jest.fn().mockResolvedValue({
+                access_token: 'new-access-token',
+                expires_in: 3600,
+            });
+            requester.notify = jest.fn();
+
+            await expect(requester.refreshAuth()).resolves.toBe(true);
+
+            expect(requester.notify).toHaveBeenCalledWith(
+                requester.DLGT_TOKEN_UPDATE,
+                { refresh: true }
+            );
+            // The flag ends with the refresh.
+            await requester.setTokens({ access_token: 'code-exchange-token' });
+            expect(requester.notify).toHaveBeenLastCalledWith(
+                requester.DLGT_TOKEN_UPDATE,
+                { refresh: false }
+            );
+        });
+
         it('should return false and notify DLGT_INVALID_AUTH on error during client_credentials refresh', async () => {
             const requester = new OAuth2Requester({
                 grant_type: 'client_credentials',
@@ -323,7 +429,8 @@ describe('OAuth2Requester', () => {
             expect(requester.access_token).toBe('test-access-token');
             expect(requester.refresh_token).toBe('test-refresh-token');
             expect(requester.notify).toHaveBeenCalledWith(
-                requester.DLGT_TOKEN_UPDATE
+                requester.DLGT_TOKEN_UPDATE,
+                { refresh: false }
             );
         });
     });

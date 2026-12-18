@@ -393,11 +393,14 @@ class Requester extends Delegate {
                 });
             }
 
-            // If the status is retriable and there are back off requests left, retry the request
-            if (
-                (throttle?.throttled || status >= 500) &&
-                attempt < this.backOff.length
-            ) {
+            // If the status is retriable and there are back off requests left, retry the request.
+            // A throttled token call does not use the ladder: each retry is
+            // one more token request against the provider's token limit.
+            const ladderRetry =
+                (throttle?.throttled &&
+                    !this._isExemptFromPacing(encodedUrl)) ||
+                status >= 500;
+            if (ladderRetry && attempt < this.backOff.length) {
                 clearRequestTimer();
                 const delay = this.backOff[attempt] * 1000;
                 if (throttle?.throttled) {
@@ -491,6 +494,32 @@ class Requester extends Delegate {
             // alive to catch a stalled body stream.
             if (status >= 400) {
                 this._logRequestFailed(encodedUrl, options, status);
+                if (throttle?.throttled) {
+                    // A throttled response with no time to wait (a bare 429
+                    // after the ladder, or a token call) is still a rate
+                    // limit. RateLimitError lets the queue worker defer the
+                    // message. With no retryAt, it waits the probe interval.
+                    const rateLimitError = await RateLimitError.create({
+                        resource: encodedUrl,
+                        init: options,
+                        response,
+                        responseBody: throttle.responseBody,
+                        hint: {
+                            reason: throttle.hint?.reason,
+                            policy: throttle.hint?.policy,
+                            source: throttle.hint?.source,
+                        },
+                        module: this._telemetryModuleLabel(),
+                        scopeKey: computeScopeKey(this._rateLimitPolicy, this),
+                    });
+                    if (this._rateLimitPolicy) {
+                        rateLimitError.declaredPolicy = true;
+                    }
+                    throw this._maybeFlagTimeoutDuringBodyRead(
+                        rateLimitError,
+                        timeoutMs
+                    );
+                }
                 const fetchError = await FetchError.create({
                     resource: encodedUrl,
                     init: options,

@@ -129,18 +129,58 @@ describe('Requester', () => {
         };
 
         describe('a module that declares nothing', () => {
-            it('retries a bare 429 on the fixed ladder, then throws a plain FetchError', async () => {
+            it('retries a bare 429 on the fixed ladder, then throws a RateLimitError with no retryAt', async () => {
                 const fetch = throttledFetch(Array(7).fill(limited()));
                 const requester = makeRequester(fetch);
 
                 const error = await requester._get({ url }).catch((e) => e);
 
-                expect(error).toBeInstanceOf(FetchError);
-                expect(error).not.toBeInstanceOf(RateLimitError);
-                expect(error.isRateLimited).toBeUndefined();
-                expect(error.statusCode).toBe(429);
+                // The queue worker defers it (probe interval) instead of
+                // spending SQS receives on it.
+                expect(error).toBeInstanceOf(RateLimitError);
+                expect(error).toMatchObject({
+                    isRateLimited: true,
+                    statusCode: 429,
+                    source: 'backoff',
+                });
+                expect(error.retryAt).toBeUndefined();
+                expect(error.waitMs).toBeUndefined();
+                expect(error.declaredPolicy).toBeUndefined();
                 expect(delays).toEqual(LADDER_MS);
                 expect(fetch).toHaveBeenCalledTimes(7);
+            });
+
+            it('does not retry a 429 from the token endpoint on the ladder', async () => {
+                class TokenRequester extends TestRequester {
+                    _isTokenRequest(tokenUrl) {
+                        return tokenUrl === url;
+                    }
+                }
+                const fetch = throttledFetch([limited(), ok]);
+                const requester = makeRequester(fetch, {}, TokenRequester);
+
+                const error = await requester._post({ url }).catch((e) => e);
+
+                expect(error).toBeInstanceOf(RateLimitError);
+                expect(error).toMatchObject({ statusCode: 429 });
+                expect(error.retryAt).toBeUndefined();
+                expect(fetch).toHaveBeenCalledTimes(1);
+                expect(delays).toEqual([]);
+            });
+
+            it('keeps the ladder for a 5xx from the token endpoint', async () => {
+                class TokenRequester extends TestRequester {
+                    _isTokenRequest(tokenUrl) {
+                        return tokenUrl === url;
+                    }
+                }
+                const fetch = throttledFetch([{ status: 503 }, ok]);
+                const requester = makeRequester(fetch, {}, TokenRequester);
+
+                await requester._post({ url });
+
+                expect(fetch).toHaveBeenCalledTimes(2);
+                expect(delays).toEqual([LADDER_MS[0]]);
             });
 
             it('keeps the ladder inside a short invocation, because only hinted waits are budgeted', async () => {
@@ -554,16 +594,17 @@ describe('Requester', () => {
                 expect(delays).toEqual([]);
             });
 
-            it('still throws a plain FetchError for a 429 without a hint', async () => {
+            it('throws a RateLimitError with no retryAt for a 429 without a hint', async () => {
                 const fetch = throttledFetch([limited(), ok]);
 
                 const error = await makeRequester(fetch, { backOff: [] })
                     ._get({ url })
                     .catch((e) => e);
 
-                expect(error).toBeInstanceOf(FetchError);
-                expect(error).not.toBeInstanceOf(RateLimitError);
+                expect(error).toBeInstanceOf(RateLimitError);
+                expect(error.isRateLimited).toBe(true);
                 expect(error.statusCode).toBe(429);
+                expect(error.retryAt).toBeUndefined();
                 expect(fetch).toHaveBeenCalledTimes(1);
             });
         });

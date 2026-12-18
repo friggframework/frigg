@@ -425,7 +425,10 @@ the static policy) sleeps within a budget that the caller owns (10 s in an HTTP
 handler, 0 in a queue worker, 300 s outside an invocation, at most 10
 hinted retries), or throws `RateLimitError`
 (`isRateLimited`, `retryAt`) when it does not fit. A 429 with no hint keeps the
-fixed `backOff` ladder. A non-429 limit that `classify` names without a time
+fixed `backOff` ladder, then throws `RateLimitError` with `retryAt` unknown (a
+token call skips the ladder). A refresh writes the new tokens to the stored
+credential (`updateCredential`) and does not call `getCredentialDetails`. A
+non-429 limit that `classify` names without a time
 throws `RateLimitError` at once, with `retryAt` unknown. See
 [Rate Limits](../../docs/reference/api-module-definition-and-functions.md#rate-limits-static-ratelimit).
 

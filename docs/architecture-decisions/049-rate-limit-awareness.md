@@ -16,6 +16,8 @@ questions 15-18 are not decided.
 | 2026-12-08 | §1, hint shape | `source` gains `'pacer'` | An error raised before the call (`preempted: true`, no request sent) is not a provider response. To report it as `429` would misreport the provider. | frigg#743 |
 | 2026-12-08 | §7, phasing | The scope of phase 5 widens: call slots, retry slots, deferral jitter | Same incident. Without retry slots, all deferred messages of a backlog returned in the same second, and one shared `retryAt` made the storm again. | frigg#743 |
 | 2026-12-08 | §5, user-facing message | Core, not integration code, writes a failed event as an `errors` message, for an event that declares `errorTitle`; never for a rate limit, and never for a queued failure that the queue runs again | A production canary of phase 5 wrote an "HTTP 429" error for each paced deferral through an integration's own catch-all: 2,630 error lines in 3.5 hours. With core's rule, a burst test of 500 contacts wrote none. | frigg#743 |
+| 2026-12-18 | §2 "No hint, no change", "Long wait", "`backOff: []`" | A 429 with no hint still uses the ladder, but after the ladder the Requester throws `RateLimitError` (`retryAt` unknown, `source: 'backoff'`), not a plain `FetchError`. The queue worker defers it with the probe interval. | Production, one Zoho install: Zoho sends no `Retry-After`. Each message spent about 5 minutes on the ladder, then a plain `FetchError` used the 4 SQS receives in about 1 minute and went to the DLQ (16 messages in 7 hours). The DLQ keeps no bodies, so the work was lost. | frigg#PRNUM |
+| 2026-12-18 | §2 "The OAuth token endpoint keeps the fields" | A 429 from a token call does not use the ladder. `_transportFailureError` sets `isRateLimited` for a status of 429 and for a rate-limited `cause`, and keeps the original error as `cause`. | Same Zoho install: each refresh made the ladder's 7 token calls, against a provider limit on token refreshes, and the error had status 429 but no `isRateLimited`, so it was not deferred (34 failures). Pipedrive, one install: a wrapped rate limit lost its fields, and the refresh error had no status (1,260 failures, 121 messages to the DLQ). Without the cause, the logs did not show what failed. | frigg#PRNUM |
 
 ## Context
 
@@ -225,6 +227,11 @@ A **hint** has one shape everywhere:
 - **No hint, no change.** A 429 with no hint keeps today's ladder: the same
   calls, the same delays, then a plain `FetchError`. The ladder has no
   budget, so it makes the same calls in every Lambda.
+
+  > **Amended 2026-12-18 (frigg#PRNUM)**: after the ladder, the Requester throws
+  > `RateLimitError` with `retryAt` unknown, not a plain `FetchError`, so the
+  > queue worker defers the message. A token call does not use the ladder for
+  > a 429. See the Amendment log.
 - **The caller owns the budget.** `maxInProcessWaitMs` is not a field of
   `static rateLimit`. The entry point sets it with
   `runWithInvocationDeadline({ deadlineAt, maxInProcessWaitMs }, fn)`
@@ -261,6 +268,9 @@ A **hint** has one shape everywhere:
   this error when a hint exists (`source` is `header`, `body` or `static`), and
   for the untimed limit of section 1 (`source` is `unknown`). A 429 with no
   hint that used the ladder ends as a plain `FetchError`, as today.
+
+  > **Amended 2026-12-18 (frigg#PRNUM)**: it ends as `RateLimitError` with `retryAt` and
+  > `waitMs` unknown and `source: 'backoff'`. See the Amendment log.
 - **A module that declares nothing keeps today's behaviour** for a 429 with no
   hint, with the same calls and the same delays.
 - **`backOff: []` means no retries.** With an empty ladder the Requester does
@@ -271,6 +281,10 @@ A **hint** has one shape everywhere:
   `retryAt`, `waitMs`, `reason`, `module` and `scopeKey` to the error that it
   throws. So the queue worker defers a rate-limited token refresh as it
   defers any other call.
+
+  > **Amended 2026-12-18 (frigg#PRNUM)**: it also sets `isRateLimited` when the status is
+  > 429 or the error's `cause` is rate limited, and it keeps the original
+  > error as `cause`. See the Amendment log.
 - **HTTP answers 429.** An HTTP route answers an error with `isRateLimited`
   with 429, `{ error: 'Too Many Requests', retryAt }` and `Retry-After` (the
   seconds until `retryAt`). With an unknown `retryAt` it sends neither. The

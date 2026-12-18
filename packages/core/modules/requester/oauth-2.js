@@ -222,7 +222,11 @@ class OAuth2Requester extends Requester {
             );
         }
 
-        await this.notify(this.DLGT_TOKEN_UPDATE);
+        // `refresh` tells the module that these tokens renew the credential
+        // it holds, so it can write them to that row without a lookup.
+        await this.notify(this.DLGT_TOKEN_UPDATE, {
+            refresh: this._refreshingAuth === true,
+        });
     }
 
     /**
@@ -387,6 +391,7 @@ class OAuth2Requester extends Requester {
             return true;
         }
 
+        this._refreshingAuth = true;
         try {
             // Field names avoid the denied suffixes (token, secret), which
             // would redact these booleans.
@@ -441,6 +446,8 @@ class OAuth2Requester extends Requester {
                 statusCode: error?.statusCode,
             });
             return false;
+        } finally {
+            this._refreshingAuth = false;
         }
     }
 
@@ -448,26 +455,40 @@ class OAuth2Requester extends Requester {
      * A timeout, a 429, or a 5xx from the token endpoint says nothing about
      * the credential. The error must stay retryable: the caller fails loudly
      * (worker throw → SQS retry → DLQ) and does not flag a healthy
-     * credential. This is a fresh Error on purpose. Outside prod, the
-     * original message can contain the request body, and the body carries
-     * the client_secret.
+     * credential. The message is fixed text: the original message can
+     * contain a module's request body, and the body carries the
+     * client_secret. The original error is the `cause`, so the boundary log
+     * (ADR-048) shows what failed. The log serializer redacts the cause like
+     * any other error.
      */
     _transportFailureError(error, moduleName) {
         const status =
             error?.statusCode ?? error?.status ?? error?.response?.status;
         const transportError = new Error(
             `[Frigg] Token refresh transport failure for ${moduleName}` +
-                (status != null ? ` (status ${status})` : '')
+                (status != null ? ` (status ${status})` : ''),
+            error instanceof Error ? { cause: error } : undefined
         );
         transportError.statusCode = status;
         transportError.isTokenRefreshTransportFailure = true;
-        if (error?.isRateLimited) {
+        // A wrapper error can carry the rate limit in its cause.
+        const rateLimited = [error, error?.cause].find(
+            (candidate) => candidate?.isRateLimited
+        );
+        if (rateLimited) {
             transportError.isRateLimited = true;
-            transportError.retryAt = error.retryAt;
-            transportError.waitMs = error.waitMs;
-            transportError.reason = error.reason;
-            transportError.module = error.module;
-            transportError.scopeKey = error.scopeKey;
+            transportError.retryAt = rateLimited.retryAt;
+            transportError.waitMs = rateLimited.waitMs;
+            transportError.reason = rateLimited.reason;
+            transportError.module = rateLimited.module;
+            transportError.scopeKey = rateLimited.scopeKey;
+        } else if (Number(status) === 429) {
+            // A 429 is a rate limit even when nothing flagged it. The queue
+            // worker defers it (probe interval, as retryAt is unknown)
+            // instead of spending SQS receives on it.
+            transportError.isRateLimited = true;
+            transportError.reason = 'unknown';
+            transportError.module = this._telemetryModuleLabel();
         }
         return transportError;
     }
