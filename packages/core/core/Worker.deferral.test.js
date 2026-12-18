@@ -858,8 +858,21 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             ],
         ];
 
+        const probeRecord = (deferrals, probes, firstDeferredAt) =>
+            sqsRecord({
+                body: JSON.stringify({
+                    ...BODY,
+                    _frigg: {
+                        deferrals,
+                        probes,
+                        firstDeferredAt,
+                        deferralId: 'msg-1',
+                    },
+                }),
+            });
+
         it.each(untimed())(
-            'schedules %s at the probe time, one hour from now',
+            'puts %s back for the first probe step, one minute from now',
             async (_label, error) => {
                 process.env.SCHEDULER_ROLE_ARN = SCHEDULER_ROLE_ARN;
                 worker._run.mockRejectedValue(error);
@@ -867,27 +880,115 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
                 const result = await run();
 
                 expect(result).toEqual({ batchItemFailures: [] });
-                expect(schedules()).toEqual([
-                    expect.objectContaining({
-                        ScheduleExpression: 'at(2026-09-28T13:00:00)',
-                    }),
+                expect(sent()).toEqual([
+                    expect.objectContaining({ DelaySeconds: 60 }),
                 ]);
+                expect(sentBody()._frigg).toMatchObject({
+                    deferrals: 1,
+                    probes: 1,
+                });
+                expect(schedules()).toEqual([]);
                 expect(logged('record_deferred')).toEqual([
                     expect.objectContaining({
-                        mechanism: 'schedule',
-                        retryAt: new Date(NOW + HOUR).toISOString(),
-                        waitMs: HOUR,
+                        mechanism: 'delay',
+                        retryAt: new Date(NOW + MINUTE).toISOString(),
+                        waitMs: MINUTE,
                         probe: true,
+                        probes: 1,
                     }),
                 ]);
                 expect(logged('record_failed')).toEqual([]);
             }
         );
 
-        it('extends the visibility timeout to the probe time when there is no scheduler', async () => {
+        it('doubles the wait for each probe of the message', async () => {
+            const first = new Date(NOW - 7 * MINUTE).toISOString();
             worker._run.mockRejectedValue(untimed()[1][1]);
 
-            const result = await run();
+            await run(probeRecord(3, 3, first));
+
+            expect(sent()).toEqual([
+                expect.objectContaining({ DelaySeconds: 480 }),
+            ]);
+            expect(sentBody()._frigg).toMatchObject({
+                deferrals: 4,
+                probes: 4,
+            });
+        });
+
+        it('schedules a probe at the probe interval once the doubling reaches it', async () => {
+            process.env.SCHEDULER_ROLE_ARN = SCHEDULER_ROLE_ARN;
+            const first = new Date(NOW - 2 * HOUR).toISOString();
+            worker._run.mockRejectedValue(untimed()[1][1]);
+
+            await run(probeRecord(8, 8, first));
+
+            expect(schedules()).toEqual([
+                expect.objectContaining({
+                    ScheduleExpression: 'at(2026-09-28T13:00:00)',
+                }),
+            ]);
+        });
+
+        it('does not count a probe against FRIGG_QUEUE_MAX_DEFERRALS', async () => {
+            process.env[MAX_DEFERRALS_ENV] = '2';
+            const first = new Date(NOW - HOUR).toISOString();
+            worker._run.mockRejectedValue(untimed()[1][1]);
+
+            const result = await run(probeRecord(10, 10, first));
+
+            expect(result).toEqual(failure());
+            expect(logged('record_deferral_capped')).toEqual([]);
+            expect(visibility()).toEqual([
+                expect.objectContaining({ VisibilityTimeout: 3600 }),
+            ]);
+        });
+
+        it('caps probes by the total time', async () => {
+            const first = new Date(
+                NOW - MAX_DEFERRED_MS + 30 * MINUTE
+            ).toISOString();
+            worker._run.mockRejectedValue(untimed()[1][1]);
+
+            const result = await run(probeRecord(30, 30, first));
+
+            expect(result).toEqual(failure());
+            expect(logged('record_deferral_capped')).toHaveLength(1);
+        });
+
+        it("uses the module's minRetryAfterMs as the floor of a probe", async () => {
+            worker._run.mockRejectedValue(
+                Object.assign(new Error('limited'), {
+                    isRateLimited: true,
+                    minRetryAfterMs: 2 * MINUTE,
+                })
+            );
+
+            await run();
+
+            expect(sent()).toEqual([
+                expect.objectContaining({ DelaySeconds: 120 }),
+            ]);
+        });
+
+        it('spreads a probe with jitter, also with no declared policy', async () => {
+            delete process.env.FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS;
+            worker._random = () => 0.5;
+            worker._run.mockRejectedValue(untimed()[0][1]);
+
+            await run();
+
+            // 60 s wait, spread by up to 60 s.
+            expect(sent()).toEqual([
+                expect.objectContaining({ DelaySeconds: 90 }),
+            ]);
+        });
+
+        it('extends the visibility timeout to the probe time when there is no scheduler', async () => {
+            const first = new Date(NOW - 2 * HOUR).toISOString();
+            worker._run.mockRejectedValue(untimed()[1][1]);
+
+            const result = await run(probeRecord(8, 8, first));
 
             expect(result).toEqual(failure());
             expect(visibility()).toEqual([
@@ -897,9 +998,10 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
 
         it('reads the probe interval from FRIGG_QUEUE_RATE_LIMIT_PROBE_MS', async () => {
             process.env[RATE_LIMIT_PROBE_MS_ENV] = String(10 * MINUTE);
+            const first = new Date(NOW - HOUR).toISOString();
             worker._run.mockRejectedValue(untimed()[1][1]);
 
-            const result = await run();
+            const result = await run(probeRecord(8, 8, first));
 
             expect(result).toEqual({ batchItemFailures: [] });
             expect(sent()).toEqual([
@@ -914,7 +1016,7 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             await run();
 
             expect(worker.recordRateLimitWait.mock.calls[0][2]).toMatchObject({
-                retryAt: new Date(NOW + HOUR),
+                retryAt: new Date(NOW + MINUTE),
             });
         });
     });
@@ -1257,17 +1359,60 @@ describe('Worker rate-limit deferral (ADR-049)', () => {
             expect(messageCalls()).toHaveLength(1);
         });
 
-        it('writes the message with the probe time when retryAt is unknown, also on the delay tier', async () => {
-            process.env[RATE_LIMIT_PROBE_MS_ENV] = String(10 * MINUTE);
+        it('writes no message for the first short probes', async () => {
             worker._run.mockRejectedValue(
                 Object.assign(new Error('limited'), { isRateLimited: true })
             );
 
             await run();
 
-            expect(sent()).toHaveLength(1);
+            expect(sent()).toEqual([
+                expect.objectContaining({ DelaySeconds: 60 }),
+            ]);
+            expect(worker.recordRateLimitMessage).not.toHaveBeenCalled();
+        });
+
+        it('writes the message when short waits add up to more than 15 minutes', async () => {
+            worker._run.mockRejectedValue(
+                Object.assign(new Error('limited'), { isRateLimited: true })
+            );
+            const first = new Date(NOW - 7 * MINUTE).toISOString();
+
+            await run(
+                sqsRecord({
+                    body: JSON.stringify({
+                        ...BODY,
+                        _frigg: {
+                            deferrals: 3,
+                            probes: 3,
+                            firstDeferredAt: first,
+                            deferralId: 'msg-1',
+                        },
+                    }),
+                })
+            );
+
+            // 7 minutes so far, plus an 8 minute probe: 15 minutes and 0 s
+            // is not more than 15 minutes. One more second would be.
+            expect(worker.recordRateLimitMessage).not.toHaveBeenCalled();
+
+            sqsMock.resetHistory();
+            const later = new Date(NOW - 7 * MINUTE - SECOND).toISOString();
+            await run(
+                sqsRecord({
+                    body: JSON.stringify({
+                        ...BODY,
+                        _frigg: {
+                            deferrals: 3,
+                            probes: 3,
+                            firstDeferredAt: later,
+                            deferralId: 'msg-1',
+                        },
+                    }),
+                })
+            );
             expect(messageCalls()[0].limit).toEqual({
-                retryAt: new Date(NOW + 10 * MINUTE),
+                retryAt: new Date(NOW + 8 * MINUTE),
                 capped: false,
             });
         });

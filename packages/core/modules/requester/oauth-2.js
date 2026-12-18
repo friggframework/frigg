@@ -2,6 +2,35 @@ const { Requester } = require('./requester');
 const { get } = require('../../assertions');
 const { ModuleConstants } = require('../ModuleConstants');
 
+// The rate-limit fields a transport failure copies from the error that
+// carried the limit, so the queue worker defers it like the original.
+const RATE_LIMIT_FIELDS = [
+    'retryAt',
+    'waitMs',
+    'reason',
+    'module',
+    'scopeKey',
+    'declaredPolicy',
+    'minRetryAfterMs',
+];
+const MAX_CAUSE_DEPTH = 5;
+
+// The error and its causes, at most MAX_CAUSE_DEPTH deep. A cycle ends it.
+function causeChain(error) {
+    const chain = [];
+    let current = error;
+    while (
+        current &&
+        typeof current === 'object' &&
+        chain.length < MAX_CAUSE_DEPTH &&
+        !chain.includes(current)
+    ) {
+        chain.push(current);
+        current = current.cause;
+    }
+    return chain;
+}
+
 /**
  * OAuth 2.0 Requester - Base class for API modules using OAuth 2.0 authentication.
  *
@@ -471,18 +500,26 @@ class OAuth2Requester extends Requester {
         );
         transportError.statusCode = status;
         transportError.isTokenRefreshTransportFailure = true;
-        // A wrapper error can carry the rate limit in its cause.
-        const rateLimited = [error, error?.cause].find(
-            (candidate) => candidate?.isRateLimited
-        );
+        // A wrapper error can carry the rate limit in its cause chain.
+        const chain = causeChain(error);
+        const rateLimited = chain.find((candidate) => candidate.isRateLimited);
         if (rateLimited) {
             transportError.isRateLimited = true;
-            transportError.retryAt = rateLimited.retryAt;
-            transportError.waitMs = rateLimited.waitMs;
-            transportError.reason = rateLimited.reason;
-            transportError.module = rateLimited.module;
-            transportError.scopeKey = rateLimited.scopeKey;
-        } else if (Number(status) === 429) {
+            for (const field of RATE_LIMIT_FIELDS) {
+                if (rateLimited[field] !== undefined) {
+                    transportError[field] = rateLimited[field];
+                }
+            }
+        } else if (
+            chain.some(
+                (candidate) =>
+                    Number(
+                        candidate.statusCode ??
+                            candidate.status ??
+                            candidate.response?.status
+                    ) === 429
+            )
+        ) {
             // A 429 is a rate limit even when nothing flagged it. The queue
             // worker defers it (probe interval, as retryAt is unknown)
             // instead of spending SQS receives on it.
@@ -640,6 +677,15 @@ class OAuth2Requester extends Requester {
             await this.setTokens(tokenRes);
             return tokenRes;
         } catch (error) {
+            // Inside refreshAuth(), a 429, a 5xx or a timeout says nothing
+            // about the credential: refreshAuth() makes it a retryable
+            // transport failure. Only a rejected grant invalidates it.
+            if (
+                this._refreshingAuth &&
+                !this._isDefinitiveAuthRejection(error)
+            ) {
+                throw error;
+            }
             // Status only. This request's body holds the password or client
             // secret, and FetchError embeds the body in its message outside
             // prod, so forwarding the error itself would log the credential.

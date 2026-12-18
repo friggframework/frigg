@@ -610,9 +610,15 @@ redelivery. It puts the message back so it runs at `retryAt`:
 
 - An unknown `retryAt` (a non-429 limit that `classify` names without a time,
   a 429 with no hint after the `backOff` ladder, or a 429 from a token call)
-  uses now plus the probe interval, `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default
-  1 h). The worker does not wait for the visibility timeout of the queue. The
-  log record then has `probe: true`.
+  is probed. The first probe is 1 minute
+  (`FRIGG_QUEUE_RATE_LIMIT_PROBE_START_MS`); each later probe of the message
+  waits twice as long, up to the probe interval,
+  `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 h). The module's
+  `minRetryAfterMs` is the floor. A probe always gets the deferral jitter. The
+  body counts probes in `_frigg.probes`, and probes count only against
+  `FRIGG_QUEUE_MAX_DEFERRED_MS`, not `FRIGG_QUEUE_MAX_DEFERRALS`. The worker
+  does not wait for the visibility timeout of the queue. The log record then
+  has `probe: true` and `probes`.
 
 - The new message starts at receive count 1. A deferred body carries
   `_frigg: { deferrals, firstDeferredAt, deferralId }`; `_frigg` is reserved and
@@ -673,9 +679,10 @@ Records: a rate-limited SQS record gets one log record, by its outcome.
 
 **The `RATE_LIMITED` message** (ADR-049 section 5): the default handler writes
 one client-safe warning on the integration in three cases: the wait is over
-900 s, `retryAt` is unknown (the message then has the probe time), or a cap
-ended the deferrals. A shorter wait writes nothing, because the run continues
-within 15 minutes. The `RATE_LIMITED` handler's `'drop'` and `'retry'` write
+900 s, the time from the first deferral to `retryAt` is over 900 s, or a cap
+ended the deferrals. A shorter run writes nothing, because it continues
+within 15 minutes. So the first short probes of an unknown `retryAt` write
+nothing. The `RATE_LIMITED` handler's `'drop'` and `'retry'` write
 nothing, because the default handler does not run.
 
 ```javascript
@@ -962,7 +969,8 @@ Use test doubles from `@friggframework/test` package for consistent mocking.
 - `FRIGG_QUEUE_MAX_RECEIVE_COUNT` - Set by devtools on integration queue workers whose queue the stack owns; feeds `delivery.maxReceiveCount`
 - `FRIGG_QUEUE_MAX_DEFERRALS` - Most rate-limit deferrals of one message (default 30)
 - `FRIGG_QUEUE_MAX_DEFERRED_MS` - Most time in ms from a message's first rate-limit deferral to its retry time (default 26 h)
-- `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` - Time in ms until the retry of a rate-limited message whose `retryAt` is unknown (default 1 h)
+- `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` - Longest wait in ms before the retry of a rate-limited message whose `retryAt` is unknown (default 1 h)
+- `FRIGG_QUEUE_RATE_LIMIT_PROBE_START_MS` - First probe wait in ms for an unknown `retryAt`; it doubles with each probe of the message (default 1 minute)
 - `FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS` - Most random spread in ms added to a rate-limit deferral (default 5 min; `0` turns it off). A wait in the 900 s SQS delay range stays in it
 - `FRIGG_QUEUE_MAX_PACED_DEFERRALS` - Pacer deferrals (no call sent) of one message that do not count against `FRIGG_QUEUE_MAX_DEFERRALS` (default 100)
 - `FRIGG_RATE_LIMIT_PACING` - `off` turns off pacing before a call (ADR-049 section 6) in all modules

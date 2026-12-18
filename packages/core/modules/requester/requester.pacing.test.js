@@ -532,7 +532,7 @@ describe('Requester pacing (ADR-049 section 6)', () => {
             .map(([, , labels]) => labels.status);
         expect(statuses).toEqual(['ok', 'paced']);
     });
-    it('blocks the key for the back-off step of a 429 with no wait header', async () => {
+    it('blocks the key for the first probe step of a 429 with no wait header', async () => {
         const fetch = jest
             .fn()
             .mockResolvedValueOnce(response(429))
@@ -543,16 +543,20 @@ describe('Requester pacing (ADR-049 section 6)', () => {
             make(fetch)._get({ url })
         ).catch((e) => e);
 
-        // The retry after the 1 s back-off step meets the block and is not sent.
+        // A queue worker has no budget for a back-off step: the message is
+        // deferred, and the key is blocked for the first probe step, so
+        // other messages on it do not send a call into the same limit.
         expect(fetch).toHaveBeenCalledTimes(1);
-        expect(error).toMatchObject({ paced: true });
-        expect(error.preempted).toBeUndefined();
+        expect(error).toMatchObject({ isRateLimited: true, source: 'backoff' });
+        expect(error.retryAt).toBeUndefined();
+        expect(error.paced).toBeUndefined();
         const gate = await pacer.acquire({
             scopeKey: 'acme:credential:c1',
             policy: IetfApi.rateLimit,
         });
         expect(gate.granted).toBe(false);
-        expect(gate.waitMs).toBeLessThanOrEqual(1_000);
+        expect(gate.waitMs).toBeGreaterThan(1_000);
+        expect(gate.waitMs).toBeLessThanOrEqual(60_000);
     });
 
     it('a 429 with no wait header does not block the key for minRetryAfterMs', async () => {

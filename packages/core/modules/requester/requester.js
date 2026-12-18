@@ -25,6 +25,7 @@ const {
     maxPacingWaitMs,
     pacingEnabled,
 } = require('./rate-limit/pacer');
+const { readDeferralLimits } = require('../../queues/queue-deferral');
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -394,20 +395,37 @@ class Requester extends Delegate {
             }
 
             // If the status is retriable and there are back off requests left, retry the request.
-            // A throttled token call does not use the ladder: each retry is
+            // A throttled call takes a ladder step only when the step fits
+            // the in-process budget (ADR-049 §2): a queue worker (budget 0)
+            // defers at once, and an HTTP handler keeps the short steps. A
+            // throttled token call does not use the ladder: each retry is
             // one more token request against the provider's token limit.
+            const ladderDelayMs =
+                attempt < this.backOff.length
+                    ? this.backOff[attempt] * 1000
+                    : undefined;
+            const throttledLadder =
+                throttle?.throttled && !this._isExemptFromPacing(encodedUrl);
             const ladderRetry =
-                (throttle?.throttled &&
-                    !this._isExemptFromPacing(encodedUrl)) ||
-                status >= 500;
-            if (ladderRetry && attempt < this.backOff.length) {
+                ladderDelayMs !== undefined &&
+                (throttledLadder
+                    ? ladderDelayMs <= this._ladderBudgetMs(hinted)
+                    : status >= 500);
+            if (ladderRetry) {
                 clearRequestTimer();
-                const delay = this.backOff[attempt] * 1000;
-                if (throttle?.throttled) {
+                const delay = ladderDelayMs;
+                if (throttledLadder) {
                     await this._blockScope(Date.now() + delay, encodedUrl);
                 }
                 await new Promise((resolve) => setTimeout(resolve, delay));
-                return this._rawRequest(url, options, attempt + 1, hinted);
+                return this._rawRequest(
+                    url,
+                    options,
+                    attempt + 1,
+                    throttledLadder
+                        ? { ...hinted, waitedMs: hinted.waitedMs + delay }
+                        : hinted
+                );
             }
 
             if (status === 401) {
@@ -498,7 +516,14 @@ class Requester extends Delegate {
                     // A throttled response with no time to wait (a bare 429
                     // after the ladder, or a token call) is still a rate
                     // limit. RateLimitError lets the queue worker defer the
-                    // message. With no retryAt, it waits the probe interval.
+                    // message. With no retryAt, it waits a probe interval.
+                    // The block holds back other messages on the key for
+                    // the first probe step, so they do not each send a call
+                    // into the same limit. A token call blocks nothing.
+                    await this._blockScope(
+                        Date.now() + readDeferralLimits().probeStartMs,
+                        encodedUrl
+                    );
                     const rateLimitError = await RateLimitError.create({
                         resource: encodedUrl,
                         init: options,
@@ -512,9 +537,7 @@ class Requester extends Delegate {
                         module: this._telemetryModuleLabel(),
                         scopeKey: computeScopeKey(this._rateLimitPolicy, this),
                     });
-                    if (this._rateLimitPolicy) {
-                        rateLimitError.declaredPolicy = true;
-                    }
+                    this._markDeclaredPolicy(rateLimitError);
                     throw this._maybeFlagTimeoutDuringBodyRead(
                         rateLimitError,
                         timeoutMs
@@ -637,8 +660,29 @@ class Requester extends Delegate {
             scopeKey: computeScopeKey(this._rateLimitPolicy, this),
         });
         if (retryWaitMs !== undefined && paced) rateLimitError.paced = true;
-        if (this._rateLimitPolicy) rateLimitError.declaredPolicy = true;
+        this._markDeclaredPolicy(rateLimitError);
         throw this._maybeFlagTimeoutDuringBodyRead(rateLimitError, timeoutMs);
+    }
+
+    // A declared policy lets the worker spread a known retryAt. Its
+    // minRetryAfterMs is the floor of a probe when retryAt is unknown.
+    _markDeclaredPolicy(rateLimitError) {
+        const policy = this._rateLimitPolicy;
+        if (!policy) return;
+        rateLimitError.declaredPolicy = true;
+        if (policy.minRetryAfterMs > 0) {
+            rateLimitError.minRetryAfterMs = policy.minRetryAfterMs;
+        }
+    }
+
+    // The ladder spends the same in-process budget as a hinted wait.
+    _ladderBudgetMs(hinted) {
+        return inProcessBudgetMs({
+            maxInProcessWaitMs: invocationMaxInProcessWaitMs(),
+            requestTimeoutMs: this.requestTimeoutMs,
+            remainingMs: remainingInvocationMs(),
+            waitedMs: hinted.waitedMs,
+        });
     }
 
     // One pacer per process, so a new requester per message sees the block.

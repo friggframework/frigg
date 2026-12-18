@@ -331,6 +331,10 @@ describe('Webhook Queue Worker', () => {
                 process.env.SCHEDULER_ROLE_ARN =
                     'arn:aws:iam::123456789012:role/app-dev-scheduler-role';
                 sqsMock = mockClient(SQSClient);
+                sqsMock
+                    .on(GetQueueUrlCommand)
+                    .resolves({ QueueUrl: 'queue-url' });
+                sqsMock.on(SendMessageCommand).resolves({ MessageId: 'new' });
                 schedulerMock = mockClient(SchedulerClient);
                 schedulerMock.on(CreateScheduleCommand).resolves({});
             });
@@ -344,7 +348,7 @@ describe('Webhook Queue Worker', () => {
                 else process.env.SCHEDULER_ROLE_ARN = savedRoleArn;
             });
 
-            it('is not halted, and is deferred to the probe time instead of going back to SQS', async () => {
+            it('is not halted, and is deferred for the first probe step instead of going back to SQS', async () => {
                 const error = new RateLimitError({
                     resource: 'https://api.example.com/v1/items',
                     response: { status: 403, bodyUsed: true },
@@ -375,16 +379,15 @@ describe('Webhook Queue Worker', () => {
 
                 expect(result.batchItemFailures).toEqual([]);
                 expect(error.isHaltError).toBeUndefined();
-                expect(
-                    schedulerMock
-                        .commandCalls(CreateScheduleCommand)
-                        .map((call) => call.args[0].input)
-                ).toEqual([
-                    expect.objectContaining({
-                        Name: 'frigg-defer-msg-1',
-                        ScheduleExpression: 'at(2026-09-28T13:00:00)',
-                    }),
-                ]);
+                // The first probe is one minute, spread by up to one more.
+                const [delayed] = sqsMock
+                    .commandCalls(SendMessageCommand)
+                    .map((call) => call.args[0].input);
+                expect(delayed.DelaySeconds).toBeGreaterThanOrEqual(60);
+                expect(delayed.DelaySeconds).toBeLessThanOrEqual(120);
+                expect(JSON.parse(delayed.MessageBody)._frigg).toMatchObject({
+                    probes: 1,
+                });
             });
         });
 

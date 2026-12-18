@@ -18,6 +18,10 @@ questions 15-18 are not decided.
 | 2026-12-08 | §5, user-facing message | Core, not integration code, writes a failed event as an `errors` message, for an event that declares `errorTitle`; never for a rate limit, and never for a queued failure that the queue runs again | A production canary of phase 5 wrote an "HTTP 429" error for each paced deferral through an integration's own catch-all: 2,630 error lines in 3.5 hours. With core's rule, a burst test of 500 contacts wrote none. | frigg#743 |
 | 2026-12-18 | §2 "No hint, no change", "Long wait", "`backOff: []`" | A 429 with no hint still uses the ladder, but after the ladder the Requester throws `RateLimitError` (`retryAt` unknown, `source: 'backoff'`), not a plain `FetchError`. The queue worker defers it with the probe interval. | Production, one Zoho install: Zoho sends no `Retry-After`. Each message spent about 5 minutes on the ladder, then a plain `FetchError` used the 4 SQS receives in about 1 minute and went to the DLQ (16 messages in 7 hours). The DLQ keeps no bodies, so the work was lost. | frigg#751 |
 | 2026-12-18 | §2 "The OAuth token endpoint keeps the fields" | A 429 from a token call does not use the ladder. `_transportFailureError` sets `isRateLimited` for a status of 429 and for a rate-limited `cause`, and keeps the original error as `cause`. | Same Zoho install: each refresh made the ladder's 7 token calls, against a provider limit on token refreshes, and the error had status 429 but no `isRateLimited`, so it was not deferred (34 failures). Pipedrive, one install: a wrapped rate limit lost its fields, and the refresh error had no status (1,260 failures, 121 messages to the DLQ). Without the cause, the logs did not show what failed. | frigg#751 |
+| 2026-12-18 | §2 "No hint, no change", decided item 8 | A ladder step for a throttled call is taken only when it fits the in-process budget, the same budget as a hinted wait. A queue worker (budget 0) takes no step, an HTTP handler (10 s) takes the 1 s and 3 s steps, and code with no invocation (300 s) takes all of them. When the Requester stops, it blocks the key for the first probe step (`FRIGG_QUEUE_RATE_LIMIT_PROBE_START_MS`, 1 minute). The 5xx ladder does not change. | The same Zoho install: about 5 minutes of the ladder for each message, in a worker whose budget is 0. Without the block, each message on a blocked key sends its own call into the same limit. | frigg#751 |
+| 2026-12-18 | §3 default handler "Unknown `retryAt`", "Cap", decided items 8 and 9 | An unknown `retryAt` is probed at 1 minute, then 2, 4, 8, 16 and 32 minutes, then at the probe interval (`FRIGG_QUEUE_RATE_LIMIT_PROBE_MS`, 1 hour). The count is `_frigg.probes`. The floor is the module's `minRetryAfterMs`. A probe always gets the deferral jitter, with or without a declared policy. Probes do not count against `maxDeferrals`; `maxDeferredMs` caps them. | With every bare 429 deferred, a 1 hour first probe is too long for a short burst. A module with no `rateLimit` got no jitter, so a backlog came back in the same second. With a count cap, the doubling steps plus hourly probes use all 30 deferrals in about 25 hours, and a lower probe interval ends a message before a daily reset. | frigg#751 |
+| 2026-12-18 | §5, decided item 10 | The message is written when the time from the first deferral to `retryAt` is more than 15 minutes, when one wait is more than 15 minutes, or at a cap. An unknown `retryAt` alone no longer writes it. | §5 says that a run which continues within 15 minutes gives the user nothing to do. A 1 minute probe is such a run. A rule on one wait alone would hide a run of short probes until the cap, up to 26 hours. | frigg#751 |
+| 2026-12-18 | §2 "The OAuth token endpoint keeps the fields" | `_transportFailureError` reads the rate limit from the error and its causes, at most 5 deep, and stops at a cycle. It also copies `declaredPolicy` and `minRetryAfterMs`. In a refresh, a client-credentials token call that fails with a 429, a 5xx or a timeout is a transport failure; only a rejected grant (400, 401) invalidates the credential. | `getTokenFromClientCredentials` turned every failure into `DLGT_INVALID_AUTH`, so a 429 on the token call marked a working credential invalid. | frigg#751 |
 
 ## Context
 
@@ -232,6 +236,11 @@ A **hint** has one shape everywhere:
   > `RateLimitError` with `retryAt` unknown, not a plain `FetchError`, so the
   > queue worker defers the message. A token call does not use the ladder for
   > a 429. See the Amendment log.
+
+  > **Amended 2026-12-18 (frigg#751)**: the ladder now has a budget. A step
+  > for a throttled call is taken only when it fits the in-process budget, so
+  > a queue worker defers at once. When the Requester stops, it blocks the key
+  > for the first probe step. See the Amendment log.
 - **The caller owns the budget.** `maxInProcessWaitMs` is not a field of
   `static rateLimit`. The entry point sets it with
   `runWithInvocationDeadline({ deadlineAt, maxInProcessWaitMs }, fn)`
@@ -339,6 +348,12 @@ with the 300 s budget. Adding the deadline to them is open work:
   - **Unknown `retryAt`:** the handler uses now plus the probe interval,
     `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 hour). It does not wait for
     the visibility timeout of the queue.
+
+    > **Amended 2026-12-18 (frigg#751)**: the first probe is 1 minute
+    > (`FRIGG_QUEUE_RATE_LIMIT_PROBE_START_MS`). Each later probe of the
+    > message (`_frigg.probes`) waits twice as long, up to the probe interval.
+    > The module's `minRetryAfterMs` is the floor, and a probe always gets the
+    > deferral jitter. See the Amendment log.
   - **Wait up to 900 s:** send the same body again with `DelaySeconds`, a
     `_frigg.deferrals` counter and `_frigg.deferralId` (the SQS id of the first
     message that was put back), then report the record as a success. The new
@@ -376,6 +391,9 @@ with the 300 s budget. Adding the deadline to them is open work:
   full day of hourly probes, and each probe can start a little late. Past the
   cap, the record fails as any retryable error does, and #653 `isLastAttempt`
   is the fallback.
+
+  > **Amended 2026-12-18 (frigg#751)**: probes do not count against
+  > `maxDeferrals`. `maxDeferredMs` caps them. See the Amendment log.
 - **No deferral.** The worker does not defer a record that has no event source
   ARN or that comes from a FIFO queue. A failed send or a failed visibility
   change is not a deferral either. In each case the record fails as any
@@ -463,6 +481,12 @@ The default handler writes the message only in these cases:
 
 A shorter wait gives the user nothing to do, because the run continues within
 15 minutes.
+
+> **Amended 2026-12-18 (frigg#751)**: the cases are now: the time from the
+> first deferral to `retryAt` is more than 15 minutes, one wait is more than
+> 15 minutes, or a cap ended the deferrals. An unknown `retryAt` alone does
+> not write the message, because the first probes end within 15 minutes. See
+> the Amendment log.
 
 Twenty workers can meet the same limit at once. So the repository writes the
 message with one atomic upsert, keyed on `code`, `module` and a `retryAt`
@@ -937,12 +961,19 @@ Reviewers settled these items on 2026-09-28, on 2026-09-29, and on
    receive used).
 8. **An unknown `retryAt` uses the probe interval**, 1 hour by default
    (`FRIGG_QUEUE_RATE_LIMIT_PROBE_MS`).
+   **Amended 2026-12-18 (frigg#751)**: it starts at 1 minute and doubles up
+   to the probe interval.
 9. **The default caps are 30 deferrals and 26 hours** from the first
    deferral. An hourly probe of a daily limit needs about 24 deferrals in one
    day. A monthly quota is capped at once and falls back to #653. Reviewers
    can change the defaults.
+   **Amended 2026-12-18 (frigg#751)**: probes count only against the time
+   cap.
 10. **The default handler writes the `RATE_LIMITED` message** past the delay
     tier, for an unknown `retryAt`, or at a cap, with one atomic upsert.
+    **Amended 2026-12-18 (frigg#751)**: past 15 minutes from the first
+    deferral, past the delay tier, or at a cap. An unknown `retryAt` alone
+    does not write it.
 11. **Each stored message type keeps its newest 50 items.** The use case sets
     the limit, and the repository removes the oldest items.
 12. **Run state is `Process.context.rateLimit`**, one value per process

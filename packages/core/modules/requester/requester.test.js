@@ -183,22 +183,68 @@ describe('Requester', () => {
                 expect(delays).toEqual([LADDER_MS[0]]);
             });
 
-            it('keeps the ladder inside a short invocation, because only hinted waits are budgeted', async () => {
+            it('stops the ladder at the first step that does not fit a short invocation', async () => {
                 const fetch = throttledFetch(Array(7).fill(limited()));
                 const requester = makeRequester(fetch, {
                     requestTimeoutMs: 45_000,
                 });
 
+                // 29 s left with a 45 s timeout: half of it, 14.5 s, may be
+                // spent asleep. 1 + 3 + 10 s fit; the 30 s step does not.
                 const error = await runWithInvocationDeadline(
                     { deadlineAt: Date.now() + 29_000 },
                     () => requester._get({ url }).catch((e) => e)
                 );
 
-                expect(error).toBeInstanceOf(FetchError);
+                expect(error).toBeInstanceOf(RateLimitError);
+                expect(error.retryAt).toBeUndefined();
                 expect(delays.filter((delay) => delay !== 45_000)).toEqual(
-                    LADDER_MS
+                    LADDER_MS.slice(0, 3)
                 );
-                expect(fetch).toHaveBeenCalledTimes(7);
+                expect(fetch).toHaveBeenCalledTimes(4);
+            });
+
+            it('takes no ladder step in a queue worker, which has no in-process budget', async () => {
+                const fetch = throttledFetch([limited(), ok]);
+                const requester = makeRequester(fetch);
+
+                const error = await runWithInvocationDeadline(
+                    { maxInProcessWaitMs: 0 },
+                    () => requester._get({ url }).catch((e) => e)
+                );
+
+                expect(error).toBeInstanceOf(RateLimitError);
+                expect(error).toMatchObject({ source: 'backoff' });
+                expect(error.retryAt).toBeUndefined();
+                expect(fetch).toHaveBeenCalledTimes(1);
+                expect(delays).toEqual([]);
+            });
+
+            it('takes only the steps that fit the 10 s budget of an HTTP handler', async () => {
+                const fetch = throttledFetch(Array(7).fill(limited()));
+                const requester = makeRequester(fetch);
+
+                const error = await runWithInvocationDeadline(
+                    { maxInProcessWaitMs: 10_000 },
+                    () => requester._get({ url }).catch((e) => e)
+                );
+
+                expect(error).toBeInstanceOf(RateLimitError);
+                expect(delays).toEqual(LADDER_MS.slice(0, 2));
+                expect(fetch).toHaveBeenCalledTimes(3);
+            });
+
+            it('keeps the 5xx ladder in a queue worker', async () => {
+                const fetch = throttledFetch([{ status: 500 }, ok]);
+                const requester = makeRequester(fetch);
+
+                const result = await runWithInvocationDeadline(
+                    { maxInProcessWaitMs: 0 },
+                    () => requester._get({ url })
+                );
+
+                expect(result).toEqual({ ok: true });
+                expect(delays).toEqual([LADDER_MS[0]]);
             });
 
             it('leaves the 5xx ladder alone', async () => {

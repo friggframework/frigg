@@ -5,11 +5,14 @@ const {
     MAX_DEFERRED_MS_ENV,
     RATE_LIMIT_PROBE_MS,
     RATE_LIMIT_PROBE_MS_ENV,
+    RATE_LIMIT_PROBE_START_MS,
+    RATE_LIMIT_PROBE_START_MS_ENV,
     MAX_DELAY_SECONDS,
     MAX_VISIBILITY_TIMEOUT_SECONDS,
     isDeferralCapped,
     jitteredRetryAt,
     nextDeferral,
+    probeWaitMs,
     readDeferral,
     readDeferralLimits,
     withDeferral,
@@ -28,6 +31,10 @@ describe('queue-deferral', () => {
         expect(MAX_DEFERRED_MS_ENV).toBe('FRIGG_QUEUE_MAX_DEFERRED_MS');
         expect(RATE_LIMIT_PROBE_MS).toBe(HOUR);
         expect(RATE_LIMIT_PROBE_MS_ENV).toBe('FRIGG_QUEUE_RATE_LIMIT_PROBE_MS');
+        expect(RATE_LIMIT_PROBE_START_MS).toBe(60_000);
+        expect(RATE_LIMIT_PROBE_START_MS_ENV).toBe(
+            'FRIGG_QUEUE_RATE_LIMIT_PROBE_START_MS'
+        );
     });
 
     describe('readDeferralLimits', () => {
@@ -36,6 +43,7 @@ describe('queue-deferral', () => {
                 maxDeferrals: 30,
                 maxDeferredMs: 26 * HOUR,
                 probeMs: HOUR,
+                probeStartMs: 60_000,
                 jitterMaxMs: 5 * 60 * 1000,
                 maxPacedDeferrals: 100,
             });
@@ -47,6 +55,7 @@ describe('queue-deferral', () => {
                     [MAX_DEFERRALS_ENV]: '3',
                     [MAX_DEFERRED_MS_ENV]: '7200000',
                     [RATE_LIMIT_PROBE_MS_ENV]: '600000',
+                    [RATE_LIMIT_PROBE_START_MS_ENV]: '30000',
                     FRIGG_QUEUE_DEFERRAL_JITTER_MAX_MS: '30000',
                     FRIGG_QUEUE_MAX_PACED_DEFERRALS: '7',
                 })
@@ -54,6 +63,7 @@ describe('queue-deferral', () => {
                 maxDeferrals: 3,
                 maxDeferredMs: 7_200_000,
                 probeMs: 600_000,
+                probeStartMs: 30_000,
                 jitterMaxMs: 30_000,
                 maxPacedDeferrals: 7,
             });
@@ -67,16 +77,27 @@ describe('queue-deferral', () => {
                         [MAX_DEFERRALS_ENV]: value,
                         [MAX_DEFERRED_MS_ENV]: value,
                         [RATE_LIMIT_PROBE_MS_ENV]: value,
+                        [RATE_LIMIT_PROBE_START_MS_ENV]: value,
                     })
                 ).toEqual({
                     maxDeferrals: 30,
                     maxDeferredMs: 26 * HOUR,
                     probeMs: HOUR,
+                    probeStartMs: 60_000,
                     jitterMaxMs: 5 * 60 * 1000,
                     maxPacedDeferrals: 100,
                 });
             }
         );
+
+        it('keeps the first probe step within the probe interval', () => {
+            expect(
+                readDeferralLimits({
+                    [RATE_LIMIT_PROBE_MS_ENV]: '30000',
+                    [RATE_LIMIT_PROBE_START_MS_ENV]: '120000',
+                })
+            ).toMatchObject({ probeMs: 30_000, probeStartMs: 30_000 });
+        });
 
         it('reads process.env when no environment is given', () => {
             const previous = process.env[MAX_DEFERRALS_ENV];
@@ -89,6 +110,49 @@ describe('queue-deferral', () => {
                 else process.env[MAX_DEFERRALS_ENV] = previous;
             }
         });
+    });
+
+    describe('probeWaitMs', () => {
+        const limits = { probeStartMs: 60_000, probeMs: HOUR };
+
+        it('doubles from the first step for each probe, up to the probe interval', () => {
+            expect(
+                [0, 1, 2, 3, 4, 5, 6, 7, 40].map((probes) =>
+                    probeWaitMs({ ...limits, probes })
+                )
+            ).toEqual([
+                60_000,
+                120_000,
+                240_000,
+                480_000,
+                960_000,
+                1_920_000,
+                HOUR,
+                HOUR,
+                HOUR,
+            ]);
+        });
+
+        it('starts at the first step when the message has no probes', () => {
+            expect(probeWaitMs({ ...limits, probes: undefined })).toBe(60_000);
+        });
+
+        it("uses the module's minRetryAfterMs as the floor", () => {
+            expect(probeWaitMs({ ...limits, floorMs: 120_000 })).toBe(120_000);
+            expect(
+                probeWaitMs({ ...limits, probes: 3, floorMs: 120_000 })
+            ).toBe(480_000);
+            expect(probeWaitMs({ ...limits, floorMs: 2 * HOUR })).toBe(
+                2 * HOUR
+            );
+        });
+
+        it.each([undefined, -1, Number.NaN])(
+            'ignores a floor of %p',
+            (floorMs) => {
+                expect(probeWaitMs({ ...limits, floorMs })).toBe(60_000);
+            }
+        );
     });
 
     describe('readDeferral', () => {
@@ -130,6 +194,34 @@ describe('queue-deferral', () => {
                 deferrals: 1,
                 firstDeferredAt: new Date(NOW).toISOString(),
             });
+        });
+
+        it('counts a probe in deferrals and in probes', () => {
+            const firstDeferredAt = new Date(NOW - HOUR).toISOString();
+            expect(
+                nextDeferral(
+                    { _frigg: { deferrals: 2, probes: 1, firstDeferredAt } },
+                    NOW,
+                    'msg-1',
+                    { probe: true }
+                )
+            ).toEqual({
+                deferrals: 3,
+                probes: 2,
+                firstDeferredAt,
+                deferralId: 'msg-1',
+            });
+        });
+
+        it('keeps the probe count on a deferral with a known retry time', () => {
+            const firstDeferredAt = new Date(NOW - HOUR).toISOString();
+            expect(
+                nextDeferral(
+                    { _frigg: { deferrals: 2, probes: 1, firstDeferredAt } },
+                    NOW,
+                    'msg-1'
+                )
+            ).toMatchObject({ deferrals: 3, probes: 1 });
         });
 
         it('adds one and keeps the first deferral time', () => {
@@ -256,6 +348,25 @@ describe('queue-deferral', () => {
                     limits
                 )
             ).toBe(true);
+        });
+
+        it('caps probes by time only, not by the count', () => {
+            const deferral = {
+                deferrals: 40,
+                probes: 38,
+                firstDeferredAt: first,
+                retryAt: new Date(NOW + HOUR),
+            };
+            expect(isDeferralCapped(deferral, limits)).toBe(false);
+            expect(
+                isDeferralCapped(
+                    { ...deferral, retryAt: new Date(NOW + 3 * HOUR) },
+                    limits
+                )
+            ).toBe(true);
+            expect(isDeferralCapped({ ...deferral, probes: 36 }, limits)).toBe(
+                true
+            );
         });
 
         it('caps a deferral whose retry time is past the total time, counted from the first deferral', () => {

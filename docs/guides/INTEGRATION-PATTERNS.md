@@ -461,9 +461,10 @@ A deferral past `FRIGG_QUEUE_MAX_DEFERRALS` (default 30) or
 `FRIGG_QUEUE_MAX_DEFERRED_MS` (default 26 hours) fails the record like any other
 retryable error, and `delivery` applies. The defaults cover one full day of
 hourly waits, for a module that probes a daily limit every hour. A
-`RateLimitError` with no `retryAt` (a non-429 limit that `classify` names
-without a time) runs again after the probe interval,
-`FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 hour). Do not catch a
+`RateLimitError` with no `retryAt` (a 429 with no hint, or a non-429 limit
+that `classify` names without a time) is probed: 1 minute, then twice as long
+for each probe, up to `FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 hour).
+Probes count only against `FRIGG_QUEUE_MAX_DEFERRED_MS`. Do not catch a
 `RateLimitError` to write a retry of your own, and do not report it to the user
 as a failure: pacing throws one for a call that it held back and did not send.
 Use `errorTitle` (above) to show failures; it skips rate limits.

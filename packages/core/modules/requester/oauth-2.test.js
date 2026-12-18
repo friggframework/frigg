@@ -307,6 +307,154 @@ describe('OAuth2Requester', () => {
             expect(error.cause).toBe(wrapper);
         });
 
+        it('reads the rate limit from deeper in the cause chain', async () => {
+            const requester = new OAuth2Requester({
+                grant_type: 'authorization_code',
+                refresh_token: 'test-refresh-token',
+                credentialReloadBackoffMs: [],
+            });
+            const rateLimited = new RateLimitError({
+                resource: 'https://api.example.com/users/me',
+                response: { status: 429, bodyUsed: true },
+                module: 'crm',
+            });
+            rateLimited.declaredPolicy = true;
+            rateLimited.minRetryAfterMs = 120_000;
+            const inner = new Error('request failed', { cause: rateLimited });
+            const outer = new Error('details failed', { cause: inner });
+            requester.refreshAccessToken = jest.fn().mockRejectedValue(outer);
+
+            const error = await requester.refreshAuth().catch((e) => e);
+
+            expect(error).toMatchObject({
+                isRateLimited: true,
+                module: 'crm',
+                declaredPolicy: true,
+                minRetryAfterMs: 120_000,
+            });
+        });
+
+        it('flags a 429 in the cause chain when nothing flagged it', async () => {
+            const requester = new OAuth2Requester({
+                grant_type: 'authorization_code',
+                refresh_token: 'test-refresh-token',
+                credentialReloadBackoffMs: [],
+            });
+            const wrapper = new Error('details failed', {
+                cause: Object.assign(new Error('429'), { statusCode: 429 }),
+            });
+            requester.refreshAccessToken = jest.fn().mockRejectedValue(wrapper);
+
+            const error = await requester.refreshAuth().catch((e) => e);
+
+            expect(error).toMatchObject({
+                isRateLimited: true,
+                reason: 'unknown',
+            });
+        });
+
+        it('stops the cause walk after five errors, and at a cycle', async () => {
+            const requester = new OAuth2Requester({
+                grant_type: 'authorization_code',
+                refresh_token: 'test-refresh-token',
+                credentialReloadBackoffMs: [],
+            });
+            let deep = Object.assign(new Error('limited'), {
+                isRateLimited: true,
+            });
+            for (let i = 0; i < 5; i++)
+                deep = new Error(`wrap ${i}`, { cause: deep });
+            const cyclic = new Error('a');
+            cyclic.cause = new Error('b', { cause: cyclic });
+
+            requester.refreshAccessToken = jest.fn().mockRejectedValue(deep);
+            const tooDeep = await requester.refreshAuth().catch((e) => e);
+            requester.refreshAccessToken = jest.fn().mockRejectedValue(cyclic);
+            const looped = await requester.refreshAuth().catch((e) => e);
+
+            expect(tooDeep.isRateLimited).toBeUndefined();
+            expect(tooDeep.isTokenRefreshTransportFailure).toBe(true);
+            expect(looped.isRateLimited).toBeUndefined();
+            expect(looped.isTokenRefreshTransportFailure).toBe(true);
+        });
+
+        describe('a client-credentials refresh', () => {
+            const clientCredentials = () => {
+                const requester = new OAuth2Requester({
+                    grant_type: 'client_credentials',
+                    client_id: 'id',
+                    client_secret: 'sk-live-secret',
+                    credentialReloadBackoffMs: [],
+                });
+                requester.notify = jest.fn();
+                return requester;
+            };
+
+            it.each([
+                ['a 429', 429],
+                ['a 503', 503],
+            ])(
+                'throws a transport failure for %s and keeps the credential valid',
+                async (_label, statusCode) => {
+                    const requester = clientCredentials();
+                    requester._post = jest.fn().mockRejectedValue(
+                        Object.assign(new Error('token call failed'), {
+                            statusCode,
+                        })
+                    );
+
+                    const error = await requester.refreshAuth().catch((e) => e);
+
+                    expect(error).toMatchObject({
+                        isTokenRefreshTransportFailure: true,
+                        statusCode,
+                    });
+                    expect(error.isRateLimited).toBe(
+                        statusCode === 429 ? true : undefined
+                    );
+                    expect(requester.notify).not.toHaveBeenCalledWith(
+                        requester.DLGT_INVALID_AUTH,
+                        expect.anything()
+                    );
+                    expect(requester._refreshingAuth).toBe(false);
+                }
+            );
+
+            it('still invalidates the credential when the grant is rejected', async () => {
+                const requester = clientCredentials();
+                requester._post = jest.fn().mockRejectedValue(
+                    Object.assign(new Error('invalid_client'), {
+                        statusCode: 401,
+                    })
+                );
+
+                const result = await requester.refreshAuth();
+
+                expect(result).toBe(false);
+                expect(requester.notify).toHaveBeenCalledWith(
+                    requester.DLGT_INVALID_AUTH,
+                    { statusCode: 401 }
+                );
+            });
+
+            it('keeps the old result outside a refresh: a 429 is reported, not thrown', async () => {
+                const requester = clientCredentials();
+                requester._post = jest.fn().mockRejectedValue(
+                    Object.assign(new Error('token call failed'), {
+                        statusCode: 429,
+                    })
+                );
+
+                await expect(
+                    requester.getTokenFromClientCredentials()
+                ).resolves.toBeUndefined();
+                expect(requester.notify).toHaveBeenCalledWith(
+                    requester.DLGT_INVALID_AUTH,
+                    { statusCode: 429 }
+                );
+            });
+        });
+
         it('keeps the original error as the cause of a transport failure', async () => {
             const requester = new OAuth2Requester({
                 grant_type: 'authorization_code',

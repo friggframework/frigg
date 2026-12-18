@@ -16,6 +16,7 @@ const {
     isDeferralCapped,
     jitteredRetryAt,
     nextDeferral,
+    probeWaitMs,
     readDeferral,
     readDeferralLimits,
     withDeferral,
@@ -33,10 +34,14 @@ const validDate = (value) =>
     value instanceof Date && !Number.isNaN(value.getTime()) ? value : null;
 const queueNameOf = (arn) =>
     typeof arn === 'string' && arn ? arn.split(':').pop() : undefined;
-// ADR-049 section 5: a wait inside the delay tier ends within 15 minutes, so
-// the user has nothing to do and gets no message.
-const tellsTheUser = ({ capped, probe, waitMs }) =>
-    capped || probe || waitMs > MAX_DELAY_SECONDS * 1000;
+// ADR-049 section 5: a run that continues within 15 minutes gives the user
+// nothing to do, so it gets no message. The time counts from the first
+// deferral: short probes that add up to more than 15 minutes tell the user.
+const MESSAGE_AFTER_MS = MAX_DELAY_SECONDS * 1000;
+const tellsTheUser = ({ capped, waitMs, counters, retryAt }) =>
+    capped ||
+    waitMs > MESSAGE_AFTER_MS ||
+    deferredMs({ ...counters, retryAt }) > MESSAGE_AFTER_MS;
 const RATE_LIMITED_DECISIONS = new Map([
     ['drop', { action: 'drop' }],
     ['retry', { action: 'retry', skip: { skipped: 'handler_retry' } }],
@@ -230,10 +235,22 @@ class Worker {
         const now = Date.now();
         const limits = readDeferralLimits();
         const knownRetryAt = validDate(error.retryAt);
-        const earliest = knownRetryAt ?? new Date(now + limits.probeMs);
-        // Paced errors are already spread; no policy keeps the exact retryAt.
+        const probe = !knownRetryAt;
+        const earliest =
+            knownRetryAt ??
+            new Date(
+                now +
+                    probeWaitMs({
+                        ...limits,
+                        probes: readDeferral(body).probes,
+                        floorMs: error.minRetryAfterMs,
+                    })
+            );
+        // Paced errors are already spread; with no policy a known retryAt
+        // stays exact. A probe is always spread: nothing else spreads a
+        // backlog that has no retry time.
         const retryAt =
-            error.paced || error.declaredPolicy !== true
+            error.paced || (!probe && error.declaredPolicy !== true)
                 ? earliest
                 : jitteredRetryAt(
                       earliest,
@@ -243,6 +260,7 @@ class Worker {
                   );
         const counters = nextDeferral(body, now, record.messageId, {
             preempted: error.preempted === true,
+            probe,
             maxPacedDeferrals: limits.maxPacedDeferrals,
         });
         const deferral = {
@@ -253,7 +271,7 @@ class Worker {
             error,
             delivery,
             retryAt,
-            probe: !knownRetryAt,
+            probe,
             capped: isDeferralCapped({ ...counters, retryAt }, limits),
             waitMs: Math.max(0, retryAt.getTime() - now),
             counters,
@@ -480,6 +498,7 @@ class Worker {
             ...(counters.pacedDeferrals && {
                 pacedDeferrals: counters.pacedDeferrals,
             }),
+            ...(counters.probes && { probes: counters.probes }),
             firstDeferredAt: counters.firstDeferredAt,
             reason: error.reason,
             module: error.module,

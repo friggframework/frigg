@@ -348,9 +348,11 @@ class Api extends ApiKeyRequester {
 1. It looks for a hint in this order: `classify()`, the parsers, the policy
    (the larger of `minRetryAfterMs` and the `perMs` of the window named by the
    reason).
-2. With no time, a 429 keeps the fixed ladder: the same calls, the same delays,
-   then `RateLimitError` with `retryAt` and `waitMs` `undefined`, so a queue
-   worker defers the message with the probe interval. A 429 from the OAuth
+2. With no time, a 429 uses the fixed ladder, but only the steps that fit the
+   in-process budget: none in a queue worker, 1 s and 3 s in an HTTP handler,
+   all of them with no invocation. Then it blocks the key for the first probe
+   step and throws `RateLimitError` with `retryAt` and `waitMs` `undefined`, so
+   a queue worker defers the message for a probe. A 429 from the OAuth
    token endpoint does not use the ladder: it throws `RateLimitError` at once. A response with another status that
    `classify` recognises but that gets no time throws `RateLimitError` at once,
    after one call, with `retryAt` and `waitMs` `undefined`: the time is unknown,
@@ -391,10 +393,11 @@ response that `classify` recognises, and of no other response: a 503 with
 worker does not halt a `RateLimitError`, even when its status is 403. It puts
 the message back to run at `retryAt` (see the Rate-Limit Deferral section of
 the [Integration Patterns Guide](/docs/guides/INTEGRATION-PATTERNS.md)). With
-no `retryAt`, it puts the message back to run after the probe interval,
-`FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 hour). For a wait over 15
-minutes, an unknown `retryAt` or a cap, it also writes one `RATE_LIMITED`
-warning on the integration, with the text and links of `userHints`.
+no `retryAt`, it probes: 1 minute, then twice as long for each probe, up to
+`FRIGG_QUEUE_RATE_LIMIT_PROBE_MS` (default 1 hour), with `minRetryAfterMs` as
+the floor. For a wait over 15 minutes, more than 15 minutes since the first
+deferral, or a cap, it also writes one `RATE_LIMITED` warning on the
+integration, with the text and links of `userHints`.
 
 ### Pacing
 
