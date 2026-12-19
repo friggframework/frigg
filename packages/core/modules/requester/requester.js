@@ -111,6 +111,9 @@ class Requester extends Delegate {
         // Allow passing in the fetch function
         // Instance methods can use this.fetch without differentiating
         this.fetch = get(params, 'fetch', fetch);
+        // Opt in only for modules that already encode individual path or
+        // query components. Values passed in options.query remain raw.
+        this.preserveUrlEscapes = params?.preserveUrlEscapes === true;
 
         // Defaults to the process singleton. Pass an integration's bound
         // `this.telemetry` to attribute out-of-band requests — setup/OAuth calls
@@ -272,6 +275,11 @@ class Requester extends Delegate {
         hinted = { waitedMs: 0, retries: 0 }
     ) {
         let encodedUrl = encodeURI(url);
+        if (this.preserveUrlEscapes) {
+            // Undo only the extra layer encodeURI adds to valid %HH escapes.
+            // Never decode reserved characters such as an embedded slash.
+            encodedUrl = encodedUrl.replace(/%25([0-9a-f]{2})/gi, '%$1');
+        }
         if (options.query) {
             let queryBuild = '?';
             for (const key in options.query) {

@@ -50,6 +50,35 @@ describe('Requester', () => {
     // The pacer is process-wide. Each test starts with a fresh one.
     beforeEach(() => setRateLimitPacer(undefined));
 
+    describe('URL component encoding', () => {
+        const target = 'https://example.com/team%40example.com/a%2Fb?token=a%2Bb%3D';
+
+        it('keeps legacy percent handling by default', async () => {
+            const fetch = okFetch();
+            await new TestRequester({ fetch })._get({ url: target });
+            expect(fetch.mock.calls[0][0]).toBe(encodeURI(target));
+        });
+
+        it('preserves existing escapes only when explicitly enabled', async () => {
+            const fetch = okFetch();
+            const api = new TestRequester({ fetch, preserveUrlEscapes: true });
+            await api._get({ url: target });
+            expect(fetch.mock.calls[0][0]).toBe(target);
+        });
+
+        it('encodes raw path text and raw query values exactly once', async () => {
+            const fetch = okFetch();
+            const api = new TestRequester({ fetch, preserveUrlEscapes: true });
+            await api._get({
+                url: 'https://example.com/a%2Fb/100% due',
+                query: { token: 'a+b=%2F' },
+            });
+            expect(fetch.mock.calls[0][0]).toBe(
+                'https://example.com/a%2Fb/100%25%20due?token=a%2Bb%3D%252F'
+            );
+        });
+    });
+
     describe('rate-limit handling', () => {
         const url = 'https://example.com/limited';
         const LADDER_MS = [1_000, 3_000, 10_000, 30_000, 60_000, 180_000];
