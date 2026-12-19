@@ -251,7 +251,10 @@ declare module "@friggframework/module-plugin" {
     addAuthHeaders(headers: object): Promise<object>;
     getAuthorizationUri(): string;
     getTokenFromClientCredentials(): Promise<Token>;
-    getTokenFromCode(code: string): Promise<Token>;
+    getTokenFromCode(
+      code: string,
+      exchange?: { codeVerifier?: string }
+    ): Promise<Token>;
     getTokenFromCodeBasicAuthHeader(code: string): Promise<Token>;
     getTokenFromUsernamePassword(): Promise<Token>;
     isAuthenticated(): boolean;
@@ -282,7 +285,10 @@ declare module "@friggframework/module-plugin" {
 
     setTokens(params: Token): Promise<void>;
     getAuthorizationUri(): string;
-    getTokenFromCode(code: string): Promise<Token>;
+    getTokenFromCode(
+      code: string,
+      exchange?: { codeVerifier?: string }
+    ): Promise<Token>;
     getTokenFromCodeBasicAuthHeader(code: string): Promise<Token>;
     refreshAccessToken(refreshTokenObject: {
       refresh_token: string;

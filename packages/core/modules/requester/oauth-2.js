@@ -251,9 +251,10 @@ class OAuth2Requester extends Requester {
      * Requires client_id, client_secret, redirect_uri, and tokenUri to be set.
      *
      * @param {string} code - The authorization code from the OAuth callback
+     * @param {{codeVerifier?: string}} [exchange] - RFC 7636 verifier for this call only
      * @returns {Promise<Object>} Token response containing access_token, refresh_token, etc.
      */
-    async getTokenFromCode(code) {
+    async getTokenFromCode(code, exchange = {}) {
         const params = new URLSearchParams();
         params.append('grant_type', 'authorization_code');
         params.append('client_id', this.client_id);
@@ -261,6 +262,16 @@ class OAuth2Requester extends Requester {
         params.append('redirect_uri', this.redirect_uri);
         params.append('scope', this.scope);
         params.append('code', code);
+        const verifier = exchange?.codeVerifier;
+        if (verifier !== undefined) {
+            if (
+                typeof verifier !== 'string' ||
+                !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)
+            ) {
+                throw new TypeError('Invalid PKCE verifier');
+            }
+            params.append('code_verifier', verifier);
+        }
         const options = {
             body: params,
             headers: {

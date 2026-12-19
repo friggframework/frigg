@@ -495,3 +495,32 @@ describe('OAuth2Requester proactive refresh', () => {
         });
     });
 });
+
+describe('OAuth2Requester authorization code exchange', () => {
+    it('sends a verifier once for the selected exchange only', async () => {
+        const { fetch } = makeFetch();
+        const { requester } = makeRequester({ fetch, scope: 'calendar' });
+        const codeVerifier = 'x'.repeat(43) + '-._~';
+        await requester.getTokenFromCode('first', { codeVerifier });
+        await requester.getTokenFromCode('second');
+        await requester.refreshAccessToken({ refresh_token: 'refresh' });
+
+        const [first, second, refresh] = fetch.mock.calls.map(
+            ([, init]) => new URLSearchParams(init.body)
+        );
+        expect(first.getAll('code_verifier')).toEqual([codeVerifier]);
+        expect(first.get('code')).toBe('first');
+        expect(second.has('code_verifier')).toBe(false);
+        expect(second.get('code')).toBe('second');
+        expect(refresh.has('code_verifier')).toBe(false);
+    });
+
+    it('rejects a malformed explicit verifier before transport', async () => {
+        const { fetch } = makeFetch();
+        const { requester } = makeRequester({ fetch });
+        await expect(
+            requester.getTokenFromCode('code', { codeVerifier: 'invalid' })
+        ).rejects.toThrow('Invalid PKCE verifier');
+        expect(fetch).not.toHaveBeenCalled();
+    });
+});
