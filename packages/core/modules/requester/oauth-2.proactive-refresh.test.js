@@ -433,9 +433,14 @@ describe('OAuth2Requester proactive refresh', () => {
     describe('scheduled refresh API', () => {
         it('isProactiveRefreshEnabled is true only for an opted-in refresh_token grant', () => {
             const { fetch } = makeFetch();
-            expect(makeRequester({ fetch }).requester.isProactiveRefreshEnabled()).toBe(false);
             expect(
-                makeRequester({ RequesterClass: OptedInRequester, fetch }).requester.isProactiveRefreshEnabled()
+                makeRequester({ fetch }).requester.isProactiveRefreshEnabled()
+            ).toBe(false);
+            expect(
+                makeRequester({
+                    RequesterClass: OptedInRequester,
+                    fetch,
+                }).requester.isProactiveRefreshEnabled()
             ).toBe(true);
             expect(
                 makeRequester({
@@ -478,7 +483,10 @@ describe('OAuth2Requester proactive refresh', () => {
                 async refreshAccessToken() {
                     // A module that refreshes through its own URL, not tokenUri.
                     await this._get({ url: API_URL });
-                    return this.setTokens({ access_token: 'access-own', expires_in: 1800 });
+                    return this.setTokens({
+                        access_token: 'access-own',
+                        expires_in: 1800,
+                    });
                 }
             }
             const { fetch, upstream } = makeFetch();
@@ -515,12 +523,17 @@ describe('OAuth2Requester authorization code exchange', () => {
         expect(refresh.has('code_verifier')).toBe(false);
     });
 
-    it('rejects a malformed explicit verifier before transport', async () => {
-        const { fetch } = makeFetch();
-        const { requester } = makeRequester({ fetch });
-        await expect(
-            requester.getTokenFromCode('code', { codeVerifier: 'invalid' })
-        ).rejects.toThrow('Invalid PKCE verifier');
-        expect(fetch).not.toHaveBeenCalled();
-    });
+    it.each([42, 129])(
+        'rejects a %i-character verifier before transport',
+        async (length) => {
+            const { fetch } = makeFetch();
+            const { requester } = makeRequester({ fetch });
+            await expect(
+                requester.getTokenFromCode('code', {
+                    codeVerifier: 'x'.repeat(length),
+                })
+            ).rejects.toThrow('Invalid PKCE verifier');
+            expect(fetch).not.toHaveBeenCalled();
+        }
+    );
 });
