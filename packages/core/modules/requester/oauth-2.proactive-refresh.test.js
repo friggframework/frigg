@@ -433,9 +433,14 @@ describe('OAuth2Requester proactive refresh', () => {
     describe('scheduled refresh API', () => {
         it('isProactiveRefreshEnabled is true only for an opted-in refresh_token grant', () => {
             const { fetch } = makeFetch();
-            expect(makeRequester({ fetch }).requester.isProactiveRefreshEnabled()).toBe(false);
             expect(
-                makeRequester({ RequesterClass: OptedInRequester, fetch }).requester.isProactiveRefreshEnabled()
+                makeRequester({ fetch }).requester.isProactiveRefreshEnabled()
+            ).toBe(false);
+            expect(
+                makeRequester({
+                    RequesterClass: OptedInRequester,
+                    fetch,
+                }).requester.isProactiveRefreshEnabled()
             ).toBe(true);
             expect(
                 makeRequester({
@@ -478,7 +483,10 @@ describe('OAuth2Requester proactive refresh', () => {
                 async refreshAccessToken() {
                     // A module that refreshes through its own URL, not tokenUri.
                     await this._get({ url: API_URL });
-                    return this.setTokens({ access_token: 'access-own', expires_in: 1800 });
+                    return this.setTokens({
+                        access_token: 'access-own',
+                        expires_in: 1800,
+                    });
                 }
             }
             const { fetch, upstream } = makeFetch();
@@ -494,4 +502,38 @@ describe('OAuth2Requester proactive refresh', () => {
             expect(requester.access_token).toBe('access-own');
         });
     });
+});
+
+describe('OAuth2Requester authorization code exchange', () => {
+    it('sends a verifier once for the selected exchange only', async () => {
+        const { fetch } = makeFetch();
+        const { requester } = makeRequester({ fetch, scope: 'calendar' });
+        const codeVerifier = 'x'.repeat(43) + '-._~';
+        await requester.getTokenFromCode('first', { codeVerifier });
+        await requester.getTokenFromCode('second');
+        await requester.refreshAccessToken({ refresh_token: 'refresh' });
+
+        const [first, second, refresh] = fetch.mock.calls.map(
+            ([, init]) => new URLSearchParams(init.body)
+        );
+        expect(first.getAll('code_verifier')).toEqual([codeVerifier]);
+        expect(first.get('code')).toBe('first');
+        expect(second.has('code_verifier')).toBe(false);
+        expect(second.get('code')).toBe('second');
+        expect(refresh.has('code_verifier')).toBe(false);
+    });
+
+    it.each([42, 129])(
+        'rejects a %i-character verifier before transport',
+        async (length) => {
+            const { fetch } = makeFetch();
+            const { requester } = makeRequester({ fetch });
+            await expect(
+                requester.getTokenFromCode('code', {
+                    codeVerifier: 'x'.repeat(length),
+                })
+            ).rejects.toThrow('Invalid PKCE verifier');
+            expect(fetch).not.toHaveBeenCalled();
+        }
+    );
 });
